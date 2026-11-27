@@ -84,7 +84,7 @@ class RawMvpTests(unittest.TestCase):
 
     def test_real_entrypoint(self) -> None:
         self.assertTrue(
-            (ROOT / "stable_lib/mvp_app/mvp_app.cpp").exists(), "raw MVP entrypoint missing"
+            (ROOT / "src/shared/diagnostics/mvp_app.cpp").exists(), "raw MVP entrypoint missing"
         )
         with tempfile.TemporaryDirectory() as directory:
             for role in ("SENDER", "RECEIVER"):
@@ -99,11 +99,9 @@ class RawMvpTests(unittest.TestCase):
                         "-DLORA_ROLE_" + role,
                         "-Itests/raw_mvp_stub",
                         "-Iinclude",
-                        "-Istable_lib/mvp_app",
-                        "-Istable_lib/reverse_raw_app",
-                        "-Istable_lib/updi_uart",
                         "-DLORA_APP_MVP=1",
                         "-Istable_lib/updi_uart",
+                        "-Isrc",
                         "tests/raw_mvp_test.cpp",
                         "-o",
                         str(binary),

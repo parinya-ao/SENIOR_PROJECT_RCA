@@ -1,21 +1,18 @@
 # Shared firmware modules
 
-Shared code provides concrete protocol and hardware boundaries used by both
-roles. Application decisions remain in Sender or Receiver source.
+Both physical roles use the shared protocol, radio setup, and diagnostic code.
 
 | Path | Role |
 |---|---|
-| radio/radio_link.cpp | Addressed SX127x RadioLib adapter for the SSOT transport |
-| radio/arq_radio.cpp | SPI and RadioLib setup for the separate raw ARQ diagnostics |
-| protocol/reliable_transport.h | Bounded SSOT DATA/ACK/NACK transaction state |
-| protocol/arq_ingress.cpp | CRC, FIFO length, and ARQ frame decoding before dispatch |
-| diagnostics | Bounded event and status storage |
+| `arq/` | Frame codec, command parser, selected transaction direction, raw radio setup, and diagnostics |
+| `radio_protocol/` | SSOT DATA/ACK/NACK transport and codec, plus the separate Tracker packet codec |
+| `protocol/interactive_command.h` | Bounded interactive console input |
+| `diagnostics/` | Bounded events, role logging, and the MVP and reverse-raw profiles |
+| `hello_config.h`, `status_leds.h` | Hello settings and status indicators |
 
-The authoritative SSOT codec remains in stable_lib/ssot. The portable ARQ
-encoder and sender/receiver algorithms remain in stable_lib/arq. Keeping these
-implementations there avoids a second codec or state machine under src/shared.
-Radio wrappers contain I/O only. They do not own retry, session, or acceptance
-policy.
+The addressed SX127x adapter is in [stable_lib/lora](../../stable_lib/lora).
+The platform entry point is selected by physical role. Reverse ARQ selects
+the opposite transaction direction through its explicit source filters.
 
 Both protocols use RadioLib and the same physical SX127x class of radio, but
 their packet layouts and state machines are intentionally distinct. See the

@@ -15,13 +15,13 @@
 #include "reliable.h"
 namespace selected = reliable_app;
 #elif defined(LORA_APP_ARQ)
-#include "arq/application.h"
+#include "shared/arq/application.h"
 namespace selected = arq::app;
 #elif defined(LORA_APP_MVP)
-#include <mvp_app.h>
+#include "shared/diagnostics/mvp_app.h"
 namespace selected = mvp_app;
 #elif defined(LORA_APP_REVERSE_RAW)
-#include <reverse_raw_app.h>
+#include "shared/diagnostics/reverse_raw_app.h"
 namespace selected = reverse_raw_app;
 #elif defined(LORA_APP_GATEWAY)
 #include "gateway/gateway_app.h"

@@ -4,18 +4,18 @@
 #include "reliable.h"
 
 #include <Arduino.h>
-#include <status_leds.h>
+#include <lora.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "gateway_ssot.hpp"
 #include "generated/lora_sender_board.h"
-#include "hello_config.h"
-#include "role_log.h"
 #include "sender/appcode/campaign_id.h"
 #include "shared/diagnostics/reliable_log.h"
-#include "shared/protocol/reliable_transport.h"
-#include "shared/radio/radio_link.h"
+#include "shared/diagnostics/role_log.h"
+#include "shared/hello_config.h"
+#include "shared/radio_protocol/reliable_transport.h"
+#include "shared/status_leds.h"
 
 namespace reliable_app {
 
@@ -298,9 +298,9 @@ void Poll() {
 #endif
   }
   if (!transport.IsActive())
-    radio_diagnostics::FlushEvent(
-        event_queue, kRole, accepted_payload, ssot::kHelloPayloadSize,
-        LORA_SENDER_ADDRESS, LORA_RECEIVER_ADDRESS);
+    radio_diagnostics::FlushEvent(event_queue, kRole, accepted_payload,
+                                  ssot::kHelloPayloadSize, LORA_SENDER_ADDRESS,
+                                  LORA_RECEIVER_ADDRESS);
 }
 
 }  // namespace reliable_app

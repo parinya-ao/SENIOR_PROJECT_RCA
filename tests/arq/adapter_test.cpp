@@ -6,18 +6,18 @@
 
 // Load the implementation in this fixture to observe private foreground state.
 // NOLINTBEGIN(bugprone-suspicious-include)
-#include "../../stable_lib/arq/arq_config.h"
+#include "../../src/shared/arq/arq_config.h"
 #if defined(ARQ_ROLE_SENDER)
-#include "../../src/sender/appcode/arq/sender.cpp"
+#include "../../src/shared/arq/sender_app.cpp"
 #else
-#include "../../src/receiver/appcode/arq/receiver.cpp"
+#include "../../src/shared/arq/receiver_app.cpp"
 #endif
-#include "../../src/shared/diagnostics/arq_bench.cpp"
-#include "../../src/shared/protocol/arq_ingress.cpp"
-#include "../../src/shared/radio/arq_radio.cpp"
-#include "../../stable_lib/arq/board_ssot.c"
-#include "../../stable_lib/arq/commands.cpp"
-#include "../../stable_lib/arq/diagnostics.cpp"
+#include "../../src/shared/arq/arq_bench.cpp"
+#include "../../src/shared/arq/arq_ingress.cpp"
+#include "../../src/shared/arq/arq_radio.cpp"
+#include "../../src/shared/arq/board_ssot.cpp"
+#include "../../src/shared/arq/commands.cpp"
+#include "../../src/shared/arq/diagnostics.cpp"
 // NOLINTEND(bugprone-suspicious-include)
 #include "diagnostics_test_access.h"
 using namespace arq::app;

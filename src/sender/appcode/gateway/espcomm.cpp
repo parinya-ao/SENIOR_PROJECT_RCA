@@ -11,7 +11,7 @@
 #include "io.h"
 #include "lora_config.h"
 #include "lora_rx.h"
-#include "tracker_radio_packets.h"
+#include "shared/radio_protocol/tracker_radio_packets.h"
 
 namespace {
 constexpr uint32_t kI2cResetIntervalMs =

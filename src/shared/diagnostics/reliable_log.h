@@ -1,17 +1,18 @@
 #pragma once
 
 #include <Arduino.h>
+#include <lora.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "hello_config.h"
 #include "radio_diagnostics.h"
 #include "role_log.h"
-#include "shared/radio/radio_link.h"
-#include "ssot.h"
+#include "shared/hello_config.h"
+#include "shared/radio_protocol/ssot.h"
 
 namespace radio_diagnostics {
-/// Bounds each DATA fragment by both transport and exact-byte evidence capacity.
+/// Bounds each DATA fragment by both transport and exact-byte evidence
+/// capacity.
 inline uint8_t InteractivePayloadLimit(uint8_t transport_limit) {
   const uint8_t log_limit = updi_role_log_payload_limit();
   return log_limit < transport_limit ? log_limit : transport_limit;
@@ -25,7 +26,6 @@ inline void ReportInteractiveCapability(const char* role, const char* event,
            static_cast<unsigned>(InteractivePayloadLimit(transport_limit)));
   updi_role_log(role, line);
 }
-
 
 // The UPDI logger's queue is local to the role's translation unit.
 // Emits the configured build, PHY fingerprint, and protocol identity.

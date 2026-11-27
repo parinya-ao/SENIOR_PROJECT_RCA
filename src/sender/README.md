@@ -11,9 +11,9 @@ not identify which AVR is attached.
   LEDs, and normal Gateway radio transaction.
 - appcode/reliable.cpp implements the Sender half of the addressed SSOT
   DATA/ACK/NACK test.
-- appcode/arq/sender.cpp owns the Sender-specific ARQ session and radio polling.
-- shared/radio/radio_link.cpp is the addressed RadioLib adapter.
-- stable_lib/ssot owns the shared frame codec and campaign rules.
+- `src/shared/arq/sender_app.cpp` owns the ARQ sender session and radio polling.
+- `stable_lib/lora` owns the addressed RadioLib adapter.
+- `src/shared/radio_protocol` owns the shared frame codec and campaign rules.
 
 The reliable test path requests the configured payload, waits for radio TX
 completion, then accepts only an ACK matching the expected peer, campaign, and

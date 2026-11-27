@@ -86,6 +86,6 @@ def checked_cpp(build_env, node):
     return checked.Object(node)
 
 
-for source in ("stable_lib/ssot/ssot_codec.cpp", "stable_lib/arq/codec.cpp", "stable_lib/arq/sender.cpp", "stable_lib/arq/receiver.cpp", "stable_lib/ssot/ssot_session.cpp", "stable_lib/ssot/ssot_control_input.cpp",
-               "stable_lib/arq/commands.cpp", "stable_lib/arq/diagnostics.cpp"):
+for source in ("src/shared/radio_protocol/ssot_codec.cpp", "src/shared/arq/codec.cpp", "src/shared/arq/sender.cpp", "src/shared/arq/receiver.cpp", "src/shared/radio_protocol/ssot_session.cpp", "src/shared/radio_protocol/ssot_control_input.cpp",
+               "src/shared/arq/commands.cpp", "src/shared/arq/diagnostics.cpp"):
     env.AddBuildMiddleware(checked_cpp, "*" + source)

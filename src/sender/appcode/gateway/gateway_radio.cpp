@@ -4,16 +4,16 @@
 #define LORA_NONBLOCKING_LOG 1
 #include <Arduino.h>
 #include <lora.h>
-#include <string.h>
 #include <shared/diagnostics/reliable_log.h>
 #include <shared/protocol/interactive_command.h>
-#include <shared/protocol/reliable_transport.h>
-#include <ssot.h>
+#include <shared/radio_protocol/reliable_transport.h>
+#include <string.h>
 
 #include "gateway_app.h"
-#include "hello_config.h"
 #include "lora_rx.h"
 #include "sender/appcode/campaign_id.h"
+#include "shared/hello_config.h"
+#include "shared/radio_protocol/ssot.h"
 
 using Transport = reliable::Transport<LoRa>;
 static constexpr char kRole[] = "GATEWAY";
@@ -153,13 +153,14 @@ static void RunRequest(uint32_t now) {
   } else if (next != Request::kData) {
     StartProbe(next, now);
   } else {
-    const uint8_t* payload = interactive_transaction
-                                 ? host_payload
-                                 : reinterpret_cast<const uint8_t*>(LORA_HELLO_PAYLOAD);
+    const uint8_t* payload =
+        interactive_transaction
+            ? host_payload
+            : reinterpret_cast<const uint8_t*>(LORA_HELLO_PAYLOAD);
     const uint8_t payload_size =
         interactive_transaction ? host_payload_size : ssot::kHelloPayloadSize;
-    data_pending = transport.SendReliableData(
-        sequence, payload, payload_size, now);
+    data_pending =
+        transport.SendReliableData(sequence, payload, payload_size, now);
     if (data_pending)
       RecordEvent(nullptr, "DATA_TX_REQUESTED", ssot::kDataType, sequence, 0);
     else {
@@ -189,7 +190,8 @@ static void PollRadio() {
   if (request != Request::kNone) RunRequest(now);
   // Keep acknowledging exact Echo duplicates until the host advances or parks.
   // AcceptEcho still rejects any new DATA outside the active handoff.
-  if (data_pending || (bench && radio_ready)) transport.Poll(now, interactive_mode);
+  if (data_pending || (bench && radio_ready))
+    transport.Poll(now, interactive_mode);
   if (data_pending && !transport.IsActive()) {
     data_pending = false;
     if (transport.result() == Transport::Result::kAccepted) {
@@ -228,9 +230,9 @@ static void PollRadio() {
   if (awaiting_echo && !echo_data_validated && !transport.IsActive() &&
       now - echo_wait_started >= Transport::kTransactionTimeoutMs) {
     char line[72];
-    snprintf(line, sizeof line,
-             "ECHO_TIMEOUT SID=%04X T=%lu TYPE=%u Q=%u E=-1", campaign,
-             static_cast<unsigned long>(now), ssot::kDataType, sequence);
+    snprintf(line, sizeof line, "ECHO_TIMEOUT SID=%04X T=%lu TYPE=%u Q=%u E=-1",
+             campaign, static_cast<unsigned long>(now), ssot::kDataType,
+             sequence);
     updi_role_log(kRole, line);
     interactive_transaction = false;
     awaiting_echo = false;
@@ -253,8 +255,8 @@ static void PollRadio() {
     char line[72];
     snprintf(line, sizeof line,
              "ROUND_TRIP_DONE SID=%04X T=%lu TYPE=%u Q=%u E=0",
-             completed_campaign, static_cast<unsigned long>(now), ssot::kDataType,
-             completed_sequence);
+             completed_campaign, static_cast<unsigned long>(now),
+             ssot::kDataType, completed_sequence);
     updi_role_log(kRole, line);
   }
 }
@@ -402,15 +404,15 @@ void PollRadioConsole() {
   }
   if (!bench) return;
   if (!frame_byte && command == 'V') {
-    radio_diagnostics::ReportInteractiveCapability(
-        kRole, "INTERACTIVE_CAPS", Transport::kMaxData);
+    radio_diagnostics::ReportInteractiveCapability(kRole, "INTERACTIVE_CAPS",
+                                                   Transport::kMaxData);
     return;
   }
   if (!frame_byte && command == 'I') {
     if (radio_ready && !data_pending && !awaiting_echo) {
       interactive_mode = true;
-      radio_diagnostics::ReportInteractiveCapability(
-          kRole, "INTERACTIVE_READY", Transport::kMaxData);
+      radio_diagnostics::ReportInteractiveCapability(kRole, "INTERACTIVE_READY",
+                                                     Transport::kMaxData);
     }
     return;
   }
@@ -433,9 +435,8 @@ void PollRadioConsole() {
       updi_role_log(kRole, "HOST_DATA_REJECTED MODE_OR_BUSY");
       return;
     }
-    const auto result =
-        host_decoder.Feed(static_cast<uint8_t>(command), host_payload,
-                          sizeof(host_payload));
+    const auto result = host_decoder.Feed(static_cast<uint8_t>(command),
+                                          host_payload, sizeof(host_payload));
     if (result == decltype(host_decoder)::Result::kInvalidHex) {
       updi_role_log(kRole, "HOST_DATA_REJECTED HEX");
     } else if (result == decltype(host_decoder)::Result::kInvalidLength ||
@@ -461,8 +462,8 @@ void PollRadioConsole() {
     }
     return;
   }
-  if (data_pending || probe_pending || bench_park || request != Request::kNone ||
-      interactive_transaction)
+  if (data_pending || probe_pending || bench_park ||
+      request != Request::kNone || interactive_transaction)
     return;
   if (command == 'R') InitializeRadio(local_address);
   if (command == 'S') StartRadioTransaction();

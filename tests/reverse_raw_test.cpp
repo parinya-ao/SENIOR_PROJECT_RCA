@@ -1,8 +1,8 @@
 // Exercises the reverse raw application and its bounded diagnostic commands.
 #include <assert.h>
 
-#include "../stable_lib/arq/diagnostics.cpp"
-#include "../stable_lib/reverse_raw_app/reverse_raw_app.cpp"
+#include "../src/shared/arq/diagnostics.cpp"
+#include "../src/shared/diagnostics/reverse_raw_app.cpp"
 
 using namespace reverse_raw_app;
 #include "arq/diagnostics_test_access.h"

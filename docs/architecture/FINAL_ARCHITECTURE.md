@@ -1,6 +1,9 @@
 # Final LoRa firmware architecture
 
-## Status
+This page records the pre-migration architecture and build evidence. The current
+source owners and verification are in the [flat migration report](../migration/FLAT_ARCHITECTURE.md).
+
+## Historical status
 
 Sender, Receiver, shared protocol, radio access, and the Receiver handoff
 fixture have explicit source owners. The 19 role-bearing images build and the

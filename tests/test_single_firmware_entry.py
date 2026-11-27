@@ -62,12 +62,38 @@ class SingleFirmwareEntryTests(unittest.TestCase):
                     self.assertIn(role, roles)
                     self.assertEqual(entries, [f"{role}/appcode/main.cpp"])
                     self.assertTrue((ROOT / "src" / entries[0]).is_file())
-                    arq_sources = [source for source in sources if "/arq/" in source]
+                    arq_sources = [source for source in sources if source.startswith("shared/arq/")]
                     if "_arq" in target:
                         direction = (roles - {role}).pop() if target.endswith("_reverse") else role
-                        self.assertEqual(arq_sources, [f"{direction}/appcode/arq/{direction}.cpp"])
+                        self.assertCountEqual(
+                            arq_sources,
+                            [
+                                "shared/arq/arq_bench.cpp",
+                                "shared/arq/arq_ingress.cpp",
+                                "shared/arq/arq_radio.cpp",
+                                "shared/arq/board_ssot.cpp",
+                                "shared/arq/codec.cpp",
+                                "shared/arq/commands.cpp",
+                                "shared/arq/diagnostics.cpp",
+                                f"shared/arq/{direction}.cpp",
+                                f"shared/arq/{direction}_app.cpp",
+                            ],
+                        )
+                    elif target.endswith("_reverse_raw"):
+                        self.assertCountEqual(
+                            arq_sources,
+                            ["shared/arq/board_ssot.cpp", "shared/arq/diagnostics.cpp"],
+                        )
                     else:
                         self.assertEqual(arq_sources, [])
+                    for diagnostic, filename in (
+                        ("_mvp", "mvp_app.cpp"),
+                        ("_reverse_raw", "reverse_raw_app.cpp"),
+                    ):
+                        self.assertEqual(
+                            sources.count(f"shared/diagnostics/{filename}"),
+                            int(target.endswith(diagnostic)),
+                        )
                 self.assertTrue(all((ROOT / "src" / source).is_file() for source in sources))
                 self.assertFalse(
                     any(source.startswith(("app/", "features/")) for source in sources)

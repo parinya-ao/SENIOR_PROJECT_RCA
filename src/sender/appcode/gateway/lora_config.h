@@ -5,11 +5,11 @@
 #ifndef SENIOR_PROJECT_RCA_SRC_SENDER_LIB_LORA_CONFIG_H_
 #define SENIOR_PROJECT_RCA_SRC_SENDER_LIB_LORA_CONFIG_H_
 
-#include <hello_config.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "espcomm.h"
+#include "shared/hello_config.h"
 
 /// Holds the accepted local address after generated-PHY validation.
 struct LoraConfig {

@@ -59,7 +59,7 @@ void delay(unsigned ms) { elapsed_ms += ms; }
   } while (0)
 
 int main() {
-  InitializeReceiverGpio();
+  InitializeGpio();
   CHECK(LORA_PIN_CS == PIN_PD0);
   CHECK(LORA_PIN_RST == PIN_PD1);
   CHECK(LORA_PIN_IRQ == PIN_PD3);

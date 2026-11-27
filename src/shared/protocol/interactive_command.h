@@ -1,4 +1,5 @@
-// Incremental bounded UPDI command decoding for the existing reliable transport.
+// Incremental bounded UPDI command decoding for the existing reliable
+// transport.
 #ifndef SENIOR_PROJECT_RCA_SRC_SHARED_PROTOCOL_INTERACTIVE_COMMAND_H_
 #define SENIOR_PROJECT_RCA_SRC_SHARED_PROTOCOL_INTERACTIVE_COMMAND_H_
 

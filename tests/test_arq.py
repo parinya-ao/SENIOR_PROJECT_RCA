@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/config"))
 class ArqTests(unittest.TestCase):
     def test_adapter(self) -> None:
         for role in ("sender", "receiver"):
-            self.assertTrue((ROOT / f"src/{role}/appcode/arq/{role}.cpp").is_file())
+            self.assertTrue((ROOT / f"src/shared/arq/{role}_app.cpp").is_file())
         with tempfile.TemporaryDirectory() as directory:
             objects = []
             for source in ("codec", "sender", "receiver"):
@@ -28,10 +28,10 @@ class ArqTests(unittest.TestCase):
                         "clang",
                         "--driver-mode=g++",
                         "-std=c++17",
-                        "-Istable_lib/arq",
+                        "-Isrc/shared/arq",
                         "-Iinclude",
                         "-c",
-                        f"stable_lib/arq/{source}.cpp",
+                        f"src/shared/arq/{source}.cpp",
                         "-o",
                         obj,
                     ],
@@ -57,7 +57,7 @@ class ArqTests(unittest.TestCase):
                         "-Isrc",
                         "-Itests/raw_mvp_stub",
                         "-Iinclude",
-                        "-Istable_lib/arq",
+                        "-Isrc/shared/arq",
                         "-DLORA_ROLE_" + role,
                         "-DARQ_TEST_MODE",
                         '-DLORA_BUILD_ID="host-test"',
@@ -77,7 +77,7 @@ class ArqTests(unittest.TestCase):
                     subprocess.run([binary, failure], check=True)
 
     def test_portable_core(self) -> None:
-        self.assertTrue((ROOT / "stable_lib/arq/arq.h").exists(), "ARQ core missing")
+        self.assertTrue((ROOT / "src/shared/arq/arq.h").exists(), "ARQ core missing")
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "core"
             subprocess.run(
@@ -92,12 +92,12 @@ class ArqTests(unittest.TestCase):
                     "-g",
                     "-fsanitize=address,undefined",
                     "-fno-omit-frame-pointer",
-                    "-Istable_lib/arq",
+                    "-Isrc/shared/arq",
                     "-Iinclude",
                     "tests/arq/core_test.cpp",
-                    "stable_lib/arq/codec.cpp",
-                    "stable_lib/arq/sender.cpp",
-                    "stable_lib/arq/receiver.cpp",
+                    "src/shared/arq/codec.cpp",
+                    "src/shared/arq/sender.cpp",
+                    "src/shared/arq/receiver.cpp",
                     "-o",
                     str(binary),
                 ],
@@ -135,9 +135,9 @@ class ArqTests(unittest.TestCase):
         board = load(ROOT / "config/lora_system.json")
         outputs = arq_artifacts(cfg, radio, board, "test-source")
         self.assertEqual(outputs, arq_artifacts(cfg, radio, board, "test-source"))
-        self.assertIn("PIN_PD0", outputs["stable_lib/arq/board_ssot.c"])
+        self.assertIn("PIN_PD0", outputs["src/shared/arq/board_ssot.cpp"])
         self.assertIn("SPI1_SWAP_DEFAULT", outputs["include/generated/board_ssot.h"])
-        self.assertNotIn("SPI1_SWAP_DEFAULT", outputs["stable_lib/arq/board_ssot.c"])
+        self.assertNotIn("SPI1_SWAP_DEFAULT", outputs["src/shared/arq/board_ssot.cpp"])
         manifest_radio = json.loads(outputs["generated/arq_manifest.json"])["radio"]
         self.assertEqual(manifest_radio["frequency_hz"], 915_000_000)
         self.assertEqual(manifest_radio["tx_power_dbm"], 2)

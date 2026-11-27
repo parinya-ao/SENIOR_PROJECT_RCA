@@ -32,11 +32,11 @@ SOURCE_HASH_PATHS = (
     "tools/rca/gate1_live.py",
     "tools/rf_proof.py",
     "tools/device_detection/updi_probe.py",
-    "src/sender/appcode/arq/sender.cpp",
-    "src/receiver/appcode/arq/receiver.cpp",
-    "src/shared/diagnostics/arq_bench.cpp",
-    "src/shared/protocol/arq_ingress.cpp",
-    "src/shared/radio/arq_radio.cpp",
+    "src/shared/arq/sender_app.cpp",
+    "src/shared/arq/receiver_app.cpp",
+    "src/shared/arq/arq_bench.cpp",
+    "src/shared/arq/arq_ingress.cpp",
+    "src/shared/arq/arq_radio.cpp",
     "config/current_hardware.json",
     "generated/arq_manifest.json",
     "artifacts/arq/20261113T123837Z-standby/independent-verification.json",
@@ -920,10 +920,6 @@ def run_gate1(
         json.dumps(
             {
                 "repository_root": str(ROOT),
-                "requested_legacy_path": (
-                    "/home/parinya/university/iwing-tracker/"
-                    "gateway-lora/loraboard"
-                ),
                 "git_head": git_head,
                 "branch": subprocess.check_output(
                     ["git", "branch", "--show-current"], cwd=ROOT, text=True

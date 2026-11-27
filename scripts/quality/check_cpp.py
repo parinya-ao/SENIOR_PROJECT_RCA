@@ -19,12 +19,13 @@ ROOT = Path.cwd()
 REPORT = Path(os.environ.get("CPP_QUALITY_REPORT_DIR", "reports/static_analysis")).resolve()
 DOCS = Path(os.environ.get("CPP_QUALITY_DOCS_DIR", "docs/generated")).resolve()
 TARGETS = ("sender_hello", "receiver", "sender", "sender_arq_test", "receiver_arq_test")
-SOURCE_DIRS = ("src", "stable_lib/ssot", "stable_lib/arq")
+SOURCE_DIRS = ("src", "stable_lib/lora")
 SOURCES = sorted(
     str(path)
     for directory in SOURCE_DIRS
     for path in Path(directory).rglob("*")
     if path.suffix in {".cpp", ".h"}
+    and path.name != "board_ssot.cpp"
 )
 TOOLS = (
     "pio", "clang", "clang++", "clang-format", "clang-tidy", "doxygen",
@@ -34,12 +35,17 @@ RESULTS = []
 # Keep the existing status-line sequence and hardware initialization intact.
 # A new function over 15, or growth in an existing exception, fails the gate.
 COMPLEXITY_LIMITS = {
-    ("src/shared/diagnostics/arq_bench.cpp", "arq::app::FlushBenchStatus"): 20,
-    ("src/shared/radio/arq_radio.cpp", "arq::app::InitializeRadio"): 16,
+    ("src/shared/arq/arq_bench.cpp", "arq::app::FlushBenchStatus"): 20,
+    ("src/shared/arq/arq_radio.cpp", "arq::app::InitializeRadio"): 16,
     # The checked FAULT parser also rejects trailing non-whitespace input.
-    ("stable_lib/arq/commands.cpp", "arq::ParseCommand"): 22,
-    ("stable_lib/arq/receiver.cpp", "arq::HandleDataFrame"): 17,
-    ("stable_lib/arq/sender.cpp", "arq::HandleControlFrame"): 20,
+    ("src/shared/arq/commands.cpp", "arq::ParseCommand"): 22,
+    ("src/shared/arq/receiver.cpp", "arq::HandleDataFrame"): 17,
+    ("src/shared/arq/sender.cpp", "arq::HandleControlFrame"): 20,
+    # Existing diagnostic state machines moved from library discovery into src.
+    ("src/shared/diagnostics/mvp_app.cpp", "mvp_app::Initialize"): 16,
+    ("src/shared/diagnostics/mvp_app.cpp", "mvp_app::Poll"): 26,
+    ("src/shared/diagnostics/reverse_raw_app.cpp", "reverse_raw_app::Poll"): 30,
+    ("src/shared/diagnostics/role_log.h", "updi_role_log"): 20,
 }
 
 
@@ -166,7 +172,7 @@ def run_host_analysis(groups):
         db.mkdir(parents=True, exist_ok=True)
         (db / "compile_commands.json").write_text(json.dumps(entries, indent=2) + "\n")
         units = [entry["file"] for entry in entries]
-        tidy = ["clang-tidy", "-p", db, "--header-filter=(src/|stable_lib/(ssot|arq)/)", *units]
+        tidy = ["clang-tidy", "-p", db, "--header-filter=(src/|stable_lib/lora/)", *units]
         api = DOCS / "clang-doc" / variant
         clang_doc = ["clang-doc", "-p", db, "--format=yaml", f"--output={api}", *units]
         for command, log in ((tidy, logs[0]), (clang_doc, logs[3])):

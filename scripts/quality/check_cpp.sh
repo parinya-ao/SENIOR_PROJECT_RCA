@@ -64,9 +64,8 @@ run_support() {
 # Include active first-party support libraries omitted by the existing Python
 # runner. Vendor protothread headers and generated layout are not analyzed.
 mapfile -t support_sources < <(
-  rtk proxy rg --files stable_lib/shared stable_lib/task stable_lib/time-utils stable_lib/sleep \
-    stable_lib/iw_core stable_lib/iw_avr128da28 \
-    stable_lib/iw_tracker_radio_protocol stable_lib/lora stable_lib/updi_uart |
+  rtk proxy rg --files stable_lib/task stable_lib/time stable_lib/storage \
+    stable_lib/core stable_lib/avr128da28 stable_lib/updi_uart |
     rtk proxy rg '\.(cpp|h)$' |
     rtk proxy rg -v '(^|/)pt/|generated_layout\.h$'
 )
@@ -92,13 +91,11 @@ run_support "Lizard support scope" "lizard_support.csv" \
 
 support_flags=(
   -std=gnu++17 -fno-exceptions -fno-rtti
-  -Istable_lib/iw_core
-  -Istable_lib/iw_avr128da28
-  -Istable_lib/iw_tracker_radio_protocol
-  -Istable_lib/ssot
-  -Istable_lib/shared
+  -Istable_lib/core
+  -Istable_lib/avr128da28
+  -Istable_lib/lora
   -Istable_lib/task
-  -Istable_lib/sleep
+  -Istable_lib/time
   -Isrc/sender/appcode/gateway
   -Iinclude -Isrc
   -Itests/arq/stub -Itests/mvp_stub -Itests/gateway_stub
@@ -106,18 +103,20 @@ support_flags=(
 )
 resource_dir=$(clang++ -print-resource-dir)
 portable_support=(
-  stable_lib/iw_core/byte_codec.cpp
-  stable_lib/iw_avr128da28/adc.cpp
-  stable_lib/iw_avr128da28/provisioning.cpp
-  stable_lib/iw_avr128da28/routing.cpp
+  stable_lib/core/byte_codec.cpp
+  stable_lib/avr128da28/adc.cpp
+  stable_lib/avr128da28/device.cpp
+  stable_lib/avr128da28/provisioning.cpp
+  stable_lib/avr128da28/routing.cpp
   stable_lib/task/task.cpp
-  stable_lib/sleep/sleep.cpp
-  stable_lib/iw_tracker_radio_protocol/tracker_radio_codec.cpp
+  stable_lib/time/sleep.cpp
+  stable_lib/time/time-utils.cpp
+  src/shared/radio_protocol/tracker_radio_codec.cpp
 )
 for source in "${portable_support[@]}"; do
   stem="${source//\//_}"
   run_support "Support Clang-Tidy $source" "$stem.clang-tidy.txt" \
-    clang-tidy --header-filter='stable_lib/(iw_core|iw_avr128da28|iw_tracker_radio_protocol)/.*|stable_lib/task/task\.h$' \
+    clang-tidy --header-filter='stable_lib/(core|avr128da28)/.*|stable_lib/task/task\.h$|src/shared/radio_protocol/.*' \
       "$source" -- "${support_flags[@]}"
   run_support "Support Clang Analyzer $source" "$stem.analyzer.txt" \
     clang --analyze -Xanalyzer -analyzer-output=text -Xanalyzer -analyzer-werror \
@@ -126,16 +125,13 @@ for source in "${portable_support[@]}"; do
     include-what-you-use "-resource-dir=$resource_dir" \
       "${support_flags[@]}" "$source"
 done
-record_support "TimeUtils LLVM analysis" UNSUPPORTED \
-  "TimeLib does not declare GetUnixTime/SetUnixTime for host Clang; AVR GCC builds use the existing permissive flags"
 
 # This host fixture compiles the real Gateway I2C callback, task and byte codec.
 gateway_flags=(
   -std=c++17 -fno-exceptions -fno-rtti -Wno-return-type -ffunction-sections
   -Itests/gateway_stub -Itests/mvp_stub -Itests/radio_stub -Itests/avr_stub
-  -Itests/arq/stub -Iinclude -Isrc -Istable_lib/shared -Istable_lib/task
-  -Istable_lib/iw_core -Istable_lib/iw_tracker_radio_protocol
-  -Istable_lib/updi_uart -Istable_lib/lora -Istable_lib/ssot
+  -Itests/arq/stub -Iinclude -Isrc -Istable_lib/task
+  -Istable_lib/core -Istable_lib/updi_uart -Istable_lib/lora
   -DLORA_ROLE_SENDER=1
 )
 run_support "Gateway host Analyzer" "gateway_i2c.analyzer.txt" \

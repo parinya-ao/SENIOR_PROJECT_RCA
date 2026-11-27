@@ -6,7 +6,7 @@
 #else
 #include "../src/sender/appcode/main.cpp"
 #endif
-#include "../stable_lib/mvp_app/mvp_app.cpp"
+#include "../src/shared/diagnostics/mvp_app.cpp"
 
 using namespace mvp_app;
 

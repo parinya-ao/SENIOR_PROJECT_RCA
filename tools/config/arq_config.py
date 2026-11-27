@@ -121,7 +121,7 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
         "}",
         "#endif",
     ]
-    board_c = [
+    board_cpp = [
         "// Generated from config/radio_915.toml and config/lora_system.json.",
         "#include <Arduino.h>",
         '#include "generated/board_ssot.h"',
@@ -133,7 +133,7 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
             f"#define ARQ_SPI_ROUTE {radio[role]['spi_route']}",
         ]
         pins = radio[role]["pins"]
-        board_c += [
+        board_cpp += [
             f"{directive} defined(LORA_ROLE_{role.upper()})",
             "const arq_board board_ssot = {"
             + ", ".join("PIN_" + pins[k] for k in ("cs", "rst", "irq", "dio1"))
@@ -143,11 +143,11 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
         if role == "receiver":
             extras = system["receiver_board"]["pins"]
             for k in ("gps_enable", "sd_enable", "sd_cs"):
-                board_c += [
+                board_cpp += [
                     f" digitalWrite(PIN_{extras[k]}, HIGH);",
                     f" pinMode(PIN_{extras[k]}, OUTPUT);",
                 ]
-            board_c += [
+            board_cpp += [
                 "#if defined(ARQ_RADIO_ONLY_DIAGNOSTIC)",
                 f" pinMode(PIN_{extras['sd_detect']}, INPUT_PULLUP);",
                 "#else",
@@ -157,7 +157,7 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
                 f" pinMode(PIN_{pins['enable']}, OUTPUT);",
                 f" digitalWrite(PIN_{pins['enable']}, {radio[role]['radio_power_active_level']});",
             ]
-        board_c += [
+        board_cpp += [
             " digitalWrite(board_ssot.cs, HIGH);",
             " pinMode(board_ssot.cs, OUTPUT);",
             " pinMode(board_ssot.rst, INPUT);",
@@ -166,7 +166,7 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
             "}",
         ]
     board_h += ["#else", '#error "ARQ requires one role"', "#endif"]
-    board_c += ["#endif"]
+    board_cpp += ["#endif"]
     manifest = {
         "config": c,
         "config_hash": digest(c),
@@ -192,6 +192,6 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
     return {
         "include/generated/arq_config.h": "\n".join(h) + "\n",
         "include/generated/board_ssot.h": "\n".join(board_h) + "\n",
-        "stable_lib/arq/board_ssot.c": "\n".join(board_c) + "\n",
+        "src/shared/arq/board_ssot.cpp": "\n".join(board_cpp) + "\n",
         "generated/arq_manifest.json": json.dumps(manifest, sort_keys=True, indent=2) + "\n",
     }

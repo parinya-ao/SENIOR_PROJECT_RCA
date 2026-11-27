@@ -4,16 +4,16 @@
 #include "reliable.h"
 
 #include <Arduino.h>
-#include <status_leds.h>
+#include <lora.h>
 #include <string.h>
 
 #include "application_config.h"
 #include "generated/lora_receiver_board.h"
-#include "hello_config.h"
-#include "role_log.h"
 #include "shared/diagnostics/reliable_log.h"
-#include "shared/protocol/reliable_transport.h"
-#include "shared/radio/radio_link.h"
+#include "shared/diagnostics/role_log.h"
+#include "shared/hello_config.h"
+#include "shared/radio_protocol/reliable_transport.h"
+#include "shared/status_leds.h"
 #include "tracker_config.h"
 
 namespace reliable_app {
@@ -62,7 +62,8 @@ static void RecordTransportEvent(void*, const char* event, uint8_t type,
 #if !HELLO_RF_DIAGNOSTIC_ONLY
   if (interactive_mode && echo_pending &&
       strcmp(event, "ACK_CONFIRM_RX") == 0 && type == ssot::kAckType &&
-      sequence == echo_sequence && transport.event_campaign_id() == echo_campaign)
+      sequence == echo_sequence &&
+      transport.event_campaign_id() == echo_campaign)
     echo_confirmed = true;
 #endif
 }
@@ -72,7 +73,8 @@ static void RecordTransportEvent(void*, const char* event, uint8_t type,
 /// @param sequence Received DATA sequence used for diagnostic correlation.
 /// @param data Borrowed payload bytes, valid only for this callback.
 /// @param length Number of readable payload bytes.
-/// @return True only for a supported, nonempty payload within the log evidence bound.
+/// @return True only for a supported, nonempty payload within the log evidence
+/// bound.
 /// @post Rejection is returned to Transport, which sends the protocol NACK.
 static bool AcceptData(void*, uint8_t sequence, const uint8_t* data,
                        uint8_t length) {
@@ -84,7 +86,8 @@ static bool AcceptData(void*, uint8_t sequence, const uint8_t* data,
   }
   const uint8_t log_limit =
       radio_diagnostics::InteractivePayloadLimit(Transport::kMaxData);
-  if (!data || !length || length > log_limit || (interactive_mode && echo_pending) ||
+  if (!data || !length || length > log_limit ||
+      (interactive_mode && echo_pending) ||
       (!interactive_mode &&
        (length != ssot::kHelloPayloadSize ||
         memcmp(data, LORA_HELLO_PAYLOAD, ssot::kHelloPayloadSize) != 0))) {
@@ -318,7 +321,7 @@ void Poll() {
       event_queue.Push({"ECHO_SUPPRESSED_TEST", now, 0, ssot::kDataType,
                         echo_sequence, echo_campaign});
     } else if (!transport.SendReliableData(echo_sequence, accepted_payload,
-                                    accepted_payload_size, now)) {
+                                           accepted_payload_size, now)) {
       radio_ready = false;
       updi_role_log(kRole, "ECHO_DATA_START_FAILED");
     }

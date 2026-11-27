@@ -1,37 +1,24 @@
 # `stable_lib`
 
-`platformio.ini` sets `lib_dir = stable_lib`. Each library keeps its manifest,
-public headers, and implementation files directly in its own directory. The
+`platformio.ini` sets `lib_dir = stable_lib`. Libraries keep their public headers, implementation files, and any manifest
+directly in their own directory. The
 `library.json` manifests use `srcDir = "."` and `includeDir = "."`; keep C++
 namespaces in code, not in additional filesystem levels. The only nested files
 are the vendored protothread headers under `task/pt/`.
 
-| Library | Responsibility | Notes |
-|---|---|---|
-| `arq` | ARQ codec, sender/receiver state machines, diagnostics | `arq.h` is the umbrella API; generated `board_ssot.c` is written here. |
-| `debug` | Firmware debug logging and assertions | Keeps the existing `Debug.h` compatibility header. |
-| `firmware_app` | Compile-time selected application lifecycle | Called by the Arduino entry points. |
-| `gnss` | GNSS receiver data handling | Uses serial facilities supplied by the firmware target. |
-| `iw_avr128da28` | AVR128DA28 ADC, routing, RTC, and provisioning operations | Public headers use the `avr128da28_` prefix to avoid collisions. |
-| `iw_core` | Little-endian codecs, checked ranges, and fixed-capacity buffers | Platform-independent; no registry dependency. |
-| `iw_tracker_radio_protocol` | Legacy Tracker packet layouts and codec | Kept separate from SSOT; uses `iw_core`. |
-| `legacy_receiver` | Historical receiver application | Retained for its separate build environment. |
-| `legacy_sender` | Historical sender application | Retained for its separate build environment. |
-| `logger` | Compact firmware logging helpers | Writes through the selected platform serial output. |
-| `lora` | RadioLib-backed LoRa interface | Declares `jgromes/RadioLib` 7.1.2. |
-| `mcurses` | Bundled embedded terminal UI | Existing bundled source and API are retained. |
-| `mvp_app` | Minimal DATA/ACK application path | Used by its dedicated firmware profile. |
-| `printf` | Reduced-footprint formatted output | Existing bundled implementation is retained. |
-| `raw-storage` | Raw byte storage access | Storage driver is supplied by the selected target. |
-| `reverse_raw_app` | Reverse-direction raw radio diagnostics | Kept as a separate diagnostic profile. |
-| `sd-storage` | SD-card storage interface | Used only by profiles that enable removable storage. |
-| `sd-utils` | SD-card path and file helpers | Uses the storage interface selected by the profile. |
-| `shared` | Application settings and nonblocking status LEDs | Consumes generated profile settings. |
-| `sleep` | Bounded low-power sleep and wakeup policy | Uses the AVR RTC primitives. |
-| `ssot` | DATA/ACK/NACK codec and campaign/session rules | Owns protocol state; does not own radio hardware. |
-| `task` | Cooperative scheduler and project protothread wrappers | `pt/` contains the sole vendored nesting exception. |
-| `time-utils` | Tracker wall-clock conversion and formatting | Declares `paulstoffregen/Time` 1.6.1. |
-| `updi_uart` | C UPDI UART transport and role identity logging | Wraps the existing `third_party/upditerm` implementation. |
+| Library | Responsibility |
+|---|---|
+| `avr128da28` | AVR ADC, GPIO and bus routing, provisioning, RTC, and device primitives |
+| `core` | Byte codecs, checked ranges, and fixed-capacity ring buffer |
+| `debug` | Firmware debug logging and assertions via `debug.h` |
+| `gnss` | GNSS receiver integration |
+| `logger` | Compact firmware logging helpers |
+| `lora` | Addressed SX127x adapter and four-byte RadioHead header codec |
+| `printf` | Reduced-footprint formatted output |
+| `storage` | Raw sectors, templated SD storage, and SD file utilities |
+| `task` | Cooperative scheduler and its vendored protothread headers |
+| `time` | RTC-backed sleep, wall-clock conversions, and Time 1.6.1 integration |
+| `updi_uart` | C++ adapter compiling the pinned upditerm UART with C linkage |
 
 ## Adding and checking libraries
 

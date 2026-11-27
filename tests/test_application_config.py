@@ -80,8 +80,8 @@ class ApplicationConfigTests(unittest.TestCase):
             path = Path(directory)
             (path / "application_config.h").write_text(render(config))
             (path / "test.cpp").write_text(f'''#include <assert.h>
-#include "{ROOT}/stable_lib/arq/diagnostics.cpp"
-#include "{ROOT}/stable_lib/reverse_raw_app/reverse_raw_app.cpp"
+#include "{ROOT}/src/shared/arq/diagnostics.cpp"
+#include "{ROOT}/src/shared/diagnostics/reverse_raw_app.cpp"
 using namespace reverse_raw_app;
 const arq_board board_ssot = {{3,4,5,6}};
 void board_ssot_init() {{}}
@@ -105,7 +105,8 @@ int main() {{
                     "-Itests/arq/stub",
                     "-Itests/raw_mvp_stub",
                     "-Iinclude",
-                    "-Istable_lib/arq",
+                    "-Isrc",
+                    "-Isrc/shared/arq",
                     str(path / "test.cpp"),
                     "-o",
                     binary,

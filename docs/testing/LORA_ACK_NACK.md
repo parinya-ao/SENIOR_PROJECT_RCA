@@ -163,14 +163,14 @@ or RF transmission was attempted.
 | Responsibility | Owner | Selected environments |
 |---|---|---|
 | Normal Gateway application and host interface | src/sender/appcode/gateway | sender |
-| Addressed SSOT sender transaction | src/sender/appcode/reliable.cpp and src/shared/protocol/reliable_transport.h | sender_hello |
-| Tracker application and addressed SSOT receiver | src/receiver/appcode/reliable.cpp and src/shared/protocol/reliable_transport.h | receiver |
-| Sender ARQ application adapter | src/sender/appcode/arq/sender.cpp | sender_arq, sender_arq_test, sender_arq_radio_only |
-| Receiver ARQ application adapter | src/receiver/appcode/arq/receiver.cpp | receiver_arq, receiver_arq_test, receiver_arq_radio_only |
-| Shared addressed radio wrapper | src/shared/radio/radio_link.cpp and stable_lib/ssot/ssot_radio_header.h | sender_hello, receiver |
-| Shared ARQ radio ingress | src/shared/protocol/arq_ingress.cpp and src/shared/radio/arq_radio.cpp | ARQ variants |
-| Portable ARQ codec and algorithms | stable_lib/arq | ARQ variants and host tests |
-| Wrap-safe shared deadline comparison | stable_lib/arq/arq_deadline.h | Sender and Receiver ARQ adapters |
+| Addressed SSOT sender transaction | src/sender/appcode/reliable.cpp and src/shared/radio_protocol/reliable_transport.h | sender_hello |
+| Tracker application and addressed SSOT receiver | src/receiver/appcode/reliable.cpp and src/shared/radio_protocol/reliable_transport.h | receiver |
+| Sender ARQ application adapter | src/shared/arq/sender_app.cpp | sender_arq, sender_arq_test, sender_arq_radio_only |
+| Receiver ARQ application adapter | src/shared/arq/receiver_app.cpp | receiver_arq, receiver_arq_test, receiver_arq_radio_only |
+| Shared addressed radio wrapper | stable_lib/lora/lora.cpp and stable_lib/lora/ssot_radio_header.h | sender_hello, receiver |
+| Shared ARQ radio ingress | src/shared/arq/arq_ingress.cpp and src/shared/arq/arq_radio.cpp | ARQ variants |
+| Portable ARQ codec and algorithms | src/shared/arq | ARQ variants and host tests |
+| Wrap-safe shared deadline comparison | src/shared/arq/arq_deadline.h | Sender and Receiver ARQ adapters |
 | Receiver handoff fixture | src/receiver/bootloader/handoff | Offline fixture only |
 
 The two wire protocols are separate by design. The SSOT addressed transport
@@ -183,9 +183,9 @@ legacy test formats.
 flowchart LR
   SM[Sender main.cpp] --> SA[Sender application selection]
   SA --> SR[src/sender/appcode/reliable.cpp]
-  SR --> ST[src/shared/protocol/reliable_transport.h]
-  ST --> SC[stable_lib/ssot protocol constants]
-  ST --> SL[src/shared/radio/radio_link.cpp]
+  SR --> ST[src/shared/radio_protocol/reliable_transport.h]
+  ST --> SC[src/shared/radio_protocol protocol constants]
+  ST --> SL[stable_lib/lora/lora.cpp]
   SL --> RL[RadioLib SX127x]
 
   RM[Receiver main.cpp] --> RA[Receiver application selection]
@@ -193,14 +193,14 @@ flowchart LR
   RR --> ST
   RR --> SL
 
-  SAM[Sender ARQ application] --> SAT[src/sender/appcode/arq/sender.cpp]
-  RAT[Receiver ARQ application] --> RAR[src/receiver/appcode/arq/receiver.cpp]
-  SAT --> DL[stable_lib/arq/arq_deadline.h]
+  SAM[Sender ARQ application] --> SAT[src/shared/arq/sender_app.cpp]
+  RAT[Receiver ARQ application] --> RAR[src/shared/arq/receiver_app.cpp]
+  SAT --> DL[src/shared/arq/arq_deadline.h]
   RAR --> DL
-  SAT --> AI[src/shared/protocol/arq_ingress.cpp]
+  SAT --> AI[src/shared/arq/arq_ingress.cpp]
   RAR --> AI
-  AI --> AC[stable_lib/arq codec and state]
-  AI --> AR[src/shared/radio/arq_radio.cpp]
+  AI --> AC[src/shared/arq codec and state]
+  AI --> AR[src/shared/arq/arq_radio.cpp]
   AR --> RL
 ```
 
@@ -211,11 +211,11 @@ pins, and power sequencing.
 
 The addressed runtime transport constructs its type, sequence, and payload
 fields directly and uses the shared SSOT constants. The standalone
-`stable_lib/ssot/ssot_codec.cpp` codec is exercised by codec tests and legacy
+`src/shared/radio_protocol/ssot_codec.cpp` codec is exercised by codec tests and legacy
 consumers; it is not a second runtime encoder used by this transport.
 
 Both ARQ apps include their own role header. `IsDeadlineDue` is an inline
-wrap-safe millisecond comparison in `stable_lib/arq/arq_deadline.h`; moving it
+wrap-safe millisecond comparison in `src/shared/arq/arq_deadline.h`; moving it
 there removed the Receiver image's dependency on `sender.cpp` for one shared
 helper. Final link maps show only the matching role's transaction object and
 library member in each ARQ ELF.

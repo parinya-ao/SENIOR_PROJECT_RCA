@@ -10,8 +10,8 @@ state remain in place. Start with the [source map](src/README.md), the
 [hardware pin audit](PIN_MAPPING_AUDIT.md), and the
 [ACK/NACK protocol and test guide](docs/testing/LORA_ACK_NACK.md). Historical
 source ownership evidence is in [Source Ownership V2](docs/refactoring/SOURCE_OWNERSHIP_V2.md).
-The current [architecture](docs/architecture/FINAL_ARCHITECTURE.md),
-[regression matrix](docs/testing/REGRESSION_MATRIX.md),
+The [flat architecture and migration results](docs/migration/FLAT_ARCHITECTURE.md),
+[historical regression matrix](docs/testing/REGRESSION_MATRIX.md),
 [real-radio evidence](docs/testing/REAL_RADIO_EVIDENCE.md), and
 [deletion audit](docs/migration/DELETION_AUDIT.md) are separate focused references.
 
@@ -80,8 +80,7 @@ tests replace physical MCU/radio I/O and do not prove an RF link.
 
 ```sh
 pio check -e sender_arq --flags 'cppcheck: --enable=warning,performance,portability --std=c++17' --fail-on-defect high
-uvx --from clang-tidy clang-tidy stable_lib/ssot/ssot_codec.cpp stable_lib/ssot/ssot_session.cpp stable_lib/ssot/ssot_control_input.cpp stable_lib/arq/codec.cpp stable_lib/arq/sender.cpp stable_lib/arq/receiver.cpp stable_lib/arq/commands.cpp -- -std=c++17 -Istable_lib/ssot -Istable_lib/arq -Iinclude
-uvx --from clang-format clang-format --dry-run --Werror src/{sender,receiver}/appcode/main.cpp stable_lib/ssot/*.h stable_lib/ssot/*.cpp stable_lib/arq/*.h stable_lib/arq/*.cpp
+bash scripts/quality/check_cpp.sh
 ```
 
 The checked-in Clang configuration uses Google formatting and focused correctness
@@ -92,10 +91,9 @@ validation evidence is in [docs/testing/LORA_ACK_NACK.md](docs/testing/LORA_ACK_
 
 ## Preserved boundaries
 
-Generated board C, the vendor UPDI UART C integration, licensed mcurses, and the
-boot assembly/compile-time C contract remain in their original language. Python
-host tools remain Python. No repository-wide license is declared; existing
-third-party notices remain unchanged.
+The generated board implementation and the UPDI UART adapter compile as C++
+and expose C linkage. The boot handoff still uses assembly with a compile-time
+C contract. Third-party notices are retained with their sources.
 
 No migration command uploads firmware or changes fuses, EEPROM, boot Flash, pin
 maps or PHY settings. Physical startup, SPI/RF behavior, runtime stack/heap usage,

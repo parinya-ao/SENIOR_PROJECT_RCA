@@ -25,10 +25,11 @@ UEsDBBQAAAAIAKIWcldvPVeFUgAAAF4AAAATAAAAY2VydGlmaS9fX2luaXRfXy5weUsrys9V0EvOL0pV
 """
 
 
-def create_temp_dir():
+def create_temp_dir(default_parent=None):
     try:
         parent_dir = os.getenv(
-            "PLATFORMIO_INSTALLER_TMPDIR", os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+            "PLATFORMIO_INSTALLER_TMPDIR",
+            default_parent or os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
         )
         tmp_dir = tempfile.mkdtemp(dir=parent_dir, prefix=".piocore-installer-")
         testscript_path = os.path.join(tmp_dir, "test.py")
@@ -48,8 +49,8 @@ def bootstrap():
     pioinstaller.__main__.main()
 
 
-def main():
-    runtime_tmp_dir = create_temp_dir()
+def main(default_parent=None):
+    runtime_tmp_dir = create_temp_dir(default_parent)
     os.environ["TMPDIR"] = runtime_tmp_dir
     tmp_dir = tempfile.mkdtemp(dir=runtime_tmp_dir)
     try:

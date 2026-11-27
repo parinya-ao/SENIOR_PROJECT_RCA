@@ -45,13 +45,13 @@ radio profile และยังไม่ได้วัด clock จริง�
 2. ตรวจว่า Codex client ที่ใช้อยู่รองรับ native `/goal` แล้วตรวจสถานะว่า Goal ทำงานจริง. การมี TOML หรือ Markdown ไม่ได้ทำให้ Goal ใน thread เริ่มทำงานเอง.
 3. คัดลอกบรรทัดแรกของ `CODEX_GOAL.md` ที่ขึ้นต้นด้วย `/goal` ส่งเป็นข้อความใน Codex.
 4. ส่งเนื้อหาที่เหลือทั้งหมดของ `CODEX_GOAL.md` เป็นคำสั่งประกอบใน thread เดิม. หาก Codex client รองรับ paste ข้อความยาวในคำสั่งเดียว จะส่งพร้อมกันก็ได้ แต่ห้ามละ Hard Constraints.
-5. ให้ Codex ตรวจ/รวม `AGENTS_APPEND.md` กับ AGENTS.md เดิมตามความเหมาะสม และใช้ `GOAL_POLICY.toml` เป็น project-owned policy หากไม่มีของเดิม.
+5. ให้ Codex ตรวจ/รวม `AGENTS_APPEND.md` กับ AGENTS.md เดิมตามความเหมาะสม และใช้ `automation/goal_policy.toml` เป็น project-owned policy หากไม่มีของเดิม.
 6. ห้ามเปิด `multi_agent = true` ใน `~/.codex/config.toml` หรือใช้ฟีเจอร์ parallel agents.
 7. หากมี graphify-out ให้ใช้ `graphify query` ก่อนค้นหรือเปิด source และใช้ `graphify update .` หลังแก้โค้ด. ใช้ CodeGraph เมื่อ repository มี index ที่ใช้งานได้. อย่าติดตั้งหรือสร้าง index ใหม่โดยไม่จำเป็น.
 8. สำหรับการส่งคลื่น RF จริง ให้ยืนยันความถี่/กำลังส่ง/หน้าที่ของอุปกรณ์/port ก่อนทดสอบ และอย่า upload firmware ลง BOOT/fuses.
 
 ## ความต่างระหว่าง Goal กับ config
-`/goal` เป็นสถานะต่อเนื่องของ **Codex thread** ไม่ใช่ค่าที่ Codex อ่านจากไฟล์ `GOAL_POLICY.toml` โดยอัตโนมัติ. ไฟล์ TOML นี้เป็น template นโยบายของ repository เพื่อสร้าง runner/ตรวจ acceptance เท่านั้น.
+`/goal` เป็นสถานะต่อเนื่องของ **Codex thread** ไม่ใช่ค่าที่ Codex อ่านจากไฟล์ `automation/goal_policy.toml` โดยอัตโนมัติ. ไฟล์ TOML นี้เป็น template นโยบายของ repository เพื่อสร้าง runner/ตรวจ acceptance เท่านั้น.
 
 ## จุดที่ต้องพิสูจน์
 - RadioLib SX127x `setNodeAddress` ใช้กับ FSK hardware filtering เท่านั้น ไม่ใช่ LoRa.

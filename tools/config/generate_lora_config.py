@@ -129,7 +129,7 @@ def source_fingerprint() -> str:
             if path.is_file()
             and path.suffix in (".h", ".c", ".cpp", ".py", ".ini")
             and not path.is_relative_to(ROOT / "include/generated")
-            and path != ROOT / "stable_lib/arq/board_ssot.c"
+            and path != ROOT / "src/shared/arq/board_ssot.cpp"
         }
     )
 
@@ -344,12 +344,7 @@ def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]
             }
     outputs["generated/lora_manifest.json"] = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
 
-    python_profile = _profile_python(radio_source)
-    outputs["generated/radio_915_profile.py"] = python_profile
-    for integration in ("gateway-lora", "gateway-lora_dev"):
-        outputs[f"../iwing-tracker/{integration}/mainboard/src/radio_915_profile.py"] = (
-            python_profile
-        )
+    outputs["generated/radio_915_profile.py"] = _profile_python(radio_source)
     from arq_config import (  # type: ignore[import-not-found]
         arq_artifacts,
         load_arq,
@@ -407,7 +402,7 @@ def prepare_build_inputs() -> None:
     outputs = artifacts(load(ROOT / "config/lora_system.json"))
     manifests = {"generated/lora_manifest.json", "generated/arq_manifest.json"}
     for name, contents in outputs.items():
-        if name in manifests or name.startswith("../"):
+        if name in manifests:
             continue
         path = ROOT / name
         if not path.is_file() or path.read_text() != contents:

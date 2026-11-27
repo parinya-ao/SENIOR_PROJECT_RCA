@@ -10,9 +10,9 @@ peers, and unrelated campaigns are discarded before application acceptance.
 - main.cpp delegates setup and loop to the application selected by the build.
 - appcode/reliable.cpp owns Tracker startup, payload validation, duplicate
   handling, and SSOT ACK/NACK transmission.
-- appcode/arq/receiver.cpp owns the Receiver half of the separate ARQ test.
-- shared/protocol/reliable_transport.h contains the shared transaction states.
-- stable_lib/ssot owns the packet codec and duplicate-session helpers.
+- `src/shared/arq/receiver_app.cpp` owns the receiver half of the ARQ test.
+- `src/shared/radio_protocol` owns the shared transaction states, packet codec,
+  and duplicate-session helpers.
 
 For the SSOT test, the application accepts only the configured 11-byte
 hello-world payload. Repeated accepted DATA gets an ACK without a second

@@ -12,13 +12,13 @@
 #include "avr128da28_provisioning.h"
 #include "debug.h"
 #include "espcomm.h"
-#include "hello_config.h"
 #include "io.h"
 #include "lora_rx.h"
 #include "ring_buffer.h"
-#include "status_leds.h"
+#include "shared/hello_config.h"
+#include "shared/radio_protocol/tracker_radio_packets.h"
+#include "shared/status_leds.h"
 #include "task.h"
-#include "tracker_radio_packets.h"
 
 namespace gateway_app {
 

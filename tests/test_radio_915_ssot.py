@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -323,7 +324,7 @@ class Radio915ValidationTests(unittest.TestCase):
                         *flags,
                         "-",
                     ],
-                    input='#include "stable_lib/shared/hello_config.h"\n'
+                    input='#include "src/shared/hello_config.h"\n'
                     'static_assert(HELLO_RF_TX_POWER_DBM == 5, "candidate power");\n',
                     text=True,
                     capture_output=True,
@@ -334,15 +335,19 @@ class Radio915ValidationTests(unittest.TestCase):
     def test_gateway_mainboard_profile_keeps_address_wire_shape(self) -> None:
         import tools.config.generate_lora_config as generator
 
+        integration_root = os.environ.get("LORA_GATEWAY_INTEGRATION_ROOT")
+        if not integration_root:
+            self.skipTest("LORA_GATEWAY_INTEGRATION_ROOT is required for the mainboard fixture")
+        root = Path(integration_root)
         generator.generate(check=True)
         for relative in ("gateway-lora/mainboard/src", "gateway-lora_dev/mainboard/src"):
-            directory = ROOT.parent / "iwing-tracker" / relative
+            directory = root / relative
             profile_source = (directory / "radio_915_profile.py").read_text()
             self.assertEqual(profile_source, (ROOT / "generated/radio_915_profile.py").read_text())
 
         # The development tree contains only its generated profile. Verify the
         # complete I2C contract against the tracked Gateway implementation.
-        directory = ROOT.parent / "iwing-tracker/gateway-lora/mainboard/src"
+        directory = root / "gateway-lora/mainboard/src"
         loraboard = (directory / "loraboard.py").read_text()
         main = (directory / "main.py").read_text()
         config = (directory / "config.txt").read_text()
@@ -384,7 +389,7 @@ class I2cRadioConfigTests(unittest.TestCase):
                     "-I",
                     str(ROOT / "tests/avr_stub"),
                     "-I",
-                    str(ROOT / "stable_lib/shared"),
+                    str(ROOT / "src"),
                     "-I",
                     str(ROOT / "src/sender/appcode/gateway"),
                     "-DLORA_ROLE_SENDER=1",

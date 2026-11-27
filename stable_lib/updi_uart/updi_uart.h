@@ -2,6 +2,14 @@
 #ifndef SENIOR_PROJECT_RCA_STABLE_LIB_UPDI_UART_SRC_UPDI_UART_H_
 #define SENIOR_PROJECT_RCA_STABLE_LIB_UPDI_UART_SRC_UPDI_UART_H_
 
+#include <stdint.h>
+
+#if defined(__cplusplus) && !defined(_Bool)
+#define _Bool bool
 #include "../../third_party/upditerm/updi_uart.h"
+#undef _Bool
+#else
+#include "../../third_party/upditerm/updi_uart.h"
+#endif
 
 #endif  // SENIOR_PROJECT_RCA_STABLE_LIB_UPDI_UART_SRC_UPDI_UART_H_

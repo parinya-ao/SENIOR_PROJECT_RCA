@@ -37,8 +37,8 @@ class BuildEnvironment(dict[str, object]):
 class CppMigrationTests(unittest.TestCase):
     def test_arq_role_adapters_include_only_their_transaction_api(self) -> None:
         """Keep Sender and Receiver application headers on their own role."""
-        sender = (ROOT / "src/sender/appcode/arq/sender.cpp").read_text()
-        receiver = (ROOT / "src/receiver/appcode/arq/receiver.cpp").read_text()
+        sender = (ROOT / "src/shared/arq/sender_app.cpp").read_text()
+        receiver = (ROOT / "src/shared/arq/receiver_app.cpp").read_text()
 
         self.assertIn('#include "arq_sender.h"', sender)
         self.assertNotIn('#include "arq_receiver.h"', sender)
@@ -56,8 +56,9 @@ class CppMigrationTests(unittest.TestCase):
                         "g++",
                         "-std=c++17",
                         "-fsyntax-only",
-                        "-Istable_lib/ssot",
-                        "-Istable_lib/arq",
+                        "-Isrc/shared/radio_protocol",
+                        "-Istable_lib/lora",
+                        "-Isrc/shared/arq",
                         "-Iinclude",
                         "-x",
                         "c++",

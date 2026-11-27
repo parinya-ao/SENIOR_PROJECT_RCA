@@ -74,20 +74,17 @@ class ReceiverHardwareTests(unittest.TestCase):
                 validate(changed)
 
     def test_gpio_powers_radio_before_spi_without_touching_sd_or_reset(self) -> None:
-        # Compile the actual static GPIO function, replacing only Arduino I/O.
-        source = (ROOT / "stable_lib/legacy_receiver/legacy_receiver.cpp").read_text()
-        first = source.index("static void InitializeReceiverGpio()")
-        last = source.index("\nvoid Initialize()", first)
-        aliases = "\n".join(
-            line
-            for line in source[:first].splitlines()
-            if line.startswith(("#define PIN_", "#define LED"))
-        )
+        # Compile the active GPIO functions, replacing only Arduino I/O.
+        source = (ROOT / "src/receiver/appcode/reliable.cpp").read_text()
+        gpio_functions = []
+        for name in ("InitializeRoleGpio", "InitializeGpio"):
+            first = source.index(f"static void {name}()")
+            last = source.index("\n}", first) + 2
+            gpio_functions.append(source[first:last])
         fixture = (
             '#include "include/application_config.h"\n'
             '#include "include/generated/lora_receiver_board.h"\n'
             '#include "include/generated/radio_915_config.h"\n'
-            + aliases
             + "\nstruct FakeLed { void Begin(uint32_t) {\n"
             + "  digitalWriteFast(LORA_PIN_LED1, HIGH);\n"
             + "  pinModeFast(LORA_PIN_LED1, OUTPUT);\n"
@@ -96,7 +93,7 @@ class ReceiverHardwareTests(unittest.TestCase):
             + "} };\n"
             + "static FakeLed led_status;\n"
             + "static uint32_t millis() { return 0; }\n"
-            + source[first:last]
+            + "\n".join(gpio_functions)
         )
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)

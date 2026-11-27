@@ -377,11 +377,11 @@ class Gate1Tests(unittest.TestCase):
         from tools.rca import gate1_live
 
         for name in (
-            "src/sender/appcode/arq/sender.cpp",
-            "src/receiver/appcode/arq/receiver.cpp",
-            "src/shared/diagnostics/arq_bench.cpp",
-            "src/shared/protocol/arq_ingress.cpp",
-            "src/shared/radio/arq_radio.cpp",
+            "src/shared/arq/sender_app.cpp",
+            "src/shared/arq/receiver_app.cpp",
+            "src/shared/arq/arq_bench.cpp",
+            "src/shared/arq/arq_ingress.cpp",
+            "src/shared/arq/arq_radio.cpp",
         ):
             with self.subTest(source=name):
                 self.assertIn(name, gate1_live.SOURCE_HASH_PATHS)

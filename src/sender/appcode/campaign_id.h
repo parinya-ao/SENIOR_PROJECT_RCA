@@ -2,8 +2,9 @@
 #define SENIOR_PROJECT_RCA_SRC_APP_CAMPAIGN_ID_H_
 
 #include <Arduino.h>
-#include <ssot.h>
 #include <stdint.h>
+
+#include "shared/radio_protocol/ssot.h"
 
 /// @file
 /// @brief Generates runtime correlation identifiers for reliable DATA/ACK.

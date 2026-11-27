@@ -383,16 +383,13 @@ class HardwareGateTests(unittest.TestCase):
         )
         for role in ("sender", "receiver"):
             self.assertIn(constructor, (root / f"src/{role}/appcode/reliable.cpp").read_text())
-        self.assertIn(
-            constructor, (root / "stable_lib/legacy_receiver/legacy_receiver.cpp").read_text()
-        )
 
     def test_both_radio_setups_keep_dio1_input_and_reset_deasserted(self) -> None:
         root = Path(__file__).resolve().parents[1]
         sender = (root / "src/sender/appcode/gateway/io.cpp").read_text()
         self.assertIn("pinModeFast(PIN_LORA_DIO1, INPUT);", sender)
         self.assertIn("digitalWriteFast(PIN_LORA_RST, HIGH);", sender)
-        receiver = (root / "stable_lib/legacy_receiver/legacy_receiver.cpp").read_text()
+        receiver = (root / "src/receiver/appcode/reliable.cpp").read_text()
         self.assertIn("pinModeFast(LORA_PIN_RST, INPUT);", receiver)
         self.assertIn("pinModeFast(LORA_PIN_DIO1, INPUT);", receiver)
 
@@ -472,7 +469,7 @@ class HardwareGateTests(unittest.TestCase):
                 "-DAPPLICATION_BUILD",
                 "-DLORA_SSOT_GENERATED=1",
                 "-DHELLO_RF_LONG_RANGE=1",
-                "-Istable_lib/shared",
+                "-Isrc/shared",
             ]
         )
         self.assertFalse(validator(changed_receiver))
@@ -539,8 +536,8 @@ class HardwareGateTests(unittest.TestCase):
             source_args = [
                 arg for _, argv in proof.commands for arg in argv if arg.endswith((".cpp", ".c"))
             ]
-            self.assertIn("src/shared/radio/radio_link.cpp", source_args)
-            self.assertNotIn("stable_lib/lora/lora.cpp", source_args)
+            self.assertIn("stable_lib/lora/lora.cpp", source_args)
+            self.assertNotIn("src/shared/radio/radio_link.cpp", source_args)
             self.assertNotIn("lib/lora/src/lora.cpp", source_args)
 
     def test_effective_upload_flags_and_ports_are_checked(self) -> None:

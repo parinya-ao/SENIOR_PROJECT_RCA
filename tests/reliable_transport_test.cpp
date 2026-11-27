@@ -1,9 +1,10 @@
+#include "shared/radio_protocol/reliable_transport.h"
+
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "shared/protocol/interactive_command.h"
-#include "shared/protocol/reliable_transport.h"
 
 struct Packet {
   uint8_t source = 0U;

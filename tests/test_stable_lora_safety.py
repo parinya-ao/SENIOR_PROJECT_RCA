@@ -170,11 +170,9 @@ class StableLoraSafetyTests(unittest.TestCase):
             "-fno-sanitize-link-c++-runtime",
             "-D_Bool=bool",
             "-I" + str(ROOT / "tests/radio_stub"),
-            "-I" + str(ROOT / "src"),
             "-I" + str(ROOT / "stable_lib/lora"),
-            "-I" + str(ROOT / "stable_lib/ssot"),
             str(cls.source),
-            str(ROOT / "src/shared/radio/radio_link.cpp"),
+            str(ROOT / "stable_lib/lora/lora.cpp"),
             "-o",
             str(cls.binary),
         ]

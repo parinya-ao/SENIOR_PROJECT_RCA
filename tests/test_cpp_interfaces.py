@@ -22,6 +22,7 @@ class CppInterfaceTests(unittest.TestCase):
                     "-Wextra",
                     "-Werror",
                     "-Istable_lib/updi_uart",
+                    "-Isrc",
                     "tests/role_log_test.cpp",
                     "-o",
                     binary,
@@ -51,9 +52,9 @@ class CppInterfaceTests(unittest.TestCase):
                     "-std=c++17",
                     "-fsanitize=address,undefined",
                     "-Itests/sd_stub",
-                    "-Istable_lib/sd-utils",
+                    "-Istable_lib/storage",
                     "tests/sd_utils_test.cpp",
-                    "stable_lib/sd-utils/sd-utils.cpp",
+                    "stable_lib/storage/sd-utils.cpp",
                     "-o",
                     binary,
                 ],
@@ -80,11 +81,11 @@ class CppInterfaceTests(unittest.TestCase):
                         "-Wextra",
                         "-Werror",
                         "-Iinclude",
-                        "-Istable_lib/arq",
+                        "-Isrc/shared/arq",
                         "-DARQ_TEST_MODE=1",
                         "-DLORA_ROLE_" + role,
                         "tests/arq/commands_test.cpp",
-                        "stable_lib/arq/commands.cpp",
+                        "src/shared/arq/commands.cpp",
                         "-o",
                         binary,
                     ],
@@ -124,7 +125,7 @@ class CppInterfaceTests(unittest.TestCase):
             subprocess.run([binary], check=True)
 
     def test_headers_are_self_contained(self) -> None:
-        """Compile each public protocol header without relying on include order."""
+        """Compile the protocol headers and the standalone LoRa interface."""
         headers = [
             "arq_codec.h",
             "arq_sender.h",
@@ -132,10 +133,21 @@ class CppInterfaceTests(unittest.TestCase):
             "ssot_codec.h",
             "ssot_session.h",
             "ssot_control_input.h",
+            "lora.h",
         ]
         for header in headers:
             with self.subTest(header=header):
-                result = subprocess.run(
+                include_paths = (
+                    ["-Itests/radio_stub", "-Istable_lib/lora"]
+                    if header == "lora.h"
+                    else [
+                        "-Isrc/shared/arq",
+                        "-Isrc/shared/radio_protocol",
+                        "-Istable_lib/lora",
+                        "-Iinclude",
+                    ]
+                )
+                result = subprocess.run(  # noqa: S603 -- compiler and include paths are fixed
                     [
                         "g++",
                         "-std=c++17",
@@ -143,15 +155,13 @@ class CppInterfaceTests(unittest.TestCase):
                         "-Wextra",
                         "-Werror",
                         "-fsyntax-only",
-                        "-Istable_lib/arq",
-                        "-Istable_lib/ssot",
-                        "-Iinclude",
+                        *include_paths,
                         "-x",
                         "c++",
                         "-",
                     ],
                     cwd=ROOT,
-                    input=f'#include "{header}"\n',
+                    input=f"#include <{header}>\n",
                     capture_output=True,
                     text=True,
                     check=False,
@@ -165,8 +175,9 @@ class CppInterfaceTests(unittest.TestCase):
                 "g++",
                 "-std=c++17",
                 "-fsyntax-only",
-                "-Istable_lib/arq",
-                "-Istable_lib/ssot",
+                "-Isrc/shared/arq",
+                "-Isrc/shared/radio_protocol",
+                "-Istable_lib/lora",
                 "-Iinclude",
                 "-x",
                 "c++",
