@@ -7,7 +7,7 @@
 
 #if (defined(LORA_APP_GATEWAY) + defined(LORA_APP_RELIABLE) + \
      defined(LORA_APP_ARQ) + defined(LORA_APP_MVP) +          \
-     defined(LORA_APP_REVERSE_RAW)) != 1
+     defined(LORA_APP_REVERSE_RAW) + defined(LORA_APP_FOTA)) != 1
 #error "Select exactly one firmware application"
 #endif
 
@@ -26,6 +26,9 @@ namespace selected = reverse_raw_app;
 #elif defined(LORA_APP_GATEWAY)
 #include "gateway/gateway_app.h"
 namespace selected = gateway_app;
+#elif defined(LORA_APP_FOTA)
+#include "sender/fota_app.h"
+namespace selected = fota_app;
 #else
 #error "Select one application for this board"
 #endif

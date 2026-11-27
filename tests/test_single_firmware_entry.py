@@ -49,7 +49,7 @@ class SingleFirmwareEntryTests(unittest.TestCase):
             if section.startswith("env:")
         }
         self.assertLessEqual(profiles, targets.keys())
-        self.assertEqual(len(targets) - len(profiles), 19)
+        self.assertEqual(len(targets) - len(profiles), 23)
         for target, options in targets.items():
             with self.subTest(target=target):
                 filters = options["build_src_filter"]

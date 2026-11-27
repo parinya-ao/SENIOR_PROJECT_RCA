@@ -679,3 +679,22 @@ tools/rf_stress/**/*.pyc
 !tests/rf_stress_special/**
 tests/rf_stress_special/**/__pycache__/
 tests/rf_stress_special/**/*.pyc
+
+# FOTA build products
+generated/fota_receiver_v2.bin
+generated/fota_v2_image.bin
+generated/fota_layout/
+
+# FOTA sources, tests and tooling (new, tracked).
+!src/receiver/fota_*
+!src/receiver/staging.h
+!src/receiver/bootloader/fota_boot*
+!src/sender/fota_*
+!src/sender/sender_store.*
+!tests/fota/
+!tests/fota/**
+!scripts/
+!scripts/quality/
+scripts/quality/*
+!scripts/quality/fota_tests.sh
+!scripts/quality/fota_build.sh

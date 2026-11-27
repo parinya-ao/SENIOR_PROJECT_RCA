@@ -32,13 +32,15 @@ roles_by_environment.update(
     }
 )
 roles_by_environment.update({role + "_reverse_raw": role for role in ("sender", "receiver")})
+FOTA_ROLES = {"sender_fota": "sender", "receiver_fota": "receiver", "receiver_fota_v2": "receiver", "receiver_fota_boot": "receiver"}
+roles_by_environment.update(FOTA_ROLES)
 try:
     role = roles_by_environment[base_environment]
 except KeyError as error:
     msg = f"PlatformIO environment has no radio role: {env['PIOENV']}"
     raise ValueError(msg) from error
 board = config[f"{role}_board"]
-if int(env.GetProjectOption("board_build.text_section_start"), 0) != board["image_start"]:
+if env["PIOENV"] not in FOTA_ROLES and int(env.GetProjectOption("board_build.text_section_start"), 0) != board["image_start"]:
     msg = "PlatformIO parsed a stale image start; run generation and rebuild"
     raise ValueError(msg)
 flags = env.GetProjectOption("build_flags")
@@ -53,6 +55,20 @@ for flag in flags:
     if flag.startswith(("-DLORA_ROLE_SENDER", "-DLORA_ROLE_RECEIVER")):
         msg = f"Role is generated from config/radio_915.toml: {flag}"
         raise ValueError(msg)
+if env["PIOENV"] in FOTA_ROLES:
+    from tools.config import fota_config
+    rendered = fota_config.render(fota_config.load(ROOT / "config/config.toml"))
+    generated = ROOT / "generated/protocol_constants.h"
+    if not generated.exists() or generated.read_text() != rendered:
+        _write_atomic(generated, rendered)
+    if env["PIOENV"] == "sender_fota":
+        address = fota_config.load(ROOT / "config/config.toml")["fota"]["image"]["flash_address"]
+        env.Append(LINKFLAGS=[f"-Wl,--section-start=.fota_image=0x{address:X}", "-Wl,--undefined=kFotaImage"])
+    fota_config.write_layout(
+        fota_config.load(ROOT / "config/config.toml"),
+        ROOT / "include/generated/lora_receiver_board.h",
+        ROOT / "generated/fota_layout/generated/lora_receiver_board.h",
+    )
 defines = [(f"LORA_ROLE_{role.upper()}", 1)]
 if role == "receiver":
     defines.append(("LORA_RECEIVER_BOARD", 1))

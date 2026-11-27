@@ -7,7 +7,7 @@
 
 #if (defined(LORA_APP_GATEWAY) + defined(LORA_APP_RELIABLE) + \
      defined(LORA_APP_ARQ) + defined(LORA_APP_MVP) +          \
-     defined(LORA_APP_REVERSE_RAW)) != 1
+     defined(LORA_APP_REVERSE_RAW) + defined(LORA_APP_FOTA) + defined(LORA_APP_FOTA_BOOT)) != 1
 #error "Select exactly one firmware application"
 #endif
 
@@ -23,11 +23,23 @@ namespace selected = mvp_app;
 #elif defined(LORA_APP_REVERSE_RAW)
 #include "shared/diagnostics/reverse_raw_app.h"
 namespace selected = reverse_raw_app;
+#elif defined(LORA_APP_FOTA)
+#include "receiver/fota_app.h"
+namespace selected = fota_app;
+#elif defined(LORA_APP_FOTA_BOOT)
+#include "receiver/bootloader/fota_boot_app.h"
+namespace selected = fota_boot_app;
 #else
 #error "Select one application for this board"
 #endif
 
-void onPreMain() { _PROTECTED_WRITE(CPUINT.CTRLA, 0); }
+#if defined(LORA_APP_FOTA_BOOT)
+constexpr uint8_t kVectorSelect = CPUINT_IVSEL_bm;
+#else
+constexpr uint8_t kVectorSelect = 0;
+#endif
+
+void onPreMain() { _PROTECTED_WRITE(CPUINT.CTRLA, kVectorSelect); }
 
 void setup() { selected::Initialize(); }
 void loop() { selected::Poll(); }
