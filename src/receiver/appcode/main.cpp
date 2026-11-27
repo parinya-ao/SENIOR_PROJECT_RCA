@@ -1,5 +1,9 @@
 // Arduino lifecycle for the physical Receiver board.
+#if defined(LORA_APP_FOTA) || defined(LORA_APP_FOTA_BOOT)
+#include "shared/fota/avr_sdk.h"
+#else
 #include <Arduino.h>
+#endif
 
 #if !defined(LORA_ROLE_RECEIVER)
 #error "Wrong board role for this entry point"
@@ -7,7 +11,8 @@
 
 #if (defined(LORA_APP_GATEWAY) + defined(LORA_APP_RELIABLE) + \
      defined(LORA_APP_ARQ) + defined(LORA_APP_MVP) +          \
-     defined(LORA_APP_REVERSE_RAW) + defined(LORA_APP_FOTA) + defined(LORA_APP_FOTA_BOOT)) != 1
+     defined(LORA_APP_REVERSE_RAW) + defined(LORA_APP_FOTA) + \
+     defined(LORA_APP_FOTA_BOOT)) != 1
 #error "Select exactly one firmware application"
 #endif
 

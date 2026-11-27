@@ -15,13 +15,20 @@ struct ControlKeys {
   uint8_t status[kKeyBytes];
 };
 
-[[nodiscard]] FotaStatus HmacSha256(const uint8_t* key, size_t key_length, const uint8_t* message,
-                                    size_t length, uint8_t* tag);
-[[nodiscard]] FotaStatus DeriveKey(const uint8_t* key, const uint8_t* label, size_t label_length,
-                                   const uint8_t* context, size_t context_length, uint8_t* output);
-[[nodiscard]] FotaStatus DeriveControlKeys(const uint8_t* device_key, uint32_t device,
-                                           uint8_t key_version, ControlKeys& keys);
-[[nodiscard]] bool TagsEqual(const uint8_t* left, const uint8_t* right, size_t length);
+[[nodiscard]] FotaStatus HmacSha256(const uint8_t* key, size_t key_length,
+                                    const uint8_t* message, size_t length,
+                                    uint8_t* tag);
+[[nodiscard]] FotaStatus DeriveKey(const uint8_t* key, const uint8_t* label,
+                                   size_t label_length, const uint8_t* context,
+                                   size_t context_length, uint8_t* output);
+[[nodiscard]] FotaStatus DeriveControlKeys(const uint8_t* device_key,
+                                           uint32_t device, uint8_t key_version,
+                                           ControlKeys& keys);
+[[nodiscard]] FotaStatus DeriveGoldenKey(const uint8_t* device_key,
+                                         uint32_t device, uint8_t key_version,
+                                         uint8_t* key);
+[[nodiscard]] bool TagsEqual(const uint8_t* left, const uint8_t* right,
+                             size_t length);
 
 class FirmwareHmac {
  public:

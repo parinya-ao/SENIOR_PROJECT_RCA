@@ -6,7 +6,6 @@ chunk_size = 128
 # Choose 1 for Stop-and-Wait ARQ or 4 for Selective ARQ on both endpoints.
 window_size = 1
 endianness = "little"
-page_size = 512
 
 [protocol.packet_ids]
 header = 1
@@ -91,8 +90,8 @@ reset_time_ms = 2000
 
 [fota.bootloader]
 install_retries = 2
-app_start = 0x4000
-app_end = 0x20000
+boot_pages = 48
+code_pages = 0
 
 [fota.timing]
 data_airtime_ms = 240
@@ -114,5 +113,9 @@ key_version = 1
 flash_address = 0x10000
 
 [fota.storage]
-stage_base_offset = 0
-golden_base_offset = 0
+sector_bytes = 512
+raw_partition_type = 0xDA
+
+[fota.application]
+slow_interval_ms = 2000
+fast_interval_ms = 200

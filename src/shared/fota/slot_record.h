@@ -7,7 +7,9 @@
 namespace fota {
 
 inline constexpr uint16_t kSlotFieldBytes = 21U;
-inline constexpr uint16_t kSlotPayloadBytes = kSlotFieldBytes + (3U * config::kHeaderSize);
+inline constexpr uint16_t kLegacySlotPayloadBytes =
+    kSlotFieldBytes + (3U * config::kHeaderSize);
+inline constexpr uint16_t kSlotPayloadBytes = kLegacySlotPayloadBytes + 4U;
 
 static_assert(kSlotPayloadBytes <= kJournalMaxPayload);
 
@@ -28,6 +30,8 @@ struct Slot {
   uint32_t extent;
   uint32_t consumed;
   uint32_t staged_crc;
+  uint32_t high_water;
+  bool active_golden;
   bool report;
   bool claimed;
   uint8_t reason;
@@ -37,21 +41,29 @@ struct BootChoice {
   BootImageChoice image;
   HeaderImage header;
   bool claimed;
+  bool active_golden;
+  bool empty;
 };
 
 [[nodiscard]] bool SlotValid(const Slot& slot);
-[[nodiscard]] FotaStatus EncodeSlot(const Slot& slot, uint32_t device, uint8_t key_version, uint8_t* payload);
-[[nodiscard]] FotaStatus DecodeSlot(const uint8_t* payload, uint32_t device, uint8_t key_version, Slot& slot);
+[[nodiscard]] FotaStatus EncodeSlot(const Slot& slot, uint32_t device,
+                                    uint8_t key_version, uint8_t* payload);
+[[nodiscard]] FotaStatus DecodeSlot(const uint8_t* payload, uint32_t device,
+                                    uint8_t key_version, Slot& slot);
 
 class SlotStore {
  public:
   [[nodiscard]] FotaStatus Open(uint32_t device, uint8_t key_version);
   [[nodiscard]] FotaStatus Load(Slot& slot, bool& present) const;
-  [[nodiscard]] FotaStatus SaveProgress(SlotKind kind, const HeaderImage& candidate, uint32_t pages_done,
-                                        uint32_t staged_crc, const HeaderImage* factory);
+  [[nodiscard]] FotaStatus SaveProgress(SlotKind kind,
+                                        const HeaderImage& candidate,
+                                        uint32_t pages_done,
+                                        uint32_t staged_crc,
+                                        const HeaderImage* factory);
   [[nodiscard]] FotaStatus Inspect(BootChoice& choice) const;
   [[nodiscard]] FotaStatus Claim();
-  [[nodiscard]] FotaStatus Finalize(const HeaderImage& active, bool golden);
+  [[nodiscard]] FotaStatus Finalize(const HeaderImage& active, bool golden,
+                                    bool failed = false);
   [[nodiscard]] FotaStatus CloseIntent(bool flash_verified);
 
  private:

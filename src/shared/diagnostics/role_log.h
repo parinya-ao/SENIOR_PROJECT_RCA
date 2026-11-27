@@ -37,9 +37,9 @@ inline void updi_role_log_service() {
 }
 // Adds one byte to the nonblocking queue. The caller reserves the complete
 // record first; only the foreground producer may call this helper.
-inline void updi_role_log_byte(uint8_t byte) {
+inline void updi_role_log_byte(uint8_t value) {
   updi_log_queue[(updi_log_head + updi_log_count) % sizeof(updi_log_queue)] =
-      byte;
+      value;
   ++updi_log_count;
 }
 #endif
@@ -50,7 +50,8 @@ inline void updi_role_log_format_hex(char* output, uint32_t value,
                                      uint8_t width) {
   static constexpr char digits[] = "0123456789ABCDEF";
   for (uint8_t i = 0; i < width; ++i) {
-    const uint8_t shift = static_cast<uint8_t>(4U * (width - i - 1U));
+    const uint8_t shift = static_cast<uint8_t>(
+        4U * (static_cast<unsigned>(width) - static_cast<unsigned>(i) - 1U));
     output[i] = digits[(value >> shift) & 0x0fU];
   }
   output[width] = '\0';
@@ -77,10 +78,12 @@ inline void updi_role_log(const char* role, const char* message) {
     return;
   }
   updi_role_log_byte('[');
-  for (uint8_t i = 0; i < role_len; ++i) updi_role_log_byte(role[i]);
+  for (uint8_t i = 0; i < role_len; ++i)
+    updi_role_log_byte(static_cast<uint8_t>(role[i]));
   updi_role_log_byte(']');
   updi_role_log_byte(' ');
-  for (uint8_t i = 0; i < message_len; ++i) updi_role_log_byte(message[i]);
+  for (uint8_t i = 0; i < message_len; ++i)
+    updi_role_log_byte(static_cast<uint8_t>(message[i]));
   updi_role_log_byte('\r');
   updi_role_log_byte('\n');
 #else
@@ -168,10 +171,11 @@ inline uint8_t updi_role_log_identity_crc8(const char* role, const char* build,
   for (const char* part : parts) {
     if (part == nullptr) return 0;
     while (*part != '\0') {
-      crc ^= static_cast<uint8_t>(*part++);
+      crc = static_cast<uint8_t>(crc ^ static_cast<uint8_t>(*part++));
       for (uint8_t bit = 0; bit < 8; ++bit) {
-        crc = static_cast<uint8_t>((crc & 0x80U) != 0 ? (crc << 1) ^ 0x07U
-                                                      : crc << 1);
+        const uint16_t shifted = static_cast<uint16_t>(crc) << 1U;
+        crc = static_cast<uint8_t>((crc & 0x80U) != 0 ? shifted ^ 0x07U
+                                                      : shifted);
       }
     }
   }

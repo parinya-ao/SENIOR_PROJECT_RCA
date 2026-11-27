@@ -1,5 +1,9 @@
 // Arduino lifecycle for the physical Sender board.
+#if defined(LORA_APP_FOTA) || defined(LORA_APP_FOTA_BOOT)
+#include "shared/fota/avr_sdk.h"
+#else
 #include <Arduino.h>
+#endif
 
 #if !defined(LORA_ROLE_SENDER)
 #error "Wrong board role for this entry point"

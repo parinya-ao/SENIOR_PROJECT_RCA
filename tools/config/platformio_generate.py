@@ -1,5 +1,7 @@
 """PlatformIO pre-build validation and deterministic generation."""
 
+import os
+import hashlib
 import sys
 from pathlib import Path
 
@@ -32,7 +34,8 @@ roles_by_environment.update(
     }
 )
 roles_by_environment.update({role + "_reverse_raw": role for role in ("sender", "receiver")})
-FOTA_ROLES = {"sender_fota": "sender", "receiver_fota": "receiver", "receiver_fota_v2": "receiver", "receiver_fota_boot": "receiver"}
+FOTA_APP_VERSIONS = {"receiver_fota": 1, "receiver_fota_v2": 2, "receiver_fota_golden": 0}
+FOTA_ROLES = {"sender_fota": "sender", "receiver_fota_boot": "receiver", **dict.fromkeys(FOTA_APP_VERSIONS, "receiver")}
 roles_by_environment.update(FOTA_ROLES)
 try:
     role = roles_by_environment[base_environment]
@@ -57,18 +60,30 @@ for flag in flags:
         raise ValueError(msg)
 if env["PIOENV"] in FOTA_ROLES:
     from tools.config import fota_config
-    rendered = fota_config.render(fota_config.load(ROOT / "config/config.toml"))
+    fota = fota_config.load(ROOT / "config/config.toml")
+    if (ROOT / "generated/fota_platformio.ini").read_text() != fota_config.render_ini(fota):
+        raise ValueError("stale FOTA PlatformIO layout; run tools/config/fota_config.py")
+    rendered = fota_config.render(fota)
     generated = ROOT / "generated/protocol_constants.h"
     if not generated.exists() or generated.read_text() != rendered:
         _write_atomic(generated, rendered)
     if env["PIOENV"] == "sender_fota":
-        address = fota_config.load(ROOT / "config/config.toml")["fota"]["image"]["flash_address"]
+        address = fota["fota"]["image"]["flash_address"]
         env.Append(LINKFLAGS=[f"-Wl,--section-start=.fota_image=0x{address:X}", "-Wl,--undefined=kFotaImage"])
-    fota_config.write_layout(
-        fota_config.load(ROOT / "config/config.toml"),
-        ROOT / "include/generated/lora_receiver_board.h",
-        ROOT / "generated/fota_layout/generated/lora_receiver_board.h",
-    )
+    else:
+        application = env["PIOENV"] != "receiver_fota_boot"
+        section = "app" if application else "boot"
+        board_header = (ROOT / "include/generated/lora_receiver_board.h").read_text()
+        _write_atomic(
+            ROOT / f"generated/fota_layout/{section}/generated/lora_receiver_board.h",
+            fota_config.render_layout(board_header, fota, application=application),
+        )
+        if application:
+            version, profile, interval = fota_config.application_profile(
+                fota, FOTA_APP_VERSIONS[env["PIOENV"]],
+                os.environ.get("IWING_FOTA_VERSION") if env["PIOENV"] == "receiver_fota_v2" else None,
+            )
+            env.Append(CPPDEFINES=[("FOTA_LED_INTERVAL_MS", interval)])
 defines = [(f"LORA_ROLE_{role.upper()}", 1)]
 if role == "receiver":
     defines.append(("LORA_RECEIVER_BOARD", 1))
@@ -83,7 +98,16 @@ if env["PIOENV"] in power_candidates:
     fingerprint = digest(shared)
     build_id = digest({"base_build_id": build_id, "shared_fingerprint": fingerprint})
     env.Append(CPPDEFINES=[("LORA_TEST_CONFIG_FINGERPRINT", '\\"' + fingerprint + '\\"')])
-if build_id is None:
+if env["PIOENV"] in FOTA_ROLES:
+    payload_sha = None
+    if env["PIOENV"] == "sender_fota":
+        payload_sha = hashlib.sha256((ROOT / "generated/fota_v2_image.bin").read_bytes()).hexdigest()
+    build_id = digest({
+        "environment": env["PIOENV"], "fota": fota, "radio": manifest["shared"],
+        "version": version if env["PIOENV"] in FOTA_APP_VERSIONS else None,
+        "payload_sha256": payload_sha,
+    })
+elif build_id is None:
     arq = json.loads((ROOT / "generated/arq_manifest.json").read_text())
     build_id = digest({"environment": env["PIOENV"], "arq": arq})
 contents = '#pragma once\n#define LORA_BUILD_ID "' + build_id + '"\n'
@@ -98,6 +122,30 @@ def checked_cpp(build_env, node):
     checked.ProcessUnFlags("-w -fpermissive -Wno-error=narrowing")
     checked.Append(CCFLAGS=["-Wall", "-Wextra", "-Wshadow", "-Wconversion", "-Wsign-conversion"])
     return checked.Object(node)
+
+
+def strict_fota_cpp(build_env, node):
+    """Keep compiler diagnostics enabled for first-party FOTA sources."""
+    checked = build_env.Clone()
+    checked.ProcessUnFlags("-w -fpermissive -Wno-error=narrowing")
+    if Path(str(node)).name in ("main.cpp", "fota_app.cpp", "fota_boot_app.cpp"):
+        # SDK headers branch on unset preprocessor switches before pragmas apply.
+        checked.ProcessUnFlags("-Wundef")
+    return checked.Object(node)
+
+
+if env["PIOENV"] in FOTA_ROLES:
+    for source in (
+        "*src/shared/fota/*.cpp",
+        "*src/receiver/fota_app.cpp",
+        "*src/receiver/fota_receiver.cpp",
+        "*src/receiver/bootloader/fota_*.cpp",
+        "*src/receiver/appcode/main.cpp",
+        "*src/sender/fota_*.cpp",
+        "*src/sender/sender_store.cpp",
+        "*src/sender/appcode/main.cpp",
+    ):
+        env.AddBuildMiddleware(strict_fota_cpp, source)
 
 
 for source in ("src/shared/radio_protocol/ssot_codec.cpp", "src/shared/arq/codec.cpp", "src/shared/arq/sender.cpp", "src/shared/arq/receiver.cpp", "src/shared/radio_protocol/ssot_session.cpp", "src/shared/radio_protocol/ssot_control_input.cpp",

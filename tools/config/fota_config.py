@@ -10,7 +10,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 CRC_FIELD = "packet_crc16"
 MAX_PAYLOAD_LENGTH = 255
-FLASH_END = 0x20000
+FUSE_MAX = 0xFF
+SD_SECTOR_BYTES = 512
+MAX_VERSION = 0xFFFFFFFF
 WIDTHS = {"uint8": 1, "uint16": 2, "uint32": 4}
 CPP_TYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}
 
@@ -71,7 +73,11 @@ def _crc(lines: list[str], prefix: str, crc: dict[str, Any], kind: str) -> None:
 
 def _geometry(config: dict[str, Any]) -> dict[str, int]:
     protocol = config["protocol"]
-    chunk, page, window = protocol["chunk_size"], protocol["page_size"], protocol["window_size"]
+    chunk, page, window = (
+        protocol["chunk_size"],
+        config["flash"]["page_bytes"],
+        protocol["window_size"],
+    )
     if not 0 < chunk <= MAX_PAYLOAD_LENGTH or page % chunk or window not in (1, page // chunk):
         raise ValueError("invalid chunk, page or window geometry")
     return {
@@ -86,7 +92,7 @@ def _scalars(lines: list[str], config: dict[str, Any], sizes: dict[str, int]) ->
     _emit(lines, "ProtocolVersion", protocol["version"], "uint8_t")
     _emit(lines, "ChunkSizeBytes", protocol["chunk_size"], "uint16_t")
     _emit(lines, "WindowSize", protocol["window_size"], "uint16_t")
-    _emit(lines, "PageSizeBytes", protocol["page_size"], "uint16_t")
+    _emit(lines, "PageSizeBytes", config["flash"]["page_bytes"], "uint16_t")
     _emit(lines, "FragmentsPerPage", sizes["fragments_per_page"], "uint16_t")
     _emit(lines, "FeedbackBitmapSize", sizes["feedback_bitmap_size"], "uint16_t")
     _emit(lines, "FeedbackWindowFlag", 0x8000, "uint16_t")
@@ -107,6 +113,7 @@ def _policy(lines: list[str], config: dict[str, Any]) -> None:
         ("control", "uint32_t"),
         ("image", "uint32_t"),
         ("storage", "uint32_t"),
+        ("application", "uint32_t"),
     ):
         for key, value in config["fota"][role].items():
             name = _name(key) if key.startswith("app_") else f"{_name(role)}{_name(key)}"
@@ -133,29 +140,94 @@ def render(config: dict[str, Any]) -> str:
 
 
 def load(path: Path) -> dict[str, Any]:
-    """Read the canonical TOML file."""
+    """Read the canonical TOML and derive byte ranges from the MCU geometry."""
     with path.open("rb") as stream:
-        return tomllib.load(stream)
-
-
-def render_layout(base: str, config: dict[str, Any]) -> str:
-    """Return the receiver board header with the FOTA BOOT region applied."""
+        config = tomllib.load(stream)
+    with (ROOT / "config/lora_system.toml").open("rb") as stream:
+        system = tomllib.load(stream)
+    profile = system["device_profiles"]["AVR128DA28"]
+    flash, page = profile["flash_bytes"], profile["flash_page_bytes"]
     boot = config["fota"]["bootloader"]
-    pages = boot["app_start"] // config["protocol"]["page_size"]
-    text = re.sub(
-        r"#define LORA_BOOTSIZE_PAGES \d+U", f"#define LORA_BOOTSIZE_PAGES {pages}U", base
+    boot_bytes = boot["boot_pages"] * page
+    if (
+        not 0 < boot["boot_pages"] <= FUSE_MAX
+        or not 0 < boot_bytes < flash
+        or boot["code_pages"] != 0
+    ):
+        msg = "invalid FOTA BOOT or APPCODE geometry"
+        raise ValueError(msg)
+    boot.update(app_start=boot_bytes, app_end=flash)
+    config["flash"] = {
+        "page_bytes": page,
+        "gateway_end": system["sender_board"]["image_end_exclusive"],
+    }
+    storage = config["fota"]["storage"]
+    sector = storage["sector_bytes"]
+    if (
+        sector != SD_SECTOR_BYTES
+        or not 1 <= storage["raw_partition_type"] <= FUSE_MAX
+        or storage["raw_partition_type"] in (0x0B, 0x0C)
+    ):
+        msg = "invalid FOTA raw storage geometry or partition type"
+        raise ValueError(msg)
+    capacity = flash - boot_bytes
+    slot = ((capacity + sector - 1) // sector) * sector
+    storage.update(
+        stage_base_offset=0,
+        golden_base_offset=slot,
+        metadata_offset=2 * slot,
+        extent=2 * slot + sector,
+        slot_bytes=slot,
+        max_firmware_bytes=capacity,
     )
-    return re.sub(
-        r"#define LORA_IMAGE_END \d+", f"#define LORA_IMAGE_END {boot['app_start']}", text
+    return config
+
+
+def render_layout(base: str, config: dict[str, Any], *, application: bool = False) -> str:
+    """Return the FOTA receiver board layout for the selected section."""
+    boot = config["fota"]["bootloader"]
+    values = {
+        "BOOTSIZE_PAGES": f"{boot['boot_pages']}U",
+        "CODESIZE_PAGES": f"{boot['code_pages']}U",
+        "IMAGE_START": boot["app_start"] if application else 0,
+        "IMAGE_END": boot["app_end"] if application else boot["app_start"],
+    }
+    for name, value in values.items():
+        base, count = re.subn(rf"#define LORA_{name} \d+U?\b", f"#define LORA_{name} {value}", base)
+        if count != 1:
+            msg = f"missing or duplicate board layout field: {name}"
+            raise ValueError(msg)
+    return (
+        base.replace("LORA_IMAGE_SECTION_BOOT", "LORA_IMAGE_SECTION_APPCODE")
+        if application
+        else base
     )
 
 
-def write_layout(config: dict[str, Any], source: Path, output: Path) -> None:
-    """Write the dedicated FOTA boot layout override."""
-    output.parent.mkdir(parents=True, exist_ok=True)
-    rendered = render_layout(source.read_text(), config)
-    if not output.exists() or output.read_text() != rendered:
-        output.write_text(rendered)
+def render_ini(config: dict[str, Any]) -> str:
+    """Return PlatformIO settings parsed before its pre-build hook."""
+    boot = config["fota"]["bootloader"]
+    return (
+        "; Generated by tools/config/fota_config.py.\n"
+        "[fota_layout]\n"
+        f"app_start = {boot['app_start']:#x}\n"
+        f"bootsize = {boot['boot_pages']:#04x}\n"
+        f"codesize = {boot['code_pages']:#04x}\n"
+    )
+
+
+def application_profile(
+    config: dict[str, Any], default: int, override: str | None = None
+) -> tuple[int, str, int]:
+    """Resolve normal versions to one of the two LED profiles."""
+    version = default if override is None else int(override)
+    if version < 0 or version > MAX_VERSION or (default != 0 and version == 0):
+        msg = "invalid FOTA application version"
+        raise ValueError(msg)
+    if version == 0:
+        return 0, "golden", 0
+    profile = "slow" if version % 2 else "fast"
+    return version, profile, int(config["fota"]["application"][f"{profile}_interval_ms"])
 
 
 def render_image(size: int, version: int, binary: str) -> str:
@@ -176,8 +248,19 @@ def check_image(data: bytes, config: dict[str, Any]) -> None:
     """Reject images that cannot fit the application range or the Sender window."""
     boot = config["fota"]["bootloader"]
     address = config["fota"]["image"]["flash_address"]
-    if not 0 < len(data) <= boot["app_end"] - boot["app_start"] or address + len(data) > FLASH_END:
-        raise ValueError("image does not fit the Sender flash window")
+    if (
+        not 0 < len(data) <= boot["app_end"] - boot["app_start"]
+        or address + len(data) > config["flash"]["gateway_end"]
+    ):
+        msg = "image does not fit the Sender flash window"
+        raise ValueError(msg)
+
+
+def embed_image(data: bytes, version: int, output: Path) -> None:
+    """Write the deterministic Gateway linker input and its declaration."""
+    binary = output.with_suffix(".bin")
+    binary.write_bytes(data)
+    output.write_text(render_image(len(data), version, binary.relative_to(ROOT).as_posix()))
 
 
 def main() -> int:
@@ -191,25 +274,39 @@ def main() -> int:
     parser.add_argument("--image-output", type=Path, default=ROOT / "generated/fota_v2_image.h")
     args = parser.parse_args()
     try:
-        rendered = render(load(args.config))
+        config = load(args.config)
+        board = (ROOT / "include/generated/lora_receiver_board.h").read_text()
+        outputs = {
+            args.output: render(config),
+            ROOT / "generated/fota_platformio.ini": render_ini(config),
+            ROOT / "generated/fota_layout/boot/generated/lora_receiver_board.h": render_layout(
+                board, config
+            ),
+            ROOT / "generated/fota_layout/app/generated/lora_receiver_board.h": render_layout(
+                board, config, application=True
+            ),
+        }
+        if args.embed_image is not None:
+            data = args.embed_image.read_bytes()
+            check_image(data, config)
+            embed_image(data, args.image_version, args.image_output)
+            return 0
+        if args.check:
+            return (
+                0
+                if all(
+                    path.exists() and path.read_text() == content
+                    for path, content in outputs.items()
+                )
+                else 1
+            )
+        for path, content in outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists() or path.read_text() != content:
+                path.write_text(content)
     except (KeyError, ValueError, OSError) as exc:
         print(f"invalid configuration: {exc}", file=sys.stderr)
         return 2
-    if args.embed_image is not None:
-        data = args.embed_image.read_bytes()
-        check_image(data, load(args.config))
-        args.image_output.with_suffix(".bin").write_bytes(data)
-        args.image_output.write_text(
-            render_image(
-                len(data),
-                args.image_version,
-                "generated/" + args.image_output.with_suffix(".bin").name,
-            )
-        )
-        return 0
-    if args.check:
-        return 0 if args.output.exists() and args.output.read_text() == rendered else 1
-    args.output.write_text(rendered)
     return 0
 
 

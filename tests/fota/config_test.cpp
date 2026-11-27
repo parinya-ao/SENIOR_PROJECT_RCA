@@ -34,8 +34,14 @@ static_assert(kAuthMetadataFirmwareVersionOffset == 1U);
 static_assert(kAuthMetadataFirmwareSizeOffset == 5U);
 static_assert(kAuthMetadataImageCrc32Offset == 9U);
 static_assert(sizeof(kDebugEnabled) == 1U);
-static_assert(kAppStart == 0x4000U);
+static_assert(kAppStart == 0x6000U);
 static_assert(kAppEnd == 0x20000U);
+static_assert(kBootloaderBootPages == 0x30U);
+static_assert(kBootloaderCodePages == 0U);
+static_assert(kStorageStageBaseOffset == 0U);
+static_assert(kStorageGoldenBaseOffset == 0x1A000U);
+static_assert(kStorageMetadataOffset == 0x34000U);
+static_assert(kStorageExtent == 0x34200U);
 static_assert(kSenderStartRetries == 1U);
 static_assert(kReceiverWriteTimeMs == 3000U);
 }  // namespace

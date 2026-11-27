@@ -16,7 +16,8 @@ void Hold(BootContext& c, ActionList& actions) {
   }
 }
 
-void Issue(BootContext& c, ActionList& actions, ActionKind kind, uint32_t arg0) {
+void Issue(BootContext& c, ActionList& actions, ActionKind kind,
+           uint32_t arg0) {
   if (!AdvanceTicket(c.ticket)) {
     Hold(c, actions);
     return;
@@ -39,11 +40,14 @@ void Unsafe(BootContext& c, ActionList& actions) {
   Issue(c, actions, ActionKind::kAuthenticateGolden, 0U);
 }
 
-bool Geometry(const BootEvent& e) { return (e.start == kAppStart) && Transferable(e.size); }
+bool Geometry(const BootEvent& e) {
+  return (e.start == kAppStart) && Transferable(e.size);
+}
 
 void PageOperation(BootContext& c, ActionList& actions, ActionKind kind) {
   uint32_t address = 0U;
-  if ((PageAddress(c.start, c.pages, c.page, address) != FotaStatus::kOk) || (c.start != kAppStart)) {
+  if ((PageAddress(c.start, c.pages, c.page, address) != FotaStatus::kOk) ||
+      (c.start != kAppStart)) {
     Unsafe(c, actions);
     return;
   }
@@ -72,15 +76,17 @@ void ImageChecked(BootContext& c, const BootEvent& e, ActionList& actions) {
     } else {
       Finalize(c, actions);
     }
-  } else if ((c.state == BootState::kCheck) && (c.image == BootImage::kTarget)) {
-    Issue(c, actions, c.claimed ? ActionKind::kCheckGoldenFlash : ActionKind::kAuthenticateStaged, 0U);
+  } else if ((c.state == BootState::kCheck) &&
+             (c.image == BootImage::kTarget)) {
+    Issue(c, actions, ActionKind::kAuthenticateStaged, 0U);
   } else {
     Unsafe(c, actions);
   }
 }
 
 void PageFailed(BootContext& c, const BootEvent& e, ActionList& actions) {
-  if ((c.state == BootState::kInstall) && e.retryable && (c.retries_left != 0U)) {
+  if ((c.state == BootState::kInstall) && e.retryable &&
+      (c.retries_left != 0U)) {
     --c.retries_left;
     PageOperation(c, actions, ActionKind::kFlashErase);
   } else {
@@ -105,8 +111,14 @@ void PageWritten(BootContext& c, ActionList& actions) {
   }
 }
 
-void MetadataInspected(BootContext& c, const BootEvent& e, ActionList& actions) {
-  const bool known = (e.image == BootImage::kActive) || (e.image == BootImage::kTarget);
+void MetadataInspected(BootContext& c, const BootEvent& e,
+                       ActionList& actions) {
+  if (e.metadata_unreadable) {
+    Hold(c, actions);
+    return;
+  }
+  const bool known =
+      (e.image == BootImage::kActive) || (e.image == BootImage::kTarget);
   if (e.ok && known && Geometry(e)) {
     c.image = e.image;
     c.start = e.start;
@@ -118,7 +130,8 @@ void MetadataInspected(BootContext& c, const BootEvent& e, ActionList& actions) 
   }
 }
 
-void GoldenAuthenticated(BootContext& c, const BootEvent& e, ActionList& actions) {
+void GoldenAuthenticated(BootContext& c, const BootEvent& e,
+                         ActionList& actions) {
   if (e.ok && (e.image == BootImage::kGolden) && Geometry(e)) {
     c.image = BootImage::kGolden;
     c.start = e.start;
@@ -152,9 +165,21 @@ bool Inspection(BootContext& c, const BootEvent& e, ActionList& actions) {
   } else if (op == ActionKind::kAuthenticateStaged) {
     if (e.ok) {
       c.state = BootState::kInstall;
-      Issue(c, actions, ActionKind::kClaimWrite, 0U);
+      if (c.claimed) {
+        c.retries_left = kInstallRetries;
+        PageOperation(c, actions, ActionKind::kFlashErase);
+      } else {
+        Issue(c, actions, ActionKind::kClaimWrite, 0U);
+      }
     } else {
-      Unsafe(c, actions);
+      Issue(c, actions, ActionKind::kCheckActiveFlash, 0U);
+    }
+  } else if (op == ActionKind::kCheckActiveFlash) {
+    if (e.ok && Geometry(e)) {
+      c.image = e.image;
+      Finalize(c, actions);
+    } else {
+      Issue(c, actions, ActionKind::kCheckGoldenFlash, 0U);
     }
   } else if (op == ActionKind::kCheckGoldenFlash) {
     if (e.ok) {
@@ -181,7 +206,9 @@ bool Installation(BootContext& c, const BootEvent& e, ActionList& actions) {
     }
   } else if (op == ActionKind::kClaimReadback) {
     ClaimRead(c, e, actions);
-  } else if ((op == ActionKind::kFlashErase) || (op == ActionKind::kFlashWrite) || (op == ActionKind::kFlashReadback)) {
+  } else if ((op == ActionKind::kFlashErase) ||
+             (op == ActionKind::kFlashWrite) ||
+             (op == ActionKind::kFlashReadback)) {
     if (e.ok) {
       PageWritten(c, actions);
     } else {
@@ -194,7 +221,8 @@ bool Installation(BootContext& c, const BootEvent& e, ActionList& actions) {
 }
 
 void RunApp(BootContext& c, const BootEvent& e, ActionList& actions) {
-  const bool finalizing = (c.operation == ActionKind::kFinalizeWrite) || (c.operation == ActionKind::kFinalizeReadback);
+  const bool finalizing = (c.operation == ActionKind::kFinalizeWrite) ||
+                          (c.operation == ActionKind::kFinalizeReadback);
   if (!finalizing) {
     if (!e.ok) {
       Hold(c, actions);
@@ -220,7 +248,8 @@ void OperationDone(BootContext& c, const BootEvent& e, ActionList& actions) {
     RunApp(c, e, actions);
     return;
   }
-  const bool active = (c.state == BootState::kCheck) || (c.state == BootState::kInstall) ||
+  const bool active = (c.state == BootState::kCheck) ||
+                      (c.state == BootState::kInstall) ||
                       (c.state == BootState::kRecovery);
   if (active && (c.operation != ActionKind::kNone)) {
     if (!Inspection(c, e, actions) && !Installation(c, e, actions)) {
@@ -236,14 +265,17 @@ BootContext MakeBootContext() {
   return c;
 }
 
-FotaStatus StepBoot(BootContext& context, const BootEvent& event, ActionList& actions) {
+FotaStatus StepBoot(BootContext& context, const BootEvent& event,
+                    ActionList& actions) {
   actions.Clear();
-  if (static_cast<uint8_t>(event.kind) > static_cast<uint8_t>(BootEventKind::kHandoffReady)) {
+  if (static_cast<uint8_t>(event.kind) >
+      static_cast<uint8_t>(BootEventKind::kHandoffReady)) {
     return FotaStatus::kInvalidArgument;
   }
   BootContext next = context;
   const bool restart = (event.kind == BootEventKind::kReset) ||
-                       ((event.kind == BootEventKind::kInit) && (next.state == BootState::kCheck) &&
+                       ((event.kind == BootEventKind::kInit) &&
+                        (next.state == BootState::kCheck) &&
                         (next.operation == ActionKind::kNone));
   if (restart) {
     const uint32_t ticket = next.ticket;
@@ -252,7 +284,8 @@ FotaStatus StepBoot(BootContext& context, const BootEvent& event, ActionList& ac
     Issue(next, actions, ActionKind::kInspectMetadata, 0U);
   } else if (event.ticket != next.ticket) {
     actions.Clear();
-  } else if ((event.kind == BootEventKind::kHandoffReady) && (next.state == BootState::kRunApp) &&
+  } else if ((event.kind == BootEventKind::kHandoffReady) &&
+             (next.state == BootState::kRunApp) &&
              (next.operation == ActionKind::kPrepareHandoff)) {
     next.state = BootState::kStopped;
     next.operation = ActionKind::kNone;

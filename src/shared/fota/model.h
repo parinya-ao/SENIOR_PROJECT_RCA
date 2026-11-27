@@ -73,7 +73,8 @@ enum class ActionKind : uint8_t {
   kFinalizeReadback,
   kPrepareHandoff,
   kHoldUpdi,
-  kJumpApp
+  kJumpApp,
+  kCheckActiveFlash
 };
 
 inline constexpr uint8_t kMaxActions = 4U;
@@ -90,7 +91,8 @@ struct ActionList {
   uint8_t count;
 
   void Clear() { count = 0U; }
-  [[nodiscard]] bool Push(ActionKind kind, uint32_t arg0, uint32_t arg1, uint32_t ticket) {
+  [[nodiscard]] bool Push(ActionKind kind, uint32_t arg0, uint32_t arg1,
+                          uint32_t ticket) {
     if (count >= kMaxActions) {
       return false;
     }
@@ -105,10 +107,14 @@ inline constexpr uint32_t kNoTicket = 0xFFFFFFFFU;
 inline constexpr uint16_t kNoPage = 0xFFFFU;
 inline constexpr uint8_t kErasedByte = 0xFFU;
 inline constexpr uint8_t kMaxPacketBytes = config::kDataSize;
-inline constexpr uint8_t kFullMask = static_cast<uint8_t>((1U << config::kFragmentsPerPage) - 1U);
-inline constexpr uint8_t kWindowMask = static_cast<uint8_t>((1U << config::kWindowSize) - 1U);
-inline constexpr uint16_t kWindowsPerPage = config::kFragmentsPerPage / config::kWindowSize;
-inline constexpr uint32_t kMaxFirmwareBytes = config::kAppEnd - config::kAppStart;
+inline constexpr uint8_t kFullMask =
+    static_cast<uint8_t>((1U << config::kFragmentsPerPage) - 1U);
+inline constexpr uint8_t kWindowMask =
+    static_cast<uint8_t>((1U << config::kWindowSize) - 1U);
+inline constexpr uint16_t kWindowsPerPage =
+    config::kFragmentsPerPage / config::kWindowSize;
+inline constexpr uint32_t kMaxFirmwareBytes =
+    config::kAppEnd - config::kAppStart;
 
 static_assert(config::kPageSizeBytes % config::kChunkSizeBytes == 0U);
 static_assert(config::kFragmentsPerPage <= 8U);
@@ -124,7 +130,8 @@ static_assert(config::kBootloaderInstallRetries <= kMaxRetryLimit);
 
 [[nodiscard]] bool Transferable(uint32_t size);
 [[nodiscard]] uint32_t PageCount(uint32_t size);
-[[nodiscard]] FotaStatus PageAddress(uint32_t start, uint32_t pages, uint32_t page, uint32_t& address);
+[[nodiscard]] FotaStatus PageAddress(uint32_t start, uint32_t pages,
+                                     uint32_t page, uint32_t& address);
 [[nodiscard]] bool AdvanceTicket(uint32_t& ticket);
 [[nodiscard]] bool TimeAtOrAfter(uint32_t now, uint32_t deadline);
 [[nodiscard]] bool TimeBefore(uint32_t now, uint32_t deadline);

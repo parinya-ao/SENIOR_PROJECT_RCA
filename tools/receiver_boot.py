@@ -325,13 +325,14 @@ def load_package(  # noqa: C901, PLR0912 -- validates the reviewed write scope b
     return report
 
 
-def read_snapshot(
+def read_snapshot(  # noqa: PLR0913 -- exact expected fuses remain explicit at the programming boundary
     proof: Json,
     name: str,
     role: str = "receiver",
     *,
     current_target: bool = False,
     include_usersig: bool = False,
+    reviewed_fuses: bytes | None = None,
 ) -> Json:
     """Capture and validate protected memories before or after an authorized write."""
     ports = hardware_ports(ROOT / "config/current_hardware.toml")
@@ -391,7 +392,7 @@ def read_snapshot(
     ):
         msg = "Receiver identity/length/unlocked-state mismatch"
         raise ValueError(msg)
-    if result["fuses"] != expected_fuses:
+    if result["fuses"] != (expected_fuses if reviewed_fuses is None else reviewed_fuses):
         msg = "Receiver fuses differ from the reviewed target; no fuse changes allowed"
         raise ValueError(msg)
     return result

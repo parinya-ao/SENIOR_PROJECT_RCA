@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-inline constexpr uint32_t kFotaImageSize = 60624U;
+inline constexpr uint32_t kFotaImageSize = 62864U;
 inline constexpr uint32_t kFotaImageVersion = 2U;
 asm(".section .fota_image,\"a\",@progbits\n.global kFotaImage\nkFotaImage:\n.incbin \"generated/fota_v2_image.bin\"\n.text\n");
 

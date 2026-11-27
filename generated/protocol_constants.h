@@ -72,7 +72,9 @@ inline constexpr uint32_t kReceiverVerifyTimeMs = 60000U;
 inline constexpr uint32_t kReceiverCommitTimeMs = 1000U;
 inline constexpr uint32_t kReceiverResetTimeMs = 2000U;
 inline constexpr uint32_t kBootloaderInstallRetries = 2U;
-inline constexpr uint32_t kAppStart = 16384U;
+inline constexpr uint32_t kBootloaderBootPages = 48U;
+inline constexpr uint32_t kBootloaderCodePages = 0U;
+inline constexpr uint32_t kAppStart = 24576U;
 inline constexpr uint32_t kAppEnd = 131072U;
 inline constexpr uint32_t kTimingDataAirtimeMs = 240U;
 inline constexpr uint32_t kTimingFeedbackAirtimeMs = 50U;
@@ -87,8 +89,16 @@ inline constexpr uint32_t kTimingResultMs = 4600000U;
 inline constexpr uint32_t kControlDevice = 1U;
 inline constexpr uint32_t kControlKeyVersion = 1U;
 inline constexpr uint32_t kImageFlashAddress = 65536U;
+inline constexpr uint32_t kStorageSectorBytes = 512U;
+inline constexpr uint32_t kStorageRawPartitionType = 218U;
 inline constexpr uint32_t kStorageStageBaseOffset = 0U;
-inline constexpr uint32_t kStorageGoldenBaseOffset = 0U;
+inline constexpr uint32_t kStorageGoldenBaseOffset = 106496U;
+inline constexpr uint32_t kStorageMetadataOffset = 212992U;
+inline constexpr uint32_t kStorageExtent = 213504U;
+inline constexpr uint32_t kStorageSlotBytes = 106496U;
+inline constexpr uint32_t kStorageMaxFirmwareBytes = 106496U;
+inline constexpr uint32_t kApplicationSlowIntervalMs = 2000U;
+inline constexpr uint32_t kApplicationFastIntervalMs = 200U;
 
 }  // namespace fota::config
 
