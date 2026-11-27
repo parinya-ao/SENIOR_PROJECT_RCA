@@ -292,6 +292,12 @@ def main() -> int:
             embed_image(data, args.image_version, args.image_output)
             return 0
         if args.check:
+            layout_root = ROOT / "generated/fota_layout"
+            unexpected = set(layout_root.rglob("lora_receiver_board.h")) - outputs.keys()
+            if unexpected:
+                for path in sorted(unexpected):
+                    print(f"obsolete FOTA layout header: {path}", file=sys.stderr)
+                return 1
             return (
                 0
                 if all(
