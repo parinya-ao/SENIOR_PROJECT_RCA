@@ -92,7 +92,7 @@ class Transport {
   uint32_t duplicates() const { return duplicates_; }
   /// @return Current sender campaign or the receiver's adopted DATA campaign.
   uint16_t campaign_id() const { return campaign_id_; }
-  /// Campaign of the event currently being delivered.
+  /// @return Campaign of the event currently being delivered.
   uint16_t event_campaign_id() const { return event_campaign_id_; }
   /// Fixed one-shot faults available to the board-owned bench console.
   enum class ResponseFault : uint8_t {
@@ -102,10 +102,13 @@ class Transport {
     kSequence,
     kDuplicate
   };
+  /// Select a one-shot response fault, or clear the queued fault.
+  /// @param fault Fault to apply to the next receiver response.
   void SetResponseFault(ResponseFault fault) {
     response_fault_ = fault;
     if (fault == ResponseFault::kNone) repeat_ack_ = false;
   }
+  /// Drop only the next receiver response.
   void SuppressNextResponse() { SetResponseFault(ResponseFault::kDrop); }
 
   /// Parks the radio and cancels current work. Rearm before sending again.
@@ -234,6 +237,7 @@ class Transport {
   /// waiting. Timestamps are modulo-uint32 milliseconds; poll within the
   /// timeout interval.
   /// @param now Local time in milliseconds.
+  /// @param receive_data Whether inbound DATA may be delivered.
   void Poll(uint32_t now, bool receive_data = true) {
     if (!armed_ || paused_) return;
     if (IsActive() && state_ != State::kTxResponse &&
@@ -269,6 +273,8 @@ class Transport {
   /// @param type Wire message type.
   /// @param sequence Wire sequence number.
   /// @param error Driver status or zero.
+  /// @param campaign Override for the emitted event, or zero for the active
+  /// campaign.
   void EmitEvent(const char* event, uint8_t type, uint8_t sequence,
                  int16_t error = 0, uint16_t campaign = 0) {
     event_campaign_id_ = campaign ? campaign : campaign_id_;
@@ -368,6 +374,7 @@ class Transport {
 
   /// @brief Reads and classifies one available radio packet.
   /// @param now Current wrapping millisecond counter.
+  /// @param receive_data Whether inbound DATA may be delivered.
   /// @post Invalid packets cannot advance transaction or application state.
   void HandleReceive(uint32_t now, bool receive_data) {
     uint8_t source = 0, destination = 0, size = 0;
@@ -391,15 +398,28 @@ class Transport {
       EmitEvent("RX_DISCARD", 0, 0);
       return;
     }
+    DispatchReceived(campaign_id, size, now, receive_data);
+  }
+
+  /// Classifies a frame whose addresses, header and length already passed
+  /// checks.
+  /// @param campaign_id Campaign identifier from the received header.
+  /// @param size Received payload size in bytes.
+  /// @param now Current wrapping millisecond counter.
+  /// @param receive_data Whether inbound DATA may be delivered.
+  void DispatchReceived(uint16_t campaign_id, uint8_t size, uint32_t now,
+                        bool receive_data) {
+    const bool is_control =
+        rx_[0] == ssot::kAckType || rx_[0] == ssot::kNackType;
     if (session_locked_ && campaign_id != campaign_id_ &&
         !CanRollCampaign(campaign_id, size)) {
-      if (rx_[0] == ssot::kAckType || rx_[0] == ssot::kNackType)
+      if (is_control)
         EmitEvent("CONTROL_IGNORED", rx_[0], rx_[1], 0, campaign_id);
       else
         EmitEvent("RX_DISCARD", rx_[0], rx_[1], 0, campaign_id);
       return;
     }
-    if (rx_[0] == ssot::kAckType || rx_[0] == ssot::kNackType) {
+    if (is_control) {
       HandleControl(size, campaign_id);
     } else if (receive_data) {
       HandleData(campaign_id, size, now);
@@ -419,6 +439,7 @@ class Transport {
 
   /// @brief Applies an ACK or NACK to the outstanding transaction.
   /// @param size Control payload size.
+  /// @param campaign_id Campaign identifier from the control header.
   /// @pre HandleReceive has validated peer, destination, and campaign.
   /// @post Only an exact two-byte matching sequence can change the transaction.
   void HandleControl(uint8_t size, uint16_t campaign_id) {
@@ -461,6 +482,7 @@ class Transport {
   }
 
   /// @brief Checks duplicates and invokes the application DATA validator.
+  /// @param campaign_id Campaign identifier from the DATA header.
   /// @param sequence Received DATA sequence.
   /// @param data_size Application payload length.
   /// @return True for accepted data or an exact duplicate of accepted data.
@@ -500,6 +522,7 @@ class Transport {
   }
 
   /// @brief Sends the ACK/NACK response or drops it for explicit diagnostics.
+  /// @param campaign_id Campaign echoed in the response.
   /// @param sequence DATA sequence being acknowledged or rejected.
   /// @param accepted Whether application validation accepted the payload.
   /// @param now Current wrapping millisecond counter.

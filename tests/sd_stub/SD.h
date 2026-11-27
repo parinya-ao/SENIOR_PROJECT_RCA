@@ -4,6 +4,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+
+#include "Arduino.h"
 
 struct SdPartition {
   uint8_t type = 0;
@@ -15,11 +18,27 @@ struct mbr_t {
   uint8_t mbrSig0 = 0;
   uint8_t mbrSig1 = 0;
   SdPartition part[4]{};
+  uint8_t unused[512 - 4 - 4 * sizeof(SdPartition)]{};
 };
+
+static_assert(sizeof(mbr_t) == 512);
 
 class Sd2Card {
  public:
-  bool readBlock(uint32_t, uint8_t*) { return true; }
+  bool readBlock(uint32_t sector, uint8_t* data) {
+    if (sector >= 4 || sector == fail_read) return false;
+    memcpy(data, sectors[sector], 512);
+    return true;
+  }
+  bool writeBlock(uint32_t sector, const uint8_t* data) {
+    if (sector >= 4 || sector == fail_write) return false;
+    memcpy(sectors[sector], data, 512);
+    return true;
+  }
+
+  uint32_t fail_read = UINT32_MAX;
+  uint32_t fail_write = UINT32_MAX;
+  uint8_t sectors[4][512]{};
 };
 
 class SdVolume {};

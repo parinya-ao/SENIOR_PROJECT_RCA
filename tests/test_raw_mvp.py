@@ -1,6 +1,6 @@
 """Compile and exercise the real raw MVP entrypoint with hardware boundaries stubbed."""
 
-import json
+import tomllib
 import subprocess
 import sys
 import tempfile
@@ -25,7 +25,7 @@ class RawMvpTests(unittest.TestCase):
     def test_current_target_snapshot_is_strict_about_serial_and_fuses(self) -> None:
         import tools.receiver_boot as boot
 
-        inventory = json.loads((ROOT / "config/current_hardware.json").read_text())
+        inventory = tomllib.loads((ROOT / "config/current_hardware.toml").read_text())
         with tempfile.TemporaryDirectory() as directory:
             proof = SimpleNamespace(run_dir=Path(directory))
             for role in ("receiver", "gateway"):
@@ -72,7 +72,7 @@ class RawMvpTests(unittest.TestCase):
     def test_replacement_receiver_geometry(self) -> None:
         from tools.config.validate_lora_ssot import load
 
-        board = load(ROOT / "config/lora_system.json")["receiver_board"]
+        board = load(ROOT / "config/lora_system.toml")["receiver_board"]
         self.assertEqual((board["bootsize"], board["bodcfg"], board["image_start"]), (0, 0, 0))
 
     def test_mvp_roles_are_registered(self) -> None:

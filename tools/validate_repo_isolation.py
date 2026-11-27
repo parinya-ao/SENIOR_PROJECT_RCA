@@ -90,16 +90,14 @@ def _source_symlinks(root: Path) -> Iterator[Path]:
 def _check_symlink(root: Path, path: Path, errors: list[str], label: str) -> None:
     try:
         target = path.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         errors.append(f"{label} {_label(root, path)} is broken or cyclic")
         return
     if not _inside(root, target):
         errors.append(f"{label} {_label(root, path)} escapes the repository ({target})")
 
 
-def _tracked_symlinks(
-    root: Path, errors: list[str], physical: set[Path]
-) -> None:
+def _tracked_symlinks(root: Path, errors: list[str], physical: set[Path]) -> None:
     result = subprocess.run(
         ["git", "ls-files", "-s", "-z"],
         cwd=root,
@@ -132,7 +130,7 @@ def _tracked_symlinks(
                 .stdout.decode("utf-8")
                 .strip()
             )
-        except (subprocess.CalledProcessError, UnicodeError):
+        except subprocess.CalledProcessError, UnicodeError:
             errors.append(f"tracked symlink {_label(root, path)} cannot be read from the index")
             continue
         target = Path(target_text)
@@ -140,7 +138,7 @@ def _tracked_symlinks(
             target = path.parent / target
         try:
             resolved = target.resolve(strict=False)
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             errors.append(f"tracked symlink {_label(root, path)} is broken or cyclic")
             continue
         if not _inside(root, resolved):
@@ -169,9 +167,7 @@ def _local_dependency(value: str) -> str | None:
     return None
 
 
-def _check_config(
-    root: Path, path: Path, errors: list[str], visited: set[Path]
-) -> None:
+def _check_config(root: Path, path: Path, errors: list[str], visited: set[Path]) -> None:
     resolved = _resolved(root, path, str(path), "configuration", errors, must_exist=True)
     if resolved is None or resolved in visited:
         return

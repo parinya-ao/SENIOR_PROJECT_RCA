@@ -86,15 +86,17 @@ class HexDataCommandDecoder {
     length_ = received_ = high_nibble_ = 0U;
   }
 
-  /// Return the decoded byte length, or zero when the command is not complete.
+  /// @return Decoded byte length, or zero until the command is complete.
   uint8_t size() const { return state_ == State::kComplete ? length_ : 0U; }
 
-  /// Report whether the decoder is consuming a command rather than idle.
+  /// @return True while the decoder is consuming an unfinished command.
   bool in_progress() const {
     return state_ != State::kIdle && state_ != State::kComplete;
   }
 
   /// Route the frame before console commands. Park (P) always interrupts it.
+  /// @param byte Next UART command byte.
+  /// @return True when this byte belongs to the frame decoder.
   bool Consumes(uint8_t byte) const {
     return byte == 'X' || (in_progress() && byte != 'P');
   }

@@ -407,7 +407,7 @@ def reader_free_h01_summary(
             try:
                 if event.get("rc") == "0" and int(event["v"]) & 0x08:
                     return True
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 continue
         return False
 
@@ -485,9 +485,7 @@ def reader_free_rx_idle_summary(sample: Json) -> Json:
     }
 
 
-def reader_free_h01_firmware(
-    root: Path, role: str, *, reverse: bool = False
-) -> Json:
+def reader_free_h01_firmware(root: Path, role: str, *, reverse: bool = False) -> Json:
     if role not in ("receiver", "sender"):
         msg = "unknown ARQ role"
         raise ValueError(msg)
@@ -807,9 +805,7 @@ class Capture:
                     if role not in ignored:
                         msg = f"{role} monitor exited"
                         raise ValueError(msg)
-                    if not any(
-                        completed["role"] == role for completed in self.monitor_exits
-                    ):
+                    if not any(completed["role"] == role for completed in self.monitor_exits):
                         self.monitor_exits.append({"role": role, "exit_code": code})
             if predicate():
                 return
@@ -957,24 +953,27 @@ def trial(
         for i in range(count):
             c.command("sender", "SEND " + payload)
             c.wait(
-                cast(Callable[[], bool], lambda i=i: (
-                    len(
-                        [
-                            x
-                            for x in c.events
-                            if x["role"] == "sender"
-                            and x["e"]
-                            in (
-                                "DELIVERED",
-                                "REJECTED",
-                                "PROTOCOL_ERROR",
-                                "TIMEOUT_EXHAUSTED",
-                                "RADIO_ERROR",
-                            )
-                        ]
-                    )
-                    > i
-                )),
+                cast(
+                    Callable[[], bool],
+                    lambda i=i: (
+                        len(
+                            [
+                                x
+                                for x in c.events
+                                if x["role"] == "sender"
+                                and x["e"]
+                                in (
+                                    "DELIVERED",
+                                    "REJECTED",
+                                    "PROTOCOL_ERROR",
+                                    "TIMEOUT_EXHAUSTED",
+                                    "RADIO_ERROR",
+                                )
+                            ]
+                        )
+                        > i
+                    ),
+                ),
                 180,
             )
             terminal = [
@@ -1302,9 +1301,11 @@ def diagnostic_case(test_id: str | None = None) -> Json:
     nack = test_id in ("T02", "T04")
     policy = load_application()["diagnostics"]
     payload = policy[
-        "negative_payload" if nack else
-        ("payload" if test_id is None else
-         ("tracker_payload" if reverse else "gateway_payload"))
+        "negative_payload"
+        if nack
+        else (
+            "payload" if test_id is None else ("tracker_payload" if reverse else "gateway_payload")
+        )
     ].encode("ascii")
     return {
         "reverse": reverse,
@@ -1334,13 +1335,15 @@ def hello_airtime_budget(config: Json, payload: bytes | None = None) -> Json:
     }
 
 
-def validate_hello_exchange(
-    events: Json, session: int, *, test_id: str | None = None
-) -> Json:
+def validate_hello_exchange(events: Json, session: int, *, test_id: str | None = None) -> Json:
     case = diagnostic_case(test_id)
     tx, rx = case["sender_role"], case["receiver_role"]
     config = load_arq()
-    src, dst = (config["receiver_id"], config["sender_id"]) if case["reverse"] else (config["sender_id"], config["receiver_id"])
+    src, dst = (
+        (config["receiver_id"], config["sender_id"])
+        if case["reverse"]
+        else (config["sender_id"], config["receiver_id"])
+    )
     control_type, control_reason = (3, 2) if case["nack"] else (2, 0)
     rows = [e for e in events if int(e.get("s", "0"), 16) == session]
     frames = []
@@ -1374,7 +1377,12 @@ def validate_hello_exchange(
         raise ValueError(msg)
 
     def checkpoint(
-        role: str, name: str, *, value: Json = None, sequence: int = config["initial_sequence"], rc: str = "0"
+        role: str,
+        name: str,
+        *,
+        value: Json = None,
+        sequence: int = config["initial_sequence"],
+        rc: str = "0",
     ) -> Json:
         matches = [e for e in rows if e.get("role") == role and e.get("e") == name]
         if not matches:
@@ -1542,13 +1550,16 @@ def radio_only_bringup(args: Json, *, exchange: bool = False) -> Json:
         for role in ("sender", "receiver") if reverse else ("receiver", "sender"):
             capture.command(role, f"ARM {session:08X}")
             capture.wait(
-                cast(Callable[[], bool], lambda role=role: bool(
-                    [
-                        e
-                        for e in capture.seen(role, "ARM")
-                        if int(e["s"], 16) == session and e.get("rc") == "0"
-                    ]
-                )),
+                cast(
+                    Callable[[], bool],
+                    lambda role=role: bool(
+                        [
+                            e
+                            for e in capture.seen(role, "ARM")
+                            if int(e["s"], 16) == session and e.get("rc") == "0"
+                        ]
+                    ),
+                ),
                 15,
             )
             report["radio"][role] = read_radio(role, True, session)
@@ -1593,10 +1604,13 @@ def radio_only_bringup(args: Json, *, exchange: bool = False) -> Json:
                 capture.command(role, "X")
                 # Drain STOP before the 14-line STATUS block to fit the 16-slot logger.
                 capture.wait(
-                    cast(Callable[[], bool], lambda role=role, start=start: any(
-                        e.get("role") == role and e.get("e") == "STOP"
-                        for e in capture.events[start:]
-                    )),
+                    cast(
+                        Callable[[], bool],
+                        lambda role=role, start=start: any(
+                            e.get("role") == role and e.get("e") == "STOP"
+                            for e in capture.events[start:]
+                        ),
+                    ),
                     15,
                 )
                 stopped = next(
@@ -1677,10 +1691,13 @@ def prepare() -> Json:
             capture.command(r, "X")
             capture.command(r, "STATUS")
             capture.wait(
-                cast(Callable[[], bool], lambda r=r: (
-                    len(capture.seen(r, "STATUS_END")) > counts[r]
-                    and status_complete(capture.events, r, 0)
-                )),
+                cast(
+                    Callable[[], bool],
+                    lambda r=r: (
+                        len(capture.seen(r, "STATUS_END")) > counts[r]
+                        and status_complete(capture.events, r, 0)
+                    ),
+                ),
                 45,
             )
         for r in ("sender", "receiver"):
@@ -1708,8 +1725,7 @@ def prepare() -> Json:
                 "standby": True,
                 "rf_transmissions": 0,
                 "firmware": {
-                    r: sha(proof.run_dir / (r + "_arq.hex"))
-                    for r in ("sender", "receiver")
+                    r: sha(proof.run_dir / (r + "_arq.hex")) for r in ("sender", "receiver")
                 },
             },
             indent=2,
@@ -1782,7 +1798,9 @@ def reverse_exchange(c: Json) -> Json:
     if ready.get("rc") != "0" or int(ready.get("mode", "0")) & 0xCF != 0x85:
         msg = "reverse RX continuous not verified"
         raise ValueError(msg)
-    if time.monotonic() - armed >= load_application()["raw"]["receive_timeout_ms"] / 1000 - 5 or c.seen("sender", "RAW_RX_TIMEOUT"):
+    if time.monotonic() - armed >= load_application()["raw"][
+        "receive_timeout_ms"
+    ] / 1000 - 5 or c.seen("sender", "RAW_RX_TIMEOUT"):
         msg = "reverse receive window expired before SEND"
         raise ValueError(msg)
     configs = c.seen("sender", "RAW_RX_ACTIVE")
@@ -1809,9 +1827,7 @@ def reverse_exchange(c: Json) -> Json:
     return validate_reverse(c.events)
 
 
-def send_command_without_reader(
-    proof: Json, port: str, command: str, firmware: Path
-) -> Json:
+def send_command_without_reader(proof: Json, port: str, command: str, firmware: Path) -> Json:
     sys.path.insert(0, str(ROOT / "third_party/upditerm"))
     import upditerm
 
@@ -1939,14 +1955,19 @@ def reverse_exchange_without_tracker_reader(c: Json, proof: Json, tracker_firmwa
         msg = "missing active RX configuration"
         raise ValueError(msg)
     audit_raw_configuration(configs[-1])
-    if time.monotonic() - armed >= load_application()["raw"]["receive_timeout_ms"] / 1000 - 5 or c.seen("sender", "RAW_RX_TIMEOUT"):
+    if time.monotonic() - armed >= load_application()["raw"][
+        "receive_timeout_ms"
+    ] / 1000 - 5 or c.seen("sender", "RAW_RX_TIMEOUT"):
         msg = "reverse receive window expired before SEND"
         raise ValueError(msg)
     session, protocol, command = send_command_without_reader(
         proof, rf.PORTS["receiver"], raw_send_command(), tracker_firmware
     )
     try:
-        c.wait(lambda: bool(c.seen("sender", "RAW_RX") or c.seen("sender", "RAW_RX_TIMEOUT")), load_application()["raw"]["receive_timeout_ms"] / 1000 + 5)
+        c.wait(
+            lambda: bool(c.seen("sender", "RAW_RX") or c.seen("sender", "RAW_RX_TIMEOUT")),
+            load_application()["raw"]["receive_timeout_ms"] / 1000 + 5,
+        )
         capture_tracker_diagnostics(c, proof, session, protocol, command, "post_window")
     except Exception as first_error:
         command["post_window_error"] = f"{type(first_error).__name__}: {first_error}"

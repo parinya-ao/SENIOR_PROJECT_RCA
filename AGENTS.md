@@ -36,7 +36,7 @@
 
 Read these before making changes that depend on pins, radio parameters, build targets, or programming boundaries:
 
-- `config/lora_system.json`
+- `config/lora_system.toml`
 - `GATEWAY_SSOT.md`
 - `TRACKER_SSOT.md`
 - `include/generated/`

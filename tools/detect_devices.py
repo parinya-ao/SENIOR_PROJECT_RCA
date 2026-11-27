@@ -334,7 +334,7 @@ def _run_self_test() -> int:
     completed = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"],
         cwd=ROOT,
-    check=False,
+        check=False,
     )
     return completed.returncode
 

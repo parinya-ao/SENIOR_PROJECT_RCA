@@ -170,6 +170,80 @@ static void RunRequest(uint32_t now) {
   }
 }
 
+// Complete the forward DATA attempt before deciding whether to wait for Echo.
+static void FinishDataAttempt(uint32_t now) {
+  data_pending = false;
+  if (transport.result() == Transport::Result::kAccepted) {
+    if (interactive_transaction) {
+      awaiting_echo = true;
+      echo_data_validated = false;
+      echo_confirmations = 0U;
+      echo_ack_transmitted = false;
+      SendEchoConfirmation(now);
+    } else {
+      ++sequence;
+      if (!bench) updi_role_log(kRole, "ACK_ACCEPTED");
+    }
+  } else {
+    radio_ready = false;
+    if (!bench) updi_role_log(kRole, "TRANSACTION_FAILED");
+    interactive_transaction = false;
+    awaiting_echo = false;
+    host_payload_size = 0U;
+    host_decoder.Reset();
+  }
+}
+
+// Service only the active Echo handoff, including its confirmation and
+// deadline.
+static void PollEcho(uint32_t now) {
+  if (!awaiting_echo) return;
+  if (transport.state() == Transport::State::kFailed) {
+    interactive_transaction = false;
+    awaiting_echo = false;
+    radio_ready = false;
+    return;
+  }
+  if (!echo_data_validated && !transport.IsActive() &&
+      echo_confirmations < ssot::kMaxAttempts &&
+      now - echo_wait_started >= LORA_ACK_TIMEOUT_MS) {
+    SendEchoConfirmation(now);
+    return;
+  }
+  if (!echo_data_validated && !transport.IsActive() &&
+      now - echo_wait_started >= Transport::kTransactionTimeoutMs) {
+    char line[72];
+    snprintf(line, sizeof line, "ECHO_TIMEOUT SID=%04X T=%lu TYPE=%u Q=%u E=-1",
+             campaign, static_cast<unsigned long>(now), ssot::kDataType,
+             sequence);
+    updi_role_log(kRole, line);
+    interactive_transaction = false;
+    awaiting_echo = false;
+    host_payload_size = 0U;
+    host_decoder.Reset();
+    return;
+  }
+  if (echo_data_validated && echo_ack_transmitted && !transport.IsActive() &&
+      events.size() == 0U) {
+    const uint16_t completed_campaign = campaign;
+    const uint8_t completed_sequence = sequence;
+    interactive_transaction = false;
+    awaiting_echo = false;
+    echo_confirmations = 0U;
+    echo_ack_transmitted = false;
+    echo_data_validated = false;
+    host_payload_size = 0U;
+    host_decoder.Reset();
+    ++sequence;
+    char line[72];
+    snprintf(line, sizeof line,
+             "ROUND_TRIP_DONE SID=%04X T=%lu TYPE=%u Q=%u E=0",
+             completed_campaign, static_cast<unsigned long>(now),
+             ssot::kDataType, completed_sequence);
+    updi_role_log(kRole, line);
+  }
+}
+
 // Run the driver's foreground poll and advance sequence only after an ACK.
 static void PollRadio() {
   const uint32_t now = millis();
@@ -193,72 +267,10 @@ static void PollRadio() {
   if (data_pending || (bench && radio_ready))
     transport.Poll(now, interactive_mode);
   if (data_pending && !transport.IsActive()) {
-    data_pending = false;
-    if (transport.result() == Transport::Result::kAccepted) {
-      if (interactive_transaction) {
-        awaiting_echo = true;
-        echo_data_validated = false;
-        echo_confirmations = 0U;
-        echo_ack_transmitted = false;
-        SendEchoConfirmation(now);
-      } else {
-        ++sequence;
-        if (!bench) updi_role_log(kRole, "ACK_ACCEPTED");
-      }
-    } else {
-      radio_ready = false;
-      if (!bench) updi_role_log(kRole, "TRANSACTION_FAILED");
-      interactive_transaction = false;
-      awaiting_echo = false;
-      host_payload_size = 0U;
-      host_decoder.Reset();
-    }
+    FinishDataAttempt(now);
     return;
   }
-  if (awaiting_echo && transport.state() == Transport::State::kFailed) {
-    interactive_transaction = false;
-    awaiting_echo = false;
-    radio_ready = false;
-    return;
-  }
-  if (awaiting_echo && !echo_data_validated && !transport.IsActive() &&
-      echo_confirmations < ssot::kMaxAttempts &&
-      now - echo_wait_started >= LORA_ACK_TIMEOUT_MS) {
-    SendEchoConfirmation(now);
-    return;
-  }
-  if (awaiting_echo && !echo_data_validated && !transport.IsActive() &&
-      now - echo_wait_started >= Transport::kTransactionTimeoutMs) {
-    char line[72];
-    snprintf(line, sizeof line, "ECHO_TIMEOUT SID=%04X T=%lu TYPE=%u Q=%u E=-1",
-             campaign, static_cast<unsigned long>(now), ssot::kDataType,
-             sequence);
-    updi_role_log(kRole, line);
-    interactive_transaction = false;
-    awaiting_echo = false;
-    host_payload_size = 0U;
-    host_decoder.Reset();
-    return;
-  }
-  if (awaiting_echo && echo_data_validated && echo_ack_transmitted &&
-      !transport.IsActive() && events.size() == 0U) {
-    const uint16_t completed_campaign = campaign;
-    const uint8_t completed_sequence = sequence;
-    interactive_transaction = false;
-    awaiting_echo = false;
-    echo_confirmations = 0U;
-    echo_ack_transmitted = false;
-    echo_data_validated = false;
-    host_payload_size = 0U;
-    host_decoder.Reset();
-    ++sequence;
-    char line[72];
-    snprintf(line, sizeof line,
-             "ROUND_TRIP_DONE SID=%04X T=%lu TYPE=%u Q=%u E=0",
-             completed_campaign, static_cast<unsigned long>(now),
-             ssot::kDataType, completed_sequence);
-    updi_role_log(kRole, line);
-  }
+  PollEcho(now);
 }
 #endif
 
@@ -281,7 +293,7 @@ void InitializeRadio(Address address) {
 #endif
 }
 
-// The existing scheduler owns foreground radio progress for both callers.
+/// The scheduler advances radio transactions in the foreground.
 class RadioTransactionTask : public virtual Task {
  public:
   const char* GetName() override { return "LORA-ACK"; }
@@ -346,8 +358,8 @@ bool IsRadioTransmitting() {
 
 bool IsRadioBenchActive() { return bench; }
 
-// Read one command per scheduler cycle; park requests cannot schedule retries.
-void PollRadioConsole() {
+// Drain a single event and any boot identity once the UART can be serviced.
+static void FlushConsoleEvents() {
   bool flush_events = !transport.IsActive() ||
                       transport.state() == Transport::State::kRetryPending;
 #if !HELLO_RF_DIAGNOSTIC_ONLY
@@ -374,19 +386,10 @@ void PollRadioConsole() {
     radio_diagnostics::FlushEvent(events, kRole, payload, payload_size,
                                   LORA_SENDER_ADDRESS, LORA_RECEIVER_ADDRESS);
   }
-  if (!updi_uart_rx_poll()) return;
-  const char command = static_cast<char>(updi_uart_rx());
-  bool frame_byte = false;
+}
+
 #if !HELLO_RF_DIAGNOSTIC_ONLY
-  frame_byte = host_decoder.Consumes(static_cast<uint8_t>(command));
-#endif
-  if (command == '?' && !frame_byte && !transport.IsActive() &&
-      !IsRadioTransmitting()) {
-    radio_diagnostics::ReportRadioStatus(kRole, lora, radio_ready, events);
-    if (bench && radio_ready) radio_diagnostics::ReportRegisters(kRole, lora);
-    return;
-  }
-#if !HELLO_RF_DIAGNOSTIC_ONLY
+static void BeginRadioBench(char command) {
   if (command == 'B' && !bench && !data_pending && !probe_pending &&
       request == Request::kNone) {
     bench = true;
@@ -402,21 +405,23 @@ void PollRadioConsole() {
     host_decoder.Reset();
     updi_role_log(kRole, "BENCH_READY");
   }
-  if (!bench) return;
-  if (!frame_byte && command == 'V') {
+}
+
+static bool HandleInteractiveCommand(char command) {
+  if (command == 'V') {
     radio_diagnostics::ReportInteractiveCapability(kRole, "INTERACTIVE_CAPS",
                                                    Transport::kMaxData);
-    return;
+    return true;
   }
-  if (!frame_byte && command == 'I') {
+  if (command == 'I') {
     if (radio_ready && !data_pending && !awaiting_echo) {
       interactive_mode = true;
       radio_diagnostics::ReportInteractiveCapability(kRole, "INTERACTIVE_READY",
                                                      Transport::kMaxData);
     }
-    return;
+    return true;
   }
-  if (!frame_byte && (command == 'P' || command == 'E')) {
+  if ((command == 'P' || command == 'E')) {
     request = Request::kNone;
     bench_park = true;
     leave_bench = command == 'E';
@@ -425,43 +430,54 @@ void PollRadioConsole() {
     awaiting_echo = false;
     host_payload_size = 0U;
     host_decoder.Reset();
+    return true;
+  }
+  return false;
+}
+
+static void HandleHostPayload(char command) {
+  if (!interactive_mode || !radio_ready || data_pending || awaiting_echo ||
+      bench_park || request != Request::kNone || interactive_transaction) {
+    host_decoder.Reset();
+    host_payload_size = 0U;
+    updi_role_log(kRole, "HOST_DATA_REJECTED MODE_OR_BUSY");
     return;
   }
-  if (frame_byte) {
-    if (!interactive_mode || !radio_ready || data_pending || awaiting_echo ||
-        bench_park || request != Request::kNone || interactive_transaction) {
-      host_decoder.Reset();
+  const auto result = host_decoder.Feed(static_cast<uint8_t>(command),
+                                        host_payload, sizeof(host_payload));
+  if (result == decltype(host_decoder)::Result::kInvalidHex) {
+    updi_role_log(kRole, "HOST_DATA_REJECTED HEX");
+  } else if (result == decltype(host_decoder)::Result::kInvalidLength ||
+             result == decltype(host_decoder)::Result::kInvalidBuffer) {
+    updi_role_log(kRole, "HOST_DATA_REJECTED LENGTH");
+  } else if (result == decltype(host_decoder)::Result::kComplete) {
+    host_payload_size = host_decoder.size();
+    const uint8_t limit =
+        radio_diagnostics::InteractivePayloadLimit(Transport::kMaxData);
+    if (host_payload_size > limit) {
       host_payload_size = 0U;
-      updi_role_log(kRole, "HOST_DATA_REJECTED MODE_OR_BUSY");
+      host_decoder.Reset();
+      updi_role_log(kRole, "HOST_DATA_REJECTED LOG_LIMIT");
       return;
     }
-    const auto result = host_decoder.Feed(static_cast<uint8_t>(command),
-                                          host_payload, sizeof(host_payload));
-    if (result == decltype(host_decoder)::Result::kInvalidHex) {
-      updi_role_log(kRole, "HOST_DATA_REJECTED HEX");
-    } else if (result == decltype(host_decoder)::Result::kInvalidLength ||
-               result == decltype(host_decoder)::Result::kInvalidBuffer) {
-      updi_role_log(kRole, "HOST_DATA_REJECTED LENGTH");
-    } else if (result == decltype(host_decoder)::Result::kComplete) {
-      host_payload_size = host_decoder.size();
-      const uint8_t limit =
-          radio_diagnostics::InteractivePayloadLimit(Transport::kMaxData);
-      if (host_payload_size > limit) {
-        host_payload_size = 0U;
-        host_decoder.Reset();
-        updi_role_log(kRole, "HOST_DATA_REJECTED LOG_LIMIT");
-        return;
-      }
-      interactive_transaction = true;
-      request = Request::kData;
-      char line[72];
-      snprintf(line, sizeof line, "HOST_DATA_ACCEPTED LEN=%u MAX_DATA=%u",
-               static_cast<unsigned>(host_payload_size),
-               static_cast<unsigned>(limit));
-      updi_role_log(kRole, line);
-    }
+    interactive_transaction = true;
+    request = Request::kData;
+    char line[72];
+    snprintf(line, sizeof line, "HOST_DATA_ACCEPTED LEN=%u MAX_DATA=%u",
+             static_cast<unsigned>(host_payload_size),
+             static_cast<unsigned>(limit));
+    updi_role_log(kRole, line);
+  }
+}
+
+static void HandleBenchRequest(char command, bool frame_byte) {
+  BeginRadioBench(command);
+  if (!bench) return;
+  if (frame_byte) {
+    HandleHostPayload(command);
     return;
   }
+  if (HandleInteractiveCommand(command)) return;
   if (data_pending || probe_pending || bench_park ||
       request != Request::kNone || interactive_transaction)
     return;
@@ -469,6 +485,26 @@ void PollRadioConsole() {
   if (command == 'S') StartRadioTransaction();
   if (command == 'W') request = Request::kWrongDestination;
   if (command == 'M') request = Request::kMalformed;
+}
+#endif
+
+// Read one command per scheduler cycle; park requests cannot schedule retries.
+void PollRadioConsole() {
+  FlushConsoleEvents();
+  if (!updi_uart_rx_poll()) return;
+  const char command = static_cast<char>(updi_uart_rx());
+  bool frame_byte = false;
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+  frame_byte = host_decoder.Consumes(static_cast<uint8_t>(command));
+#endif
+  if (command == '?' && !frame_byte && !transport.IsActive() &&
+      !IsRadioTransmitting()) {
+    radio_diagnostics::ReportRadioStatus(kRole, lora, radio_ready, events);
+    if (bench && radio_ready) radio_diagnostics::ReportRegisters(kRole, lora);
+    return;
+  }
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+  HandleBenchRequest(command, frame_byte);
 #endif
 }
 #endif  // LORA_APP_GATEWAY

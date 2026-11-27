@@ -1,5 +1,4 @@
 import copy
-import json
 import sys
 import tempfile
 import unittest
@@ -14,7 +13,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_protocol_and_board_configuration_rejects_invalid_or_radio_fields(self) -> None:
         from tools.config.validate_lora_ssot import load, validate
 
-        config = load(ROOT / "config/lora_system.json")
+        config = load(ROOT / "config/lora_system.toml")
         self.assertNotIn("radio", config)
         self.assertNotIn("spi_route", config["sender_board"])
         for section, key, value in (
@@ -46,10 +45,30 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotEqual(before, generator.source_fingerprint())
 
     def test_duplicate_keys(self) -> None:
-        from tools.config.validate_lora_ssot import unique_object
+        from tools.config.validate_lora_ssot import load
 
-        with self.assertRaises(ValueError):
-            json.loads('{"sf":7,"sf":8}', object_pairs_hook=unique_object)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.toml"
+            path.write_text("sf = 7\nsf = 8\n")
+            with self.assertRaisesRegex(ValueError, "Cannot overwrite a value"):
+                load(path)
+
+    def test_hardware_enrollment_rejects_duplicate_serials(self) -> None:
+        from tools.device_detection.evidence import DeviceRole
+        from tools.device_detection.hardware_registry import load_hardware_registry
+
+        source = ROOT / "config/current_hardware.toml"
+        enrolled = load_hardware_registry(source)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / source.name
+            path.write_text(
+                source.read_text().replace(
+                    enrolled[DeviceRole.TRACKER].serial_number.hex(),
+                    enrolled[DeviceRole.GATEWAY].serial_number.hex(),
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "repeats an adapter path or MCU serial"):
+                load_hardware_registry(path)
 
     def test_identity_requires_exact_unique_hash_and_protocol(self) -> None:
         sys.path.insert(0, str(ROOT / "tools"))
@@ -76,8 +95,11 @@ class ConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "project"
             (root / "config").mkdir(parents=True)
-            (root / "config/lora_system.json").write_text(
-                (ROOT / "config/lora_system.json").read_text()
+            (root / "config/current_hardware.toml").write_bytes(
+                (ROOT / "config/current_hardware.toml").read_bytes()
+            )
+            (root / "config/lora_system.toml").write_text(
+                (ROOT / "config/lora_system.toml").read_text()
             )
             (root / "config/radio_915.toml").write_text(
                 (ROOT / "config/radio_915.toml").read_text()
@@ -86,13 +108,19 @@ class ConfigurationTests(unittest.TestCase):
                 patch.object(generator, "ROOT", root),
                 patch.object(validate_lora_ssot, "ROOT", root),
             ):
-                config = validate_lora_ssot.load(root / "config/lora_system.json")
+                config = validate_lora_ssot.load(root / "config/lora_system.toml")
                 radio = generator.load_radio_profile(root / "config/radio_915.toml")
                 self.assertEqual(
                     generator.artifacts(config, radio), generator.artifacts(config, radio)
                 )
                 generator.generate()
                 generator.generate(check=True)
+                registry = root / "config/current_hardware.toml"
+                enrollment = registry.read_text()
+                registry.write_text(enrollment.replace('fuses_hex = "0000', 'fuses_hex = "0001'))
+                with self.assertRaisesRegex(ValueError, "differs from reviewed readback"):
+                    generator.generate(check=True)
+                registry.write_text(enrollment)
                 path = root / "include/generated/radio_915_config.h"
                 self.assertIn("HELLO_RF_FREQUENCY_MHZ 915.0f", path.read_text())
                 path.write_text("stale\n")

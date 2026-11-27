@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PROJECT_CONFIG = ROOT / "config" / "lora_system.json"
+PROJECT_CONFIG = ROOT / "config" / "lora_system.toml"
 DEVICE_ROLE_COUNT = 2
 DATA_CHECKPOINT_INDEX = 2
 BENCH_FREQUENCY_HZ = 915_000_000
@@ -72,13 +72,12 @@ class ProfileTypeError(TypeError):
 def load_bench_profile(path: Path = PROJECT_CONFIG) -> BenchProfile:
     """Read the active LoRa profile and fail closed on malformed fields."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        with path.open("rb") as source:
+            document = tomllib.load(source)
+    except (OSError, tomllib.TOMLDecodeError) as error:
         raise make_error(
             ProfileError, f"Cannot read the active LoRa profile at {path}: {error}"
         ) from error
-    if not isinstance(document, dict):
-        raise make_error(ProfileTypeError, "active LoRa profile must be a JSON object")
     experiment = document.get("experiment")
     protocol = document.get("protocol")
     retries = document.get("retries")

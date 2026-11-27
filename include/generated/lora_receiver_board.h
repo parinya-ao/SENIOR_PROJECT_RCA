@@ -1,5 +1,5 @@
 #pragma once
-// Generated from config/lora_system.json.
+// Generated from config/lora_system.toml.
 #define LORA_BUILD_FINGERPRINT "ed369a74ebde07c3639756be14585eb90c6b879e19d419962b4dc43625860793"
 #define LORA_IMAGE_START 0
 #define LORA_IMAGE_END 130048

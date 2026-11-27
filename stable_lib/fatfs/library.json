@@ -1,0 +1,12 @@
+{
+  "name": "FatFs",
+  "version": "0.1.0",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "srcFilter": [
+      "+<diskio_avr128da28.cpp>",
+      "+<upstream/*.c>"
+    ]
+  }
+}

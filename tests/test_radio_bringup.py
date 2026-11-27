@@ -2,6 +2,7 @@
 
 import copy
 import json
+import tomllib
 import tempfile
 import unittest
 from pathlib import Path
@@ -390,8 +391,9 @@ class RadioBringupTests(unittest.TestCase):
             root = Path(directory)
             (root / "config").mkdir()
             (root / "generated").mkdir()
-            hardware = json.loads((rf.ROOT / "config/current_hardware.json").read_text())
-            (root / "config/current_hardware.json").write_text(json.dumps(hardware))
+            enrollment = (rf.ROOT / "config/current_hardware.toml").read_text()
+            hardware = tomllib.loads(enrollment)
+            (root / "config/current_hardware.toml").write_text(enrollment)
             (root / "generated/lora_manifest.json").write_text(
                 (rf.ROOT / "generated/lora_manifest.json").read_text()
             )

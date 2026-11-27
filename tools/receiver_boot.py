@@ -5,24 +5,20 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypedDict
 
-try:
-    from boot_analysis import analyze  # type: ignore[import-not-found]
-    from device_detection.firmware_identity import (  # type: ignore[import-not-found]
-        _parse_ihex,
-        normalize_ihex_region,
-    )
-    from device_detection.hardware_registry import hardware_ports  # type: ignore[import-not-found]
-except ModuleNotFoundError:
-    from tools.boot_analysis import analyze
-    from tools.device_detection.firmware_identity import _parse_ihex, normalize_ihex_region
-    from tools.device_detection.hardware_registry import hardware_ports
-
-Json = Any
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.boot_analysis import analyze
+from tools.config.validate_lora_ssot import load as load_lora_system
+from tools.device_detection.evidence import DeviceRole
+from tools.device_detection.firmware_identity import _parse_ihex, normalize_ihex_region
+from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 
 ROOT = Path(__file__).resolve().parents[1]
+
+Json = Any
 PAGE_SIZE = 512
 FLASH_SIZE = 131072
 APP_START = 0x5800
@@ -59,6 +55,18 @@ AVRDUDE = Path.home() / ".platformio/packages/tool-avrdude/avrdude"
 AVRDUDE_CONF = AVRDUDE.with_name("avrdude.conf")
 
 
+class ApplicationImage(TypedDict):
+    """Files and Flash bounds captured for one reviewed boot-repair candidate."""
+
+    hex_sha256: str
+    elf_sha256: str
+    start: int
+    end: int
+    page_end: int
+    reset_bytes: str
+    reset_target: int
+
+
 def sha(data: bytes) -> str:
     """Return the SHA-256 digest for one captured or generated image."""
     return hashlib.sha256(data).hexdigest()
@@ -66,7 +74,7 @@ def sha(data: bytes) -> str:
 
 def enrolled_port(role: str = "receiver") -> str:
     """Resolve the current stable UPDI locator from the hardware registry."""
-    return cast(str, hardware_ports(ROOT / "config/current_hardware.json")[role])
+    return hardware_ports(ROOT / "config/current_hardware.toml")[role]
 
 
 def reset_target(entry: bytes, base: int) -> int:
@@ -326,20 +334,25 @@ def read_snapshot(
     include_usersig: bool = False,
 ) -> Json:
     """Capture and validate protected memories before or after an authorized write."""
-    ports = hardware_ports(ROOT / "config/current_hardware.json")
-    if role not in ports:
+    ports = hardware_ports(ROOT / "config/current_hardware.toml")
+    canonical_role = DeviceRole.from_legacy(role)
+    if role not in ports or canonical_role is None:
         msg = "unknown programming target"
         raise ValueError(msg)
     backup_name = "receiver" if role == "receiver" else "gateway"
     if current_target:
-        identity = json.loads((ROOT / "config/current_hardware.json").read_text())[role]
-        if identity["port_path"] != ports[role]:
+        enrolled = load_hardware_registry(ROOT / "config/current_hardware.toml")[canonical_role]
+        if enrolled.port_path != ports[role]:
             msg = "current target port differs from inventory"
             raise ValueError(msg)
+        expected_serial = enrolled.serial_number
+        expected_fuses = enrolled.fuses
     else:
         identity = json.loads(BACKUP.with_name("backup-summary.json").read_text())[
             backup_name + "-candidate"
         ]
+        expected_serial = bytes.fromhex(identity["device_serial_hex"])
+        expected_fuses = BACKUP.with_name(backup_name + "-candidate-backup-fuses.bin").read_bytes()
     memories: tuple[str, ...] = ("signature", "sernum", "flash", "eeprom", "fuses", "lock")
     if include_usersig:
         memories += ("usersig",)
@@ -369,7 +382,7 @@ def read_snapshot(
     }
     if (
         result["signature"] != bytes.fromhex("1e970a")
-        or result["sernum"] != bytes.fromhex(identity["device_serial_hex"])
+        or result["sernum"] != expected_serial
         or len(result["flash"]) != FLASH_SIZE
         or len(result["fuses"]) != _FUSE_SIZE
         or len(result["eeprom"]) != _MAX_EEPROM_SIZE
@@ -378,11 +391,6 @@ def read_snapshot(
     ):
         msg = "Receiver identity/length/unlocked-state mismatch"
         raise ValueError(msg)
-    expected_fuses = (
-        bytes.fromhex(identity["fuses_hex"])
-        if current_target
-        else BACKUP.with_name(backup_name + "-candidate-backup-fuses.bin").read_bytes()
-    )
     if result["fuses"] != expected_fuses:
         msg = "Receiver fuses differ from the reviewed target; no fuse changes allowed"
         raise ValueError(msg)
@@ -673,14 +681,10 @@ def build_fixture(directory: Path) -> dict[str, Any]:
     return audit
 
 
-def prepare(proof: Json) -> int:  # noqa: C901, PLR0912, PLR0915 -- builds and verifies one approved image set
+def prepare(proof: Json) -> int:  # noqa: C901, PLR0915 -- builds and verifies one approved image set
     """Compile, inspect and simulate the exact proposed overwrite and restoration."""
     directory = proof.run_dir
-    original = BACKUP.read_bytes()
-    if len(original) != FLASH_SIZE or sha(original) != BACKUP_SHA:
-        msg = "Receiver backup identity/integrity mismatch"
-        raise ValueError(msg)
-    ssot = json.loads((ROOT / "config/lora_system.json").read_text())
+    ssot = load_lora_system(ROOT / "config/lora_system.toml")
     board = ssot["receiver_board"]
     if (board["bootsize"], board["codesize"], board["image_start"]) != (
         _REVIEWED_BOOTSIZE,
@@ -688,6 +692,10 @@ def prepare(proof: Json) -> int:  # noqa: C901, PLR0912, PLR0915 -- builds and v
         APP_START,
     ):
         msg = "Receiver fuse geometry differs from reviewed target"
+        raise ValueError(msg)
+    original = BACKUP.read_bytes()
+    if len(original) != FLASH_SIZE or sha(original) != BACKUP_SHA:
+        msg = "Receiver backup identity/integrity mismatch"
         raise ValueError(msg)
     code, stdout, stderr = proof.command("boot-avrdude-version", [str(AVRDUDE), "--version"])
     if code or not re.search(rb"\bversion 8\.1\b", stdout + stderr):
@@ -707,7 +715,7 @@ def prepare(proof: Json) -> int:  # noqa: C901, PLR0912, PLR0915 -- builds and v
     ):
         msg = "installed programmer does not declare expected Flash/page geometry"
         raise ValueError(msg)
-    app_info = {}
+    app_info: dict[str, ApplicationImage] = {}
     reset = None
     for environment in ("receiver", "receiver_spi"):
         path = ROOT / ".pio/build" / environment / "firmware.hex"

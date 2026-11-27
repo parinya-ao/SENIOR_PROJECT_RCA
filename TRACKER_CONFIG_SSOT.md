@@ -57,4 +57,4 @@ use the active generated 915 MHz frequency.
 No runtime SD-card parser consumes `TrackerConfig` in this repository. Current
 receiver firmware uses the generated profile and this header only for
 compile-time LED settings. The radio remains configured by
-`config/lora_system.json` and `config/radio_915.toml` at **915.000 MHz**.
+`config/lora_system.toml` and `config/radio_915.toml` at **915.000 MHz**.

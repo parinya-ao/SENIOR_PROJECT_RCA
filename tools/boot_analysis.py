@@ -8,9 +8,7 @@ import subprocess
 from pathlib import Path
 
 
-def analyze(
-    disassembly: str, application_start: int
-) -> dict[str, object]:
+def analyze(disassembly: str, application_start: int) -> dict[str, object]:
     """Return statically reachable transfers from boot code into the application region."""
     instructions = {}
     for line in disassembly.splitlines():

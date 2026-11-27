@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 from tools import production_bench as bench
 from tools import rf_proof as rf
 from tools.config.application_config import load as load_application_config
+from tools.config.validate_lora_ssot import load as load_lora_system
 from tools.device_detection.firmware_identity import RUNTIME_IDENTITY_MATCH
 from tools.device_detection.hardware_registry import hardware_ports
 from tools.lora_chat.protocol import (
@@ -107,7 +108,7 @@ def assess(
 
 def assess_exhaustion(rows: list[Json], max_attempts: int, sequence: int = 1) -> Json:
     """Require explicit bounded failure for an intentional no-response test."""
-    config = json.loads((ROOT / "config/lora_system.json").read_text())
+    config = load_lora_system(ROOT / "config/lora_system.toml")
     protocol = config["protocol"]
     packet = re.compile(
         r"^\[GATEWAY\] ([A-Z_]+)(?: SID=[0-9A-F]{4})? T=(\d+) TYPE=(\d+) Q=(\d+) E=(-?\d+)$"
@@ -169,7 +170,7 @@ def assess_control_fault(rows: list[Json], fault: str, sequence: int) -> Json:
                 (int(campaign, 16), int(packet_type), int(observed_sequence))
             )
     accepted = events.get(("GATEWAY", "ACK_ACCEPTED"), [])
-    spec = json.loads((ROOT / "config/lora_system.json").read_text())["protocol"]
+    spec = load_lora_system(ROOT / "config/lora_system.toml")["protocol"]
     valid = False
     if len(accepted) == 1 and accepted[0][1:] == (spec["ack_type"], sequence):
         campaign, ack_type, _ = accepted[0]
@@ -360,7 +361,7 @@ class Hardware:
         self.first_rows: list[Json] = []
         self.fault: str | None = None
         self.run_id = log.path.name
-        self.config = json.loads((ROOT / "config/lora_system.json").read_text())
+        self.config = load_lora_system(ROOT / "config/lora_system.toml")
         self.version_probes = load_application_config()["startup"]["version_probe_attempts"]
         self.proof: rf.ProofRun | None = None
         self.transmitting = False
@@ -396,7 +397,7 @@ class Hardware:
     def _select_ports(self) -> None:
         """Accept aliases of both enrolled adapters; live serial confirms the role."""
         ports = {Path(port).resolve() for port in discover_ports()}
-        enrolled_ports = hardware_ports(ROOT / "config" / "current_hardware.json")
+        enrolled_ports = hardware_ports(ROOT / "config" / "current_hardware.toml")
         if len(ports) < len(enrolled_ports):
             msg = f"Need two available serial devices; found {len(ports)}"
             raise bench.BenchBlockedError(msg)
@@ -413,7 +414,7 @@ class Hardware:
         ports = {Path(port).resolve() for port in discover_ports()}
         self.usb_present = {
             role
-            for role, port in hardware_ports(ROOT / "config/current_hardware.json").items()
+            for role, port in hardware_ports(ROOT / "config/current_hardware.toml").items()
             if Path(port).resolve() in ports
         }
         self.proof = rf.ProofRun(self.log.path / f"preparation-{time.monotonic_ns()}")
@@ -512,7 +513,7 @@ class Hardware:
         self.stage = "SERIAL_MONITORS"
         start = len(self.log.snapshot())
         try:
-            for role, port in hardware_ports(ROOT / "config" / "current_hardware.json").items():
+            for role, port in hardware_ports(ROOT / "config" / "current_hardware.toml").items():
                 self.monitors[role] = rf.start_rf_monitor(
                     self.proof, role, port, self.incoming, reset=reset
                 )

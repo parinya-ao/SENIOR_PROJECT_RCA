@@ -132,7 +132,7 @@ class ArqTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=key):
                 validate_arq(bad)
         radio = load_radio_profile()
-        board = load(ROOT / "config/lora_system.json")
+        board = load(ROOT / "config/lora_system.toml")
         outputs = arq_artifacts(cfg, radio, board, "test-source")
         self.assertEqual(outputs, arq_artifacts(cfg, radio, board, "test-source"))
         self.assertIn("PIN_PD0", outputs["src/shared/arq/board_ssot.cpp"])

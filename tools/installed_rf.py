@@ -48,7 +48,7 @@ class Capture:
         self.observe = observe
         self.incoming: queue.Queue[tuple[str, str, bytes | None]] = queue.Queue()
         self.monitors: dict[str, rf.Json] = {}
-        self.ports = hardware_ports(rf.ROOT / "config" / "current_hardware.json")
+        self.ports = hardware_ports(rf.ROOT / "config" / "current_hardware.toml")
         self.generations = dict.fromkeys(self.ports, 0)
         self.connections: dict[str, tuple[str, int]] = {}
         self.lines: list[str] = []
@@ -238,8 +238,8 @@ def verify_snapshots(snapshot: Path, receipt_path: Path) -> dict[str, rf.Json]:
     ):
         raise ValueError("Expected a physical UPDI upload receipt")
     images: dict[str, rf.Json] = receipt["images"]
-    registry = load_hardware_registry(rf.ROOT / "config" / "current_hardware.json")
-    ports = hardware_ports(rf.ROOT / "config" / "current_hardware.json")
+    registry = load_hardware_registry(rf.ROOT / "config" / "current_hardware.toml")
+    ports = hardware_ports(rf.ROOT / "config" / "current_hardware.toml")
     manifest = json.loads((rf.ROOT / "generated/lora_manifest.json").read_text())
     archive = receipt_path.parent
     for role, board_role, prefix, environment in (

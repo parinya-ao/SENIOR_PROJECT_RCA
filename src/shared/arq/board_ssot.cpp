@@ -1,4 +1,4 @@
-// Generated from config/radio_915.toml and config/lora_system.json.
+// Generated from config/radio_915.toml and config/lora_system.toml.
 #include <Arduino.h>
 #include "generated/board_ssot.h"
 #if defined(LORA_ROLE_SENDER)

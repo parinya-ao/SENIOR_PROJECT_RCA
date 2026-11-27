@@ -11,16 +11,32 @@ ROOT = Path(__file__).resolve().parents[2]
 def validate(config: dict[str, Any]) -> dict[str, Any]:
     """Reject unknown settings and capacities outside existing AVR budgets."""
     fields = {
-        "diagnostics": {"max_retries", "payload", "gateway_payload", "tracker_payload", "negative_payload"},
+        "diagnostics": {
+            "max_retries",
+            "payload",
+            "gateway_payload",
+            "tracker_payload",
+            "negative_payload",
+        },
         "logging": {"slot_count", "slot_bytes"},
         "commands": {"capacity", "inter_byte_timeout_ms", "fault_limit"},
         "ssot": {"campaign_messages"},
         "startup": {"radio_settle_ms", "version_probe_attempts"},
-        "raw": {"payload", "transmit_interval_ms", "receive_timeout_ms",
-                "log_byte_timeout_ms", "log_batch_timeout_ms", "packet_event_limit"},
+        "raw": {
+            "payload",
+            "transmit_interval_ms",
+            "receive_timeout_ms",
+            "log_byte_timeout_ms",
+            "log_batch_timeout_ms",
+            "packet_event_limit",
+        },
         "gateway": {"result_buffer_bytes", "uart_baud", "i2c_reset_interval_ms"},
     }
-    if set(config) != {"schema_version", *fields} or type(config["schema_version"]) is not int or config["schema_version"] != 1:
+    if (
+        set(config) != {"schema_version", *fields}
+        or type(config["schema_version"]) is not int
+        or config["schema_version"] != 1
+    ):
         raise ValueError("unsupported application schema or settings")
     for section, keys in fields.items():
         if type(config[section]) is not dict or set(config[section]) != keys:
@@ -55,14 +71,24 @@ def validate(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("gateway result buffer must be a power of two")
     for key in ("payload", "gateway_payload", "tracker_payload", "negative_payload"):
         value = config["diagnostics"][key]
-        if type(value) is not str or not value.isascii() or not 1 <= len(value) <= 32 or not value.isprintable():
+        if (
+            type(value) is not str
+            or not value.isascii()
+            or not 1 <= len(value) <= 32
+            or not value.isprintable()
+        ):
             raise ValueError(f"invalid diagnostic {key}")
     if config["diagnostics"]["negative_payload"] in (
         config["diagnostics"][key] for key in ("payload", "gateway_payload", "tracker_payload")
     ):
         raise ValueError("negative diagnostic payload must differ from accepted payloads")
     raw_payload = config["raw"]["payload"]
-    if type(raw_payload) is not str or not raw_payload.isascii() or not 1 <= len(raw_payload) <= 32 or not raw_payload.isprintable():
+    if (
+        type(raw_payload) is not str
+        or not raw_payload.isascii()
+        or not 1 <= len(raw_payload) <= 32
+        or not raw_payload.isprintable()
+    ):
         raise ValueError("invalid raw payload")
     return config
 
@@ -97,7 +123,11 @@ def render(config: dict[str, Any]) -> str:
             else:
                 lines.append(f"inline constexpr uint32_t {name} = {value}UL;")
         lines.append(f"}}  // namespace {section}")
-    lines += ["}  // namespace application_config", "#endif  // SENIOR_PROJECT_RCA_APPLICATION_CONFIG_H_", ""]
+    lines += [
+        "}  // namespace application_config",
+        "#endif  // SENIOR_PROJECT_RCA_APPLICATION_CONFIG_H_",
+        "",
+    ]
     return "\n".join(lines)
 
 

@@ -650,6 +650,8 @@ src/sender/*
 !src/shared/
 !src/shared/**
 !stable_lib/storage/library.json
+!stable_lib/fatfs/library.json
+!stable_lib/sha256/library.json
 !stable_lib/time/library.json
 
 # Read-only installed LoRa bench runner.
@@ -661,6 +663,10 @@ src/sender/*
 tools/lora_chat/__pycache__/
 !tests/
 tests/*
+!tests/low_level_test.cpp
+!tests/fatfs_disk_test.cpp
+!tests/fatfs_stub/
+!tests/sd_stub/
 !tests/test_lora_chat_*.py
 !config/lora_chat.json
 

@@ -19,10 +19,10 @@ description = "Build a safe dry-run bundle for the isolated LoRa stress suite"
 run = "uv run --locked python -m tools.rf_stress"
 
 [tasks."monitor_reciver"]
-run = "uv run third_party/upditerm/upditerm.py /dev/serial/by-path/pci-0000:00:14.0-usb-0:1:1.0-port0 38400"
+run = """uv run --locked third_party/upditerm/upditerm.py "$(uv run --locked python -c 'from tools.device_detection.hardware_registry import hardware_ports; print(hardware_ports()["receiver"])')" 38400"""
 
 [tasks."monitor_sender"]
-run = "uv run third_party/upditerm/upditerm.py /dev/serial/by-path/pci-0000:00:14.0-usb-0:4:1.0-port0 38400"
+run = """uv run --locked third_party/upditerm/upditerm.py "$(uv run --locked python -c 'from tools.device_detection.hardware_registry import hardware_ports; print(hardware_ports()["gateway"])')" 38400"""
 
 [tasks."lint:python"]
 description = "Strict Python lint, formatting, and type checks (read-only)"

@@ -17,9 +17,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Never, cast
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.arq_trial import parse_event, status_complete
+from tools.device_detection.evidence import DeviceRole
+from tools.device_detection.hardware_registry import load_hardware_registry
+
+ROOT = Path(__file__).resolve().parents[2]
 
 Json = Any
 
@@ -37,7 +40,7 @@ SOURCE_HASH_PATHS = (
     "src/shared/arq/arq_bench.cpp",
     "src/shared/arq/arq_ingress.cpp",
     "src/shared/arq/arq_radio.cpp",
-    "config/current_hardware.json",
+    "config/current_hardware.toml",
     "generated/arq_manifest.json",
     "artifacts/arq/20261113T123837Z-standby/independent-verification.json",
 )
@@ -187,9 +190,7 @@ class Gate1Audit:
             },
         )
 
-    def fail(
-        self, error: BaseException, operation: str, failure_layer: str | None = None
-    ) -> None:
+    def fail(self, error: BaseException, operation: str, failure_layer: str | None = None) -> None:
         if self.first_failure is not None:
             return
         if failure_layer == "STATUS_RESPONSE":
@@ -244,7 +245,7 @@ class Gate1Audit:
                     and item.get("transaction_index") == self.current_transaction
                 ):
                     return cast("str", item.get("actual_rx_hex", "UNKNOWN"))
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             pass
         return "UNKNOWN"
 
@@ -258,7 +259,7 @@ class Gate1Audit:
                     and item.get("transaction_index") == self.current_transaction
                 ):
                     return cast("int | str", item.get("actual_rx_length", "UNKNOWN"))
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             pass
         return "UNKNOWN"
 
@@ -499,9 +500,7 @@ def instrument(module: Any, audit: Gate1Audit, serial_module: Any) -> Any:
     return real_serial
 
 
-def _parse_block(
-    lines: Sequence[str], expected: Mapping[str, Json]
-) -> list[dict[str, Json]]:
+def _parse_block(lines: Sequence[str], expected: Mapping[str, Json]) -> list[dict[str, Json]]:
     parsed_events = [parse_event(line) for line in lines]
     if not parsed_events or any(event is None for event in parsed_events):
         msg = "status event parse failure"
@@ -905,7 +904,14 @@ def run_gate1(
     deadline = start + 45
     status_timeout = MAILBOX_PROBE_TIMEOUT_S if mailbox_probe else STATUS_STABILITY_TIMEOUT_S
     status_deadline = None
-    hardware = json.loads((ROOT / "config/current_hardware.json").read_text())
+    enrollment = load_hardware_registry(ROOT / "config/current_hardware.toml")
+    hardware = {
+        name: {
+            "port_path": enrollment[role].port_path,
+            "device_serial_hex": enrollment[role].serial_number.hex(),
+        }
+        for name, role in (("gateway", DeviceRole.GATEWAY), ("receiver", DeviceRole.TRACKER))
+    }
     manifest = json.loads((ROOT / "generated/arq_manifest.json").read_text())
     verified = json.loads(
         (ROOT / "artifacts/arq/20261113T123837Z-standby/independent-verification.json").read_text()
@@ -938,7 +944,8 @@ def run_gate1(
     )
     (directory / "source-hashes.json").write_text(
         json.dumps(
-            {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in SOURCE_HASH_PATHS}, indent=2
+            {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in SOURCE_HASH_PATHS},
+            indent=2,
         )
         + "\n"
     )
@@ -965,9 +972,7 @@ def run_gate1(
     )
     if preservation["unexpected"]:
         msg = "unapproved historical production/evidence hash changed before live Gate 1"
-        raise RuntimeError(
-            msg
-        )
+        raise RuntimeError(msg)
     test_logs = {"diagnostic": ROOT / ".automation/gate1-offline.txt"}
     for path in test_logs.values():
         if not path.is_file():
@@ -1265,9 +1270,7 @@ def run_gate1(
                 )
             if not roundtrip_ok:
                 msg = f"GPIOR1 volatile register roundtrip failed: {scratch}; PESIG={pesig}"
-                raise ValueError(
-                    msg
-                )
+                raise ValueError(msg)
             snapshot = mailbox_snapshot(connection)
             audit.mailbox_snapshots.append(
                 {

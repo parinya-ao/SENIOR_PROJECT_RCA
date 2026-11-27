@@ -60,11 +60,7 @@ def validate_arq(c: Json) -> Json:
             msg = f"invalid ARQ {k}"
             raise ValueError(msg)
     for k in ("payload", "negative_payload"):
-        if (
-            type(c[k]) is not str
-            or not c[k].isascii()
-            or not 1 <= len(c[k]) <= _MAX_PAYLOAD_LENGTH
-        ):
+        if type(c[k]) is not str or not c[k].isascii() or not 1 <= len(c[k]) <= _MAX_PAYLOAD_LENGTH:
             msg = f"invalid ARQ {k}"
             raise ValueError(msg)
     if c["payload"] == c["negative_payload"] or c["sender_id"] == c["receiver_id"]:
@@ -99,14 +95,8 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
 
     validate_arq(c)
     h = ["#pragma once", "// Generated from config/arq_test.toml."]
-    h.extend(
-        f"#define ARQ_{k.upper()} {int(v)}UL"
-        for k, v in c.items()
-        if type(v) in (int, bool)
-    )
-    h.extend(
-        f"#define ARQ_{k.upper()} {json.dumps(c[k])}" for k in ("payload", "negative_payload")
-    )
+    h.extend(f"#define ARQ_{k.upper()} {int(v)}UL" for k, v in c.items() if type(v) in (int, bool))
+    h.extend(f"#define ARQ_{k.upper()} {json.dumps(c[k])}" for k in ("payload", "negative_payload"))
     h.append(f'#define ARQ_CONFIG_HASH "{digest(c)}"')
     board_h = [
         "#pragma once",
@@ -122,7 +112,7 @@ def arq_artifacts(c: Json, radio: Json, system: Json, source: str) -> dict[str, 
         "#endif",
     ]
     board_cpp = [
-        "// Generated from config/radio_915.toml and config/lora_system.json.",
+        "// Generated from config/radio_915.toml and config/lora_system.toml.",
         "#include <Arduino.h>",
         '#include "generated/board_ssot.h"',
     ]

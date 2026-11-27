@@ -33,13 +33,13 @@ class RawStorage {
   // Borrows `card`; it must remain alive while this object is used.
   RawStorage(Sd2Card& card) : _card(card) { _cached_pos = RAW_INVALID_VALUE; }
   // Reads `len` bytes at an absolute byte offset. `data` must provide `len`
-  // writable bytes and the range must be within the card. Uses one 512-byte
-  // cache; current Sd2Card read errors are not propagated by this wrapper.
+  // writable bytes and the range must be within the card. Returns false on
+  // invalid ranges or card errors; a failed read may have copied a prefix.
   bool read(uint64_t offset, uint8_t* data, uint16_t len);
   // Writes `len` bytes at an absolute byte offset. `data` must provide `len`
   // readable bytes and the range must be within the card. Partial-block writes
-  // preserve the other bytes through the cache; low-level errors are not
-  // returned.
+  // preserve the other bytes through the cache. Returns false on invalid
+  // ranges or card errors; a failed write may have committed earlier sectors.
   bool write(uint64_t offset, const uint8_t* data, uint16_t len);
 
  private:
@@ -47,8 +47,8 @@ class RawStorage {
   uint64_t _cached_pos;
   uint8_t _cached_block[512];
 
-  void _cache_read(uint64_t pos);
-  void _cache_write(uint64_t pos);
+  bool _cache_read(uint32_t sector);
+  bool _cache_write(uint32_t sector);
 };
 
 #endif  // SENIOR_PROJECT_RCA_STABLE_LIB_RAW_STORAGE_RAW_STORAGE_H_

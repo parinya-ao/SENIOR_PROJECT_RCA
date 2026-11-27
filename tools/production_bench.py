@@ -137,7 +137,7 @@ def read_layouts(proof: rf.ProofRun, effective: str) -> dict[str, Json]:
         msg = "MCU signature, enrolled serial, port ownership or fuses failed verification."
         raise BenchBlockedError(msg)
     layouts = {}
-    for role in hardware_ports(rf.ROOT / "config" / "current_hardware.json"):
+    for role in hardware_ports(rf.ROOT / "config" / "current_hardware.toml"):
         observed = json.loads(
             (proof.run_dir / f"target-{role}-layout.json").read_text(encoding="utf-8")
         )["observed"]

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PROTOCOL = load_lora_system(PROJECT_ROOT / "config/lora_system.json")["protocol"]
+PROTOCOL = load_lora_system(PROJECT_ROOT / "config/lora_system.toml")["protocol"]
 DATA_PACKET_TYPE = cast(int, PROTOCOL["data_type"])
 ACK_PACKET_TYPE = cast(int, PROTOCOL["ack_type"])
 NACK_PACKET_TYPE = cast(int, PROTOCOL["nack_type"])

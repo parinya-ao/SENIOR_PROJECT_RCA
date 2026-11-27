@@ -6,11 +6,19 @@ import hashlib
 import json
 import os
 import tempfile
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
-from validate_lora_ssot import ROOT, load, validate  # type: ignore[import-not-found]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.config.application_config import load as load_application
+from tools.config.application_config import render as render_application
+from tools.config.arq_config import arq_artifacts, load_arq
+from tools.config.validate_lora_ssot import ROOT, load, validate
+
+from tools.device_detection.evidence import DeviceRole
+from tools.device_detection.hardware_registry import load_hardware_registry
 
 Json = Any
 
@@ -179,6 +187,27 @@ def _profile_python(radio: Json) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _target_ports(config: Json) -> list[str]:
+    """Resolve the historical enrollment and verify its build fuse projection."""
+    inventory = load_hardware_registry(ROOT / "config/current_hardware.toml")
+    ports = ["", "[target_ports]"]
+    for target, role, device in (
+        ("gateway", "sender", DeviceRole.GATEWAY),
+        ("receiver", "receiver", DeviceRole.TRACKER),
+    ):
+        board = config[f"{role}_board"]
+        offsets = config["device_profiles"][board["mcu"]]["fuse_offsets"]
+        enrolled = inventory[device]
+        if any(
+            offset >= len(enrolled.fuses) or enrolled.fuses[offset] != board[name]
+            for name, offset in offsets.items()
+        ):
+            msg = f"{target}: configured BOOTSIZE/CODESIZE/BODCFG differs from reviewed readback"
+            raise ValueError(msg)
+        ports.append(f"{target} = {enrolled.port_path}")
+    return ports
+
+
 def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]:
     """Build deterministic generated file contents without writing them."""
     validate(config)
@@ -204,7 +233,7 @@ def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]
 
     lines = [
         "#pragma once",
-        "// Generated from config/lora_system.json and config/radio_915.toml.",
+        "// Generated from config/lora_system.toml and config/radio_915.toml.",
         f'#define LORA_CONFIG_FINGERPRINT "{fingerprint}"',
         f"#define LORA_PROTOCOL_VERSION {config['protocol']['version']}",
         f'#define LORA_PROTOCOL_VERSION_TEXT "{config["protocol"]["version"]}"',
@@ -288,7 +317,7 @@ def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]
             f"{target}_{name}_fuse_offset = {offset}"
             for name, offset in geometry["fuse_offsets"].items()
         )
-    outputs["generated/lora_platformio.ini"] = "\n".join(layout) + "\n"
+    outputs["generated/lora_platformio.ini"] = "\n".join(layout + _target_ports(config)) + "\n"
 
     for role in ("sender", "receiver"):
         board = config[f"{role}_board"]
@@ -311,7 +340,7 @@ def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]
         )
         board_lines = [
             "#pragma once",
-            "// Generated from config/lora_system.json.",
+            "// Generated from config/lora_system.toml.",
             f'#define LORA_BUILD_FINGERPRINT "{full}"',
             f"#define LORA_IMAGE_START {board['image_start']}",
             f"#define LORA_IMAGE_END {board['image_end_exclusive']}",
@@ -345,11 +374,6 @@ def artifacts(config: Json, radio_profile: Json | None = None) -> dict[str, str]
     outputs["generated/lora_manifest.json"] = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
 
     outputs["generated/radio_915_profile.py"] = _profile_python(radio_source)
-    from arq_config import (  # type: ignore[import-not-found]
-        arq_artifacts,
-        load_arq,
-    )
-
     outputs.update(arq_artifacts(load_arq(), radio_profile, config, source_hash))
     return outputs
 
@@ -376,7 +400,7 @@ def _write_atomic(path: Path, contents: str) -> None:
 
 def generate(*, check: bool = False) -> None:
     """Write generated artifacts, or verify them when check is true."""
-    config = load(ROOT / "config/lora_system.json")
+    config = load(ROOT / "config/lora_system.toml")
     radio_profile = load_radio_profile(ROOT / "config/radio_915.toml")
     outputs = artifacts(config, radio_profile)
     for name, contents in outputs.items():
@@ -391,15 +415,12 @@ def generate(*, check: bool = False) -> None:
 
 def prepare_build_inputs() -> None:
     """Verify generated headers and INI, then refresh ignored build manifests."""
-    from application_config import load as load_application  # type: ignore[import-not-found]
-    from application_config import render as render_application
-
     if (ROOT / "include/application_config.h").read_text() != render_application(
         load_application()
     ):
         msg = "stale generated application policy"
         raise ValueError(msg)
-    outputs = artifacts(load(ROOT / "config/lora_system.json"))
+    outputs = artifacts(load(ROOT / "config/lora_system.toml"))
     manifests = {"generated/lora_manifest.json", "generated/arq_manifest.json"}
     for name, contents in outputs.items():
         if name in manifests:
@@ -428,7 +449,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.validate:
-            load(ROOT / "config/lora_system.json")
+            load(ROOT / "config/lora_system.toml")
             load_radio_profile(ROOT / "config/radio_915.toml")
         elif args.prepare_build:
             prepare_build_inputs()

@@ -25,12 +25,9 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-Json = Any
-
-ROOT = Path(__file__).resolve().parents[1]
-PROJECT_ROOT = ROOT
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.config.application_config import raw_payload
+from tools.config.validate_lora_ssot import load as load_lora_system
 from tools.device_detection.firmware_identity import (
     RUNTIME_IDENTITY_UNVERIFIED,
     parse_ihex_image,
@@ -42,12 +39,15 @@ from tools.device_detection.flash_layout import (
     Section,
     calculate_flash_layout,
     page_write_range,
-    validate_image_range,
 )
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 from tools.device_detection.updi_probe import identify_mcu
 from tools.device_detection.usb_inventory import discover_usb_devices
+
+Json = Any
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = ROOT
 
 ARTIFACTS = ROOT / "artifacts" / "rf-proof"
 ENVIRONMENTS = ("sender", "sender_hello", "receiver", "sender_hello_spi", "receiver_spi")
@@ -60,7 +60,7 @@ RADIO_SPI_TIMEOUT_SECONDS = 10
 
 def enrolled_ports() -> Mapping[str, str]:
     """Load stable Gateway/Tracker port hints from this repository's hardware registry."""
-    return hardware_ports(ROOT / "config" / "current_hardware.json")
+    return hardware_ports(ROOT / "config" / "current_hardware.toml")
 
 
 def hardware_blockers(
@@ -547,7 +547,7 @@ def identify_targets(proof: ProofRun, args: argparse.Namespace, effective_config
         return 2
 
     all_ok = True
-    registry = load_hardware_registry(ROOT / "config" / "current_hardware.json")
+    registry = load_hardware_registry(ROOT / "config" / "current_hardware.toml")
     for role, port in enrolled_ports().items():
         sib_code, sib_out, _ = proof.command(
             f"target-{role}-sib",
@@ -1525,7 +1525,10 @@ def authorized_application_pages(
     """Return the exact authorized page span only when target, image, and bounds agree."""
     role = "receiver" if environment.startswith("receiver") else "gateway"
     try:
-        identity = json.loads((ROOT / "config/current_hardware.json").read_text())[role]
+        canonical_role = DeviceRole.from_legacy(role)
+        if canonical_role is None:
+            return None
+        identity = load_hardware_registry(ROOT / "config/current_hardware.toml")[canonical_role]
         data = (ROOT / ".pio/build" / environment / "firmware.hex").read_bytes()
         region = parse_ihex_range(data)
         layout = firmware_image_bounds_for_environment(effective_config, environment)
@@ -1534,8 +1537,8 @@ def authorized_application_pages(
         flash_layout, section, image_start, image_end = layout
         pages = page_write_range(flash_layout, section, region["start"], region["end_exclusive"])
         if (
-            identity["port_path"] != enrolled_ports()[role]
-            or identity["device_serial_hex"] != target_serial
+            identity.port_path != enrolled_ports()[role]
+            or identity.serial_number.hex() != target_serial
             or not re.fullmatch(r"[0-9a-f]{64}", image_sha256 or "")
             or hashlib.sha256(data).hexdigest() != image_sha256
             or pages is None
@@ -2482,7 +2485,7 @@ def validate_stable_transport(
     if diagnostic_test not in ("T01", "T02"):
         return {"valid": False, "issues": ["stable transport supports T01/T02 only"]}
 
-    config = json.loads((ROOT / "config/lora_system.json").read_text())
+    config = load_lora_system(ROOT / "config/lora_system.toml")
     protocol = config["protocol"]
     if bench_sequence is not None:
         protocol["sequence"] = bench_sequence
@@ -2971,7 +2974,7 @@ def verify_installed_images(
     core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
     executable = core / "packages/tool-avrdude/avrdude"
     configuration = core / "packages/tool-avrdude/avrdude.conf"
-    registry = load_hardware_registry(ROOT / "config" / "current_hardware.json")
+    registry = load_hardware_registry(ROOT / "config" / "current_hardware.toml")
     ports = enrolled_ports()
     images: dict[str, Json] = {}
     for role, environment in zip(("GATEWAY", "RECEIVER"), environments, strict=True):
@@ -3222,9 +3225,9 @@ def assess_installed_exchange(lines: Sequence[str], expect_nack: bool) -> dict[s
         return None
     if (nack_tx in transaction) != expect_nack or (nack_rx in transaction) != expect_nack:
         return None
-    payload = json.loads((ROOT / "config/lora_system.json").read_text())["protocol"][
-        "payload"
-    ].encode("ascii")
+    payload = load_lora_system(ROOT / "config/lora_system.toml")["protocol"]["payload"].encode(
+        "ascii"
+    )
     marker = (
         f"[RECEIVER] PAYLOAD_BYTES C={campaign} S=01 LEN={len(payload)} "
         f"HEX={payload.hex().upper()} ASCII={payload.decode('ascii')}"

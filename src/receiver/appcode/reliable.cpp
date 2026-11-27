@@ -192,6 +192,68 @@ static void ReportBoot() {
 }
 
 #if !HELLO_RF_DIAGNOSTIC_ONLY
+// Commands that change receive/echo mode and report the accepted mode.
+static void HandleModeCommand(char command) {
+  switch (command) {
+    case 'V':
+      if (bench && !park_requested)
+        radio_diagnostics::ReportInteractiveCapability(
+            kRole, "INTERACTIVE_CAPS", Transport::kMaxData);
+      break;
+    case 'I':
+      if (bench && radio_ready && !park_requested && !echo_pending) {
+        interactive_mode = true;
+        radio_diagnostics::ReportInteractiveCapability(
+            kRole, "INTERACTIVE_READY", Transport::kMaxData);
+      }
+      break;
+    case 'T':
+      if (bench && radio_ready && !park_requested) {
+        bench_reply_enabled = true;
+        updi_role_log(kRole, "BENCH_TX_READY");
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+// Fault commands change only the next response, except the explicit N/A mode.
+static void HandleFaultCommand(char command) {
+  using Fault = decltype(transport)::ResponseFault;
+  if (command == 'A') {
+    reject_data = false;
+    return;
+  }
+  if (!bench || park_requested) return;
+  switch (command) {
+    case 'N':
+      reject_data = true;
+      if (interactive_mode) updi_role_log(kRole, "ECHO_FAULT_ARMED");
+      break;
+    case 'J':
+      if (interactive_mode && !echo_pending) {
+        suppress_echo_once = true;
+        updi_role_log(kRole, "ECHO_FAULT_ARMED");
+      }
+      break;
+    case 'D':
+      transport.SetResponseFault(Fault::kDrop);
+      break;
+    case 'C':
+      transport.SetResponseFault(Fault::kCampaign);
+      break;
+    case 'Q':
+      transport.SetResponseFault(Fault::kSequence);
+      break;
+    case 'U':
+      transport.SetResponseFault(Fault::kDuplicate);
+      break;
+    default:
+      break;
+  }
+}
+
 /// @brief Applies one foreground diagnostic command.
 /// @param command Command byte polled from the host UART.
 /// @post Fault-injection controls affect only their documented next operation.
@@ -224,83 +286,40 @@ static void HandleRadioCommand(char command) {
       accepted_payload_size = 0U;
       transport.SetResponseFault(Fault::kNone);
       break;
-    case 'V':
-      if (bench && !park_requested)
-        radio_diagnostics::ReportInteractiveCapability(
-            kRole, "INTERACTIVE_CAPS", Transport::kMaxData);
-      break;
-    case 'I':
-      if (bench && radio_ready && !park_requested && !echo_pending) {
-        interactive_mode = true;
-        radio_diagnostics::ReportInteractiveCapability(
-            kRole, "INTERACTIVE_READY", Transport::kMaxData);
-      }
-      break;
-    case 'T':
-      if (bench && radio_ready && !park_requested) {
-        bench_reply_enabled = true;
-        updi_role_log(kRole, "BENCH_TX_READY");
-      }
-      break;
-    case 'N':
-      if (bench && !park_requested) {
-        reject_data = true;
-        if (interactive_mode) updi_role_log(kRole, "ECHO_FAULT_ARMED");
-      }
-      break;
-    case 'J':
-      if (bench && interactive_mode && !park_requested && !echo_pending) {
-        suppress_echo_once = true;
-        updi_role_log(kRole, "ECHO_FAULT_ARMED");
-      }
-      break;
-    case 'A':
-      reject_data = false;
-      break;
-    case 'D':
-      if (bench && !park_requested) transport.SetResponseFault(Fault::kDrop);
-      break;
-    case 'C':
-      if (bench && !park_requested)
-        transport.SetResponseFault(Fault::kCampaign);
-      break;
-    case 'Q':
-      if (bench && !park_requested)
-        transport.SetResponseFault(Fault::kSequence);
-      break;
-    case 'U':
-      if (bench && !park_requested)
-        transport.SetResponseFault(Fault::kDuplicate);
-      break;
     case 'R':
       if (park_requested) break;
       radio_ready = ArmRadio();
       updi_role_log(kRole, radio_ready ? "RX_READY" : "RADIO_INIT_FAILED");
       break;
+    case 'V':
+    case 'I':
+    case 'T':
+      HandleModeCommand(command);
+      break;
     default:
+      HandleFaultCommand(command);
       break;
   }
 }
 #endif
 
-/// @brief Services transport, host commands, and deferred events once.
-/// @post Radio polling precedes commands; Echo diagnostics can drain in RX.
-void Poll() {
-#if defined(LORA_NONBLOCKING_LOG) && LORA_NONBLOCKING_LOG
-  bool service_log = !transport.IsActive();
+// Status traffic must wait for the reliable transaction to release the UART.
+static void ReportReceiverStatus() {
+  if (transport.IsActive()) return;
+  radio_diagnostics::ReportRadioStatus(kRole, lora, radio_ready, event_queue);
 #if !HELLO_RF_DIAGNOSTIC_ONLY
-  service_log |= interactive_mode && !transport.IsTransmitting();
+  if (bench && radio_ready) {
+    char pins[38];
+    snprintf(pins, sizeof pins, "TRACKER_GPIO LORA_EN=%d SD_CS=%d",
+             digitalReadFast(LORA_PIN_ENABLE), digitalReadFast(LORA_PIN_SD_CS));
+    updi_role_log(kRole, pins);
+    radio_diagnostics::ReportRegisters(kRole, lora);
+  }
 #endif
-  if (service_log) updi_role_log_service();
-#endif
-  ReportBoot();
-#if HELLO_RF_DIAGNOSTIC_ONLY
-  led_status.Poll(millis(), false);
-#else
-  const uint32_t now = millis();
-  transport.Poll(now, !bench || bench_reply_enabled);
-  if (transport.state() == decltype(transport)::State::kFailed)
-    radio_ready = false;
+}
+
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+static void PollEcho(uint32_t now) {
   // Keep the validated bytes through the forward ARQ and confirmation budgets.
   if (echo_pending && !echo_confirmed &&
       now - echo_wait_started >= 2U * Transport::kTransactionTimeoutMs) {
@@ -326,31 +345,9 @@ void Poll() {
       updi_role_log(kRole, "ECHO_DATA_START_FAILED");
     }
   }
-  led_status.Poll(now, transport.IsTransmitting());
-#endif
-  while (updi_uart_rx_poll()) {
-    const char command = static_cast<char>(updi_uart_rx());
-    if (command == '?') {
-      if (transport.IsActive()) continue;
-      radio_diagnostics::ReportRadioStatus(kRole, lora, radio_ready,
-                                           event_queue);
-#if !HELLO_RF_DIAGNOSTIC_ONLY
-      if (bench && radio_ready) {
-        char pins[38];
-        snprintf(pins, sizeof pins, "TRACKER_GPIO LORA_EN=%d SD_CS=%d",
-                 digitalReadFast(LORA_PIN_ENABLE),
-                 digitalReadFast(LORA_PIN_SD_CS));
-        updi_role_log(kRole, pins);
-        radio_diagnostics::ReportRegisters(kRole, lora);
-      }
-#endif
-      continue;
-    }
-#if !HELLO_RF_DIAGNOSTIC_ONLY
-    HandleRadioCommand(command);
-#endif
-  }
-#if !HELLO_RF_DIAGNOSTIC_ONLY
+}
+
+static void PollPark() {
   if (park_requested && !transport.IsTransmitting()) {
     if (spi_selected) static_cast<void>(transport.Stop());
     radio_ready = false;
@@ -362,6 +359,42 @@ void Poll() {
     updi_role_log_status(kRole, "PARKED",
                          spi_selected ? lora.park() : RADIOLIB_ERR_WRONG_MODEM);
   }
+}
+#endif
+
+/// @brief Services transport, host commands, and deferred events once.
+/// @post Radio polling precedes commands; Echo diagnostics can drain in RX.
+void Poll() {
+#if defined(LORA_NONBLOCKING_LOG) && LORA_NONBLOCKING_LOG
+  bool service_log = !transport.IsActive();
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+  service_log |= interactive_mode && !transport.IsTransmitting();
+#endif
+  if (service_log) updi_role_log_service();
+#endif
+  ReportBoot();
+#if HELLO_RF_DIAGNOSTIC_ONLY
+  led_status.Poll(millis(), false);
+#else
+  const uint32_t now = millis();
+  transport.Poll(now, !bench || bench_reply_enabled);
+  if (transport.state() == decltype(transport)::State::kFailed)
+    radio_ready = false;
+  PollEcho(now);
+  led_status.Poll(now, transport.IsTransmitting());
+#endif
+  while (updi_uart_rx_poll()) {
+    const char command = static_cast<char>(updi_uart_rx());
+    if (command == '?') {
+      ReportReceiverStatus();
+      continue;
+    }
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+    HandleRadioCommand(command);
+#endif
+  }
+#if !HELLO_RF_DIAGNOSTIC_ONLY
+  PollPark();
 #endif
   bool flush_events = !transport.IsActive();
 #if !HELLO_RF_DIAGNOSTIC_ONLY

@@ -1,6 +1,6 @@
 import hashlib
 import importlib
-import json
+import tomllib
 import subprocess
 import sys
 import tempfile
@@ -195,7 +195,7 @@ class BootPackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         if (
-            json.loads((boot.ROOT / "config/lora_system.json").read_text())["receiver_board"][
+            tomllib.loads((boot.ROOT / "config/lora_system.toml").read_text())["receiver_board"][
                 "bootsize"
             ]
             != 44
@@ -444,8 +444,8 @@ class ApplicationPageWriteTests(unittest.TestCase):
             build.mkdir(parents=True)
             (root / "config").mkdir()
             (root / "generated").mkdir()
-            (root / "config/current_hardware.json").write_text(
-                (ROOT / "config/current_hardware.json").read_text()
+            (root / "config/current_hardware.toml").write_text(
+                (ROOT / "config/current_hardware.toml").read_text()
             )
             (root / "generated/lora_manifest.json").write_text(
                 (ROOT / "generated/lora_manifest.json").read_text()

@@ -10,92 +10,62 @@
 
 #include "logger.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #define LOGGER_LOAD_ATTEMPTS 3
 
-/*************************************
- *
- */
-void Logger::_save_magic() {
-  if (_start_block == LOGGER_INVALID_VALUE) return;
-
-  LOGGER_DEBUG_PRINTLN("LOGGER: Saving magic");
-  _raw.write(_start_block * 512 + 512 - LOGGER_MAGIC_LENGTH,
-             (const uint8_t*)LOGGER_MAGIC_STRING, LOGGER_MAGIC_LENGTH);
+bool Logger::_save_cursor(uint64_t cursor) {
+  return _raw.write(_start_block * 512,
+                    reinterpret_cast<const uint8_t*>(&cursor), sizeof cursor);
 }
 
-/*************************************
- *
- */
-void Logger::_save_cursor() {
-  if (_start_block == LOGGER_INVALID_VALUE) return;
-
-  LOGGER_DEBUG_PRINTLN("LOGGER: Saving cursor");
-  _raw.write(_start_block * 512, (uint8_t*)&_cursor, sizeof(_cursor));
+bool Logger::_initialize_empty() {
+  return _save_cursor(0) &&
+         _raw.write(_start_block * 512 + 512 - LOGGER_MAGIC_LENGTH,
+                    reinterpret_cast<const uint8_t*>(LOGGER_MAGIC_STRING),
+                    LOGGER_MAGIC_LENGTH);
 }
 
-/*************************************
- *
- */
-void Logger::_load_cursor() {
+bool Logger::_load_cursor() {
   uint8_t magic[LOGGER_MAGIC_LENGTH];
-  uint8_t attempts = LOGGER_LOAD_ATTEMPTS;
-  bool success = false;
-
-  if (_start_block == LOGGER_INVALID_VALUE) return;
-
-  while (attempts > 0) {
-    LOGGER_DEBUG_PRINTLN("LOGGER: Checking magic");
-    _raw.read(_start_block * 512 + 512 - LOGGER_MAGIC_LENGTH, magic,
-              LOGGER_MAGIC_LENGTH);
-    if (strncmp((char*)magic, LOGGER_MAGIC_STRING, LOGGER_MAGIC_LENGTH) == 0) {
-      success = true;
-      break;
+  bool readable = false;
+  for (uint8_t attempt = 0; attempt < LOGGER_LOAD_ATTEMPTS; ++attempt) {
+    if (_raw.read(_start_block * 512 + 512 - LOGGER_MAGIC_LENGTH, magic,
+                  sizeof magic)) {
+      readable = true;
+      if (memcmp(magic, LOGGER_MAGIC_STRING, sizeof magic) == 0) {
+        return _raw.read(_start_block * 512,
+                         reinterpret_cast<uint8_t*>(&_cursor),
+                         sizeof _cursor) &&
+               _cursor <= _capacity;
+      }
     }
-    attempts--;
     delay(500);
   }
-
-  if (!success) {
-    LOGGER_DEBUG_PRINTLN("LOGGER: Magic not found; reset cursor");
-    _cursor = 0;
-    _save_magic();
-  } else {
-    LOGGER_DEBUG_PRINTLN("LOGGER: Magic found; loading cursor");
-    _raw.read(_start_block * 512, (uint8_t*)&_cursor, sizeof(_cursor));
-    LOGGER_DEBUG_PRINTF("LOGGER: Cursor loaded, position=%s\r\n",
-                        ui64toa(_cursor));
-  }
+  return readable && _initialize_empty();
 }
 
-/*************************************
- *
- */
 bool Logger::setup(uint32_t start_block, uint32_t capacity, bool overwrite) {
+  _start_block = LOGGER_INVALID_VALUE;
+  _cursor = _capacity = 0;
+  if (capacity <= 1 || capacity - 1 > UINT32_MAX - start_block) return false;
   _start_block = start_block;
-  _capacity = (capacity - 1) * 512;
-  if (overwrite) {
-    _cursor = 0;
-    _save_magic();
-    _save_cursor();
-  } else {
-    // retrieve previous state from the card
-    _load_cursor();
-  }
-
-  return true;
+  _capacity = static_cast<uint64_t>(capacity - 1) * 512;
+  if (overwrite ? _initialize_empty() : _load_cursor()) return true;
+  _start_block = LOGGER_INVALID_VALUE;
+  return false;
 }
 
-/*************************************
- *
- */
 void Logger::writeraw(const char* buf, uint16_t len) {
-  if (_start_block == LOGGER_INVALID_VALUE) return;
-  if (_cursor + len < _capacity) {
-    _raw.write(_sd_position(), (uint8_t*)buf, len);
-    LOGGER_DEBUG_PRINTF("LOGGER: write %d bytes at cursor=%s (sd-pos=%s)\r\n",
-                        len, ui64toa(_cursor), ui64toa(_sd_position()));
-    _cursor += len;
-    _save_cursor();
+  if (_start_block == LOGGER_INVALID_VALUE || !buf || len == 0 ||
+      len >= _capacity - _cursor) {
+    return;
+  }
+  const uint64_t next = _cursor + len;
+  if (_raw.write(_sd_position(), reinterpret_cast<const uint8_t*>(buf), len) &&
+      _save_cursor(next)) {
+    _cursor = next;
   }
 }
 
@@ -103,13 +73,12 @@ void Logger::writeraw(const char* buf, uint16_t len) {
  *
  */
 void Logger::printf(const char* fmt, ...) {
-  if (_start_block == LOGGER_INVALID_VALUE) return;
+  if (_start_block == LOGGER_INVALID_VALUE || !fmt) return;
 
   char buf[MAX_MSG_LEN];
   va_list args;
   va_start(args, fmt);
-  vsnprintf(buf, MAX_MSG_LEN, fmt, args);
+  const int result = vsnprintf(buf, sizeof buf, fmt, args);
   va_end(args);
-  uint16_t len = strlen(buf);
-  writeraw(buf, len);
+  if (result > 0) writeraw(buf, static_cast<uint16_t>(strlen(buf)));
 }

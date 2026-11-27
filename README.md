@@ -44,6 +44,18 @@ protected configuration stops the build. The portable protocol, command and diag
 `-Wall -Wextra -Wshadow -Wconversion -Wsign-conversion`, without `-w` or
 `-fpermissive`; vendor compiler options remain unchanged.
 
+[lora_system.toml](config/lora_system.toml) defines the protocol and linked
+Flash range. [radio_915.toml](config/radio_915.toml) owns the radio PHY and pin
+routes. [current_hardware.toml](config/current_hardware.toml) records the
+reviewed bench pair and fuse readbacks. The generator verifies the build fuse
+settings against that enrollment and emits PlatformIO's adapter locators.
+Verify the live MCU serial before associating a connected adapter with a role.
+
+```sh
+uv run --locked python tools/config/generate_lora_config.py --prepare-build
+uv run --locked python tools/config/generate_lora_config.py --check
+```
+
 ## Application configuration
 
 Pins, PHY, wire constants and application image bounds retain their existing SSOT.
@@ -79,9 +91,16 @@ tests replace physical MCU/radio I/O and do not prove an RF link.
 ## Static analysis and formatting
 
 ```sh
-pio check -e sender_arq --flags 'cppcheck: --enable=warning,performance,portability --std=c++17' --fail-on-defect high
+pio check -e sender_arq -f '+<src/sender/appcode/main.cpp>' -f '+<src/shared/arq>' \
+  -f '-<src/shared/arq/receiver.cpp>' -f '-<src/shared/arq/receiver_app.cpp>' \
+  --flags 'cppcheck: --enable=warning,performance,portability --std=c++17 -ULORA_APP_GATEWAY' \
+  --fail-on-defect high
 bash scripts/quality/check_cpp.sh
 ```
+
+The Cppcheck selector follows the sender ARQ build. PlatformIO's default
+selector scans both physical roles, and its Cppcheck adapter needs the
+inherited Gateway application define explicitly removed.
 
 The checked-in Clang configuration uses Google formatting and focused correctness
 checks. It preserves existing native enum layout and positional APIs. The

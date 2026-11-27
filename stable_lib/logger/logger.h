@@ -42,21 +42,21 @@ class Logger {
    *
    * The logger is NOT ready for use until setup() is called
    */
-  Logger(Sd2Card& card) : _raw(card) { _cursor = LOGGER_INVALID_VALUE; }
+  Logger(Sd2Card& card) : _raw(card) {}
 
   /******************************************************************
    * Set up logging at `start_block`, with `capacity` measured in 512-byte
    * sectors. `overwrite` resets existing logs; otherwise setup resumes the
    * stored cursor when the magic marker is valid.
    *
-   * @return true after setup. Low-level RawStorage card errors are not
-   *         propagated by the current implementation.
+   * @return true only after loading or persisting valid metadata.
    */
   bool setup(uint32_t start_block, uint32_t capacity, bool overwrite);
 
   /******************************************************************
    * Appends `len` bytes from `buf` without adding a terminator. `buf` must
-   * remain readable for the call; records are silently skipped when full.
+   * remain readable for the call; a failed or full append leaves the cursor
+   * unchanged.
    */
   void writeraw(const char* buf, uint16_t len);
 
@@ -67,13 +67,14 @@ class Logger {
   void printf(const char* fmt, ...);
 
  private:
-  RawStorage _raw;        ///< interface to raw-SD
-  uint64_t _start_block;  ///< first block on SD to store logging state
-  uint64_t _cursor;       ///< current cursor position from the first block
-  uint64_t _capacity;     ///< maximum number of bytes
-  void _save_cursor();
-  void _load_cursor();
-  void _save_magic();
+  RawStorage _raw;  ///< interface to raw-SD
+  uint64_t _start_block =
+      LOGGER_INVALID_VALUE;  ///< first block on SD to store logging state
+  uint64_t _cursor = 0;      ///< current cursor position from the first block
+  uint64_t _capacity = 0;    ///< maximum number of bytes
+  bool _save_cursor(uint64_t cursor);
+  bool _load_cursor();
+  bool _initialize_empty();
   uint64_t _sd_position() { return (_start_block + 1) * 512 + _cursor; }
 };
 

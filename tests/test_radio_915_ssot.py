@@ -184,8 +184,11 @@ class Radio915ValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "project"
             (root / "config").mkdir(parents=True)
-            (root / "config/lora_system.json").write_text(
-                (ROOT / "config/lora_system.json").read_text()
+            (root / "config/current_hardware.toml").write_bytes(
+                (ROOT / "config/current_hardware.toml").read_bytes()
+            )
+            (root / "config/lora_system.toml").write_text(
+                (ROOT / "config/lora_system.toml").read_text()
             )
             (root / "config/radio_915.toml").write_text(
                 (ROOT / "config/radio_915.toml").read_text()
@@ -195,13 +198,13 @@ class Radio915ValidationTests(unittest.TestCase):
                 patch.object(validate_lora_ssot, "ROOT", root),
             ):
                 outputs = generator.artifacts(
-                    validate_lora_ssot.load(root / "config/lora_system.json"),
+                    validate_lora_ssot.load(root / "config/lora_system.toml"),
                     generator.load_radio_profile(root / "config/radio_915.toml"),
                 )
                 self.assertEqual(
                     outputs,
                     generator.artifacts(
-                        validate_lora_ssot.load(root / "config/lora_system.json"),
+                        validate_lora_ssot.load(root / "config/lora_system.toml"),
                         generator.load_radio_profile(root / "config/radio_915.toml"),
                     ),
                 )

@@ -1,5 +1,5 @@
 #pragma once
-// Generated from config/lora_system.json and config/radio_915.toml.
+// Generated from config/lora_system.toml and config/radio_915.toml.
 #define LORA_CONFIG_FINGERPRINT "e69d360e09bde98393b9a8e1911da43f45818829a2ef6dedae875ce6a7fba696"
 #define LORA_PROTOCOL_VERSION 2
 #define LORA_PROTOCOL_VERSION_TEXT "2"

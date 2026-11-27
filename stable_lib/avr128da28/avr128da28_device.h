@@ -49,7 +49,7 @@ struct Revision {
   uint8_t minor;            ///< Low-nibble revision number.
 };
 
-/// Verifies fuse-selected geometry and applies the reset-time BOD policy.
+/// Captures the silicon revision and verifies the fuse-selected Flash geometry.
 /// @return kOk when platform initialization succeeds; kUnsupported on host
 /// builds that have no AVR hardware.
 [[nodiscard]] PlatformResult Init() noexcept;

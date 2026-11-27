@@ -1,0 +1,62 @@
+# Build settings recovered from the checked-in generated headers and layout INI.
+# The 915 MHz PHY and radio pins are owned by radio_915.toml.
+schema_version = 2
+
+[device_profiles.AVR128DA28]
+signature_hex = "1e970a"
+flash_bytes = 131072
+flash_page_bytes = 512
+eeprom_bytes = 512
+
+[device_profiles.AVR128DA28.fuse_offsets]
+bodcfg = 1
+codesize = 7
+bootsize = 8
+
+[experiment]
+mode = "single_packet"
+
+[protocol]
+version = 2
+encoding = "existing_radio_header"
+sender_address = 0
+receiver_address = 1
+data_type = 8
+ack_type = 3
+nack_type = 9
+sequence_bits = 8
+sequence = 1
+payload = "hello world"
+
+[sender_board]
+mcu = "AVR128DA28"
+bootsize = 0x00
+codesize = 0x00
+bodcfg = 0x00
+image_start = 0x00000
+image_end_exclusive = 0x1FC00
+image_section = "BOOT"
+
+[receiver_board]
+mcu = "AVR128DA28"
+bootsize = 0x00
+codesize = 0x00
+bodcfg = 0x00
+image_start = 0x00000
+image_end_exclusive = 0x1FC00
+image_section = "BOOT"
+
+[receiver_board.pins]
+sd_cs = "PC3"
+led1 = "PA6"
+led2 = "PA5"
+gps_enable = "PD5"
+sd_enable = "PD6"
+sd_detect = "PA4"
+
+[timeouts]
+ack_ms = 3000
+tx_ms = 3000
+
+[retries]
+max_retries = 3

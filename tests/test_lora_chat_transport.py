@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import installed_rf
+from tools import installed_rf, rf_proof
 from tools.device_detection.evidence import DeviceRole
 from tools.lora_chat.cli import _create_run_directory
 from tools.lora_chat.session import load_chat_settings
@@ -33,10 +33,9 @@ def test_current_profile_exposes_fixed_payload_and_unresolved_rf_inventory() -> 
 def test_profile_rejects_wrong_numeric_types(tmp_path: Path) -> None:
     """Boolean values cannot pass as protocol integers at the configuration edge."""
     project_root = Path(__file__).resolve().parents[1]
-    profile = json.loads((project_root / "config" / "lora_system.json").read_text(encoding="utf-8"))
-    profile["protocol"]["data_type"] = True
-    path = tmp_path / "lora_system.json"
-    path.write_text(json.dumps(profile), encoding="utf-8")
+    profile = (project_root / "config" / "lora_system.toml").read_text(encoding="utf-8")
+    path = tmp_path / "lora_system.toml"
+    path.write_text(profile.replace("data_type = 8", "data_type = true"), encoding="utf-8")
     with pytest.raises(TypeError, match="data_type"):
         load_bench_profile(path)
 
@@ -150,7 +149,7 @@ def test_verified_current_pair_takes_precedence_over_saved_legacy_receipt(
         "GATEWAY": {"verified": True, "build_id": "current-gateway"},
         "RECEIVER": {"verified": True, "build_id": "current-receiver"},
     }
-    hardware.proof = SimpleNamespace(run_dir=tmp_path)
+    hardware.proof = rf_proof.ProofRun(tmp_path / "proof")
     monkeypatch.setattr(hardware, "read_chat_images", lambda: images)
     monkeypatch.setattr(hardware, "ready", lambda: None)
     monkeypatch.setattr(
@@ -175,7 +174,7 @@ def test_archived_gateway_names_and_full_fresh_readback(
     archive, live = tmp_path / "archive", tmp_path / "live"
     for directory in (archive, live, tmp_path / "generated"):
         directory.mkdir()
-    monkeypatch.setattr(installed_rf.rf, "ROOT", tmp_path)
+    monkeypatch.setattr(rf_proof, "ROOT", tmp_path)
     hardware = {
         DeviceRole.GATEWAY: SimpleNamespace(serial_number=b"gateway"),
         DeviceRole.TRACKER: SimpleNamespace(serial_number=b"tracker"),
@@ -233,7 +232,7 @@ def test_archived_gateway_names_and_full_fresh_readback(
 
 def test_lost_or_reset_legacy_monitor_cannot_trigger_data(tmp_path: Path) -> None:
     """Reset, previous-generation readiness, and monitor loss all block DATA."""
-    proof = installed_rf.rf.ProofRun(tmp_path / "journal")
+    proof = rf_proof.ProofRun(tmp_path / "journal")
     capture = installed_rf.Capture(proof)
     process = SimpleNamespace(poll=lambda: None)
     capture.monitors["gateway"] = {"process": process}
@@ -261,7 +260,7 @@ def test_post_rf_tracker_monitor_reopens_without_reissuing_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only the intentional post-RF Tracker capture can recover a lost monitor."""
-    capture = installed_rf.Capture(installed_rf.rf.ProofRun(tmp_path / "journal"))
+    capture = installed_rf.Capture(rf_proof.ProofRun(tmp_path / "journal"))
     capture.generations["receiver"] = 2
     capture.after_rf.add(("receiver", 2))
     capture.monitors["receiver"] = {"process": SimpleNamespace(poll=lambda: 1)}

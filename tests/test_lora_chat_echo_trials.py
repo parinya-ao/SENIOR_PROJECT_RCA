@@ -1,10 +1,11 @@
 """Host checks for the physical acceptance runner's gating and evidence rules."""
 
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 from tools.lora_chat.echo_trials import messages, run_trials, suppressed_echo_observed
 from tools.lora_chat.protocol import parse_firmware_event
-from tools.lora_chat.session import ExchangeResult
+from tools.lora_chat.session import ChatSession, ExchangeResult
+from tools.lora_chat.transport import BenchTransport
 
 
 def test_trial_list_has_utf8_boundary_and_command_like_payloads() -> None:
@@ -17,9 +18,12 @@ def test_trial_list_has_utf8_boundary_and_command_like_payloads() -> None:
 
 def test_legacy_pair_blocks_acceptance_without_sending() -> None:
     """An authorized legacy pair cannot transmit any of the Echo acceptance cases."""
-    transport = SimpleNamespace(transmit_blocker=lambda: None, echo_supported=False)
-    chat = SimpleNamespace()
+    transport = Mock(spec=BenchTransport, echo_supported=False)
+    transport.transmit_blocker.return_value = None
+    chat = Mock(spec=ChatSession)
     assert run_trials(transport, chat)["status"] == "BLOCKED"
+    chat.submit.assert_not_called()
+    transport.send_message.assert_not_called()
 
 
 def test_missing_echo_trial_requires_matching_ack_and_timeout() -> None:

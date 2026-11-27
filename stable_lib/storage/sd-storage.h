@@ -13,6 +13,7 @@
 #include <SD.h>
 #include <SPI.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "raw-storage.h"
 
@@ -34,6 +35,8 @@
 
 template <class T>
 class Storage {
+  static_assert(sizeof(T) <= 512, "Storage records must fit in one sector");
+
  public:
   // Stores fixed-size T objects as raw bytes; T must be trivially copyable and
   // keep a stable layout for as long as records remain on the card.
@@ -42,14 +45,13 @@ class Storage {
    *
    * The circular storage is NOT ready for use until setup() is called
    */
-  Storage(Sd2Card& card) : _raw(card) { _start_block = STORAGE_INVALID_BLOCK; }
+  Storage(Sd2Card& card) : _raw(card) {}
 
   /******************************************************************
    * Start at a 512-byte sector. `capacity` includes one metadata sector; each
    * remaining sector stores one record. `overwrite` clears existing records.
    *
-   * @return true when initialized. Low-level card errors are not propagated by
-   *         the current RawStorage layer.
+   * @return true after metadata is loaded or initialized successfully.
    */
   bool setup(uint64_t start_block, uint64_t capacity, bool overwrite);
 
@@ -110,11 +112,12 @@ class Storage {
   void clear();
 
  private:
-  RawStorage _raw;        ///< interface to raw-SD
-  uint64_t _start_block;  ///< first block on SD to store data
-  uint64_t _capacity;     ///< maximum number of records
-  uint64_t _first;        ///< index of the first used slot
-  uint64_t _used;         ///< number of used items
+  RawStorage _raw;  ///< interface to raw-SD
+  uint64_t _start_block =
+      STORAGE_INVALID_BLOCK;  ///< first block on SD to store data
+  uint64_t _capacity = 0;     ///< maximum number of records
+  uint64_t _first = 0;        ///< index of the first used slot
+  uint64_t _used = 0;         ///< number of used items
 
   // compute byte position for the specified slot index
   uint64_t _position(uint64_t index) {
@@ -124,123 +127,99 @@ class Storage {
   // compute index of the first free slot
   uint64_t _first_free() { return (_first + _used) % _capacity; }
 
-  void _save_state();
-  void _load_state();
-  void _save_magic();
+  bool _save_state(uint64_t first, uint64_t used);
+  bool _load_state();
+  bool _initialize_empty();
 };
 
 template <class T>
-void Storage<T>::_save_state() {
-  uint8_t state[sizeof(_first) + sizeof(_used)];
-
-  if (_start_block == STORAGE_INVALID_BLOCK) return;
-
-  STORAGE_DEBUG_PRINTF("STORAGE: Saving state: first=%s used=%s\r\n",
-                       ui64toa(_first), ui64toa(_used));
-  memcpy(state, &_first, sizeof(_first));
-  memcpy(state + sizeof(_first), &_used, sizeof(_used));
-  _raw.write(_start_block * 512, state, sizeof(state));
+bool Storage<T>::_save_state(uint64_t first, uint64_t used) {
+  uint8_t state[sizeof first + sizeof used];
+  memcpy(state, &first, sizeof first);
+  memcpy(state + sizeof first, &used, sizeof used);
+  return _raw.write(_start_block * 512, state, sizeof state);
 }
 
 template <class T>
-void Storage<T>::_load_state() {
-  uint8_t state[sizeof(_first) + sizeof(_used)];
+bool Storage<T>::_initialize_empty() {
+  // Publish the marker only after the initial metadata has been written.
+  return _save_state(0, 0) &&
+         _raw.write(_start_block * 512 + 512 - MAGIC_LENGTH,
+                    reinterpret_cast<const uint8_t*>(MAGIC_STRING),
+                    MAGIC_LENGTH);
+}
+
+template <class T>
+bool Storage<T>::_load_state() {
   uint8_t magic[MAGIC_LENGTH];
-  uint8_t attempts = STORAGE_LOAD_ATTEMPTS;
-  bool success = false;
-
-  if (_start_block == STORAGE_INVALID_BLOCK) return;
-
-  while (attempts > 0) {
-    STORAGE_DEBUG_PRINTLN("STORAGE: Checking magic");
-    _raw.read(_start_block * 512 + 512 - MAGIC_LENGTH, magic, MAGIC_LENGTH);
-    if (strncmp((char*)magic, MAGIC_STRING, MAGIC_LENGTH) == 0) {
-      success = true;
-      break;
+  bool readable = false;
+  for (uint8_t attempt = 0; attempt < STORAGE_LOAD_ATTEMPTS; ++attempt) {
+    if (_raw.read(_start_block * 512 + 512 - MAGIC_LENGTH, magic,
+                  sizeof magic)) {
+      readable = true;
+      if (memcmp(magic, MAGIC_STRING, sizeof magic) == 0) {
+        uint8_t state[sizeof _first + sizeof _used];
+        if (!_raw.read(_start_block * 512, state, sizeof state)) return false;
+        memcpy(&_first, state, sizeof _first);
+        memcpy(&_used, state + sizeof _first, sizeof _used);
+        return _first < _capacity && _used <= _capacity;
+      }
     }
-    attempts--;
     delay(500);
   }
-
-  if (!success) {
-    STORAGE_DEBUG_PRINTLN("STORAGE: Magic not found; reset state");
-    _first = _used = 0;
-    _save_magic();
-  } else {
-    STORAGE_DEBUG_PRINTLN("STORAGE: Magic found; loading state");
-    _raw.read(_start_block * 512, state, sizeof(state));
-    memcpy(&_first, state, sizeof(_first));
-    memcpy(&_used, state + sizeof(_first), sizeof(_used));
-    STORAGE_DEBUG_PRINTF("STORAGE: State loaded, first=%s used=%s\r\n",
-                         ui64toa(_first), ui64toa(_used));
-  }
-}
-
-template <class T>
-void Storage<T>::_save_magic() {
-  if (_start_block == STORAGE_INVALID_BLOCK) return;
-
-  STORAGE_DEBUG_PRINTLN("STORAGE: Saving magic");
-  _raw.write(_start_block * 512 + 512 - MAGIC_LENGTH,
-             (const uint8_t*)MAGIC_STRING, MAGIC_LENGTH);
+  return readable && _initialize_empty();
 }
 
 template <class T>
 bool Storage<T>::setup(uint64_t start_block, uint64_t capacity,
                        bool overwrite) {
+  _first = _used = _capacity = 0;
+  _start_block = STORAGE_INVALID_BLOCK;
+  if (capacity <= 1 || start_block > UINT32_MAX ||
+      capacity - 1 > UINT32_MAX - start_block) {
+    return false;
+  }
   _start_block = start_block;
   _capacity = capacity - 1;
-  if (overwrite) {
-    _first = 0;
-    _used = 0;
-    _save_magic();
-    _save_state();
-  } else {
-    // retrieve previous state from the card
-    _load_state();
-  }
-
-  return true;
+  if (overwrite ? _initialize_empty() : _load_state()) return true;
+  _start_block = STORAGE_INVALID_BLOCK;
+  _capacity = _first = _used = 0;
+  return false;
 }
 
 template <class T>
 bool Storage<T>::push(const T& data) {
-  if (_start_block == STORAGE_INVALID_BLOCK) return false;
-
-  if (full()) return false;
-  _raw.write(_position(_first_free()), (uint8_t*)&data, sizeof(T));
-  _used++;
-  _save_state();
+  if (_start_block == STORAGE_INVALID_BLOCK || full()) return false;
+  if (!_raw.write(_position(_first_free()),
+                  reinterpret_cast<const uint8_t*>(&data), sizeof(T)) ||
+      !_save_state(_first, _used + 1)) {
+    return false;
+  }
+  ++_used;
   return true;
 }
 
 template <class T>
 bool Storage<T>::pop() {
-  if (_start_block == STORAGE_INVALID_BLOCK) return false;
-
-  if (empty()) return false;
-  _first = (_first + 1) % _capacity;
-  _used--;
-  _save_state();
+  if (_start_block == STORAGE_INVALID_BLOCK || empty()) return false;
+  const uint64_t next = (_first + 1) % _capacity;
+  if (!_save_state(next, _used - 1)) return false;
+  _first = next;
+  --_used;
   return true;
 }
 
 template <class T>
 bool Storage<T>::peek(T* data, uint64_t index) {
-  if (_start_block == STORAGE_INVALID_BLOCK) return false;
-
-  if (index >= _used) return false;
-  _raw.read(_position((_first + index) % _capacity), (uint8_t*)data, sizeof(T));
-  return true;
+  if (_start_block == STORAGE_INVALID_BLOCK || index >= _used) return false;
+  return _raw.read(_position((_first + index) % _capacity),
+                   reinterpret_cast<uint8_t*>(data), sizeof(T));
 }
 
 template <class T>
 void Storage<T>::clear() {
-  if (_start_block == STORAGE_INVALID_BLOCK) return;
-
-  _used = 0;
-  _first = 0;
-  _save_state();
+  if (_start_block != STORAGE_INVALID_BLOCK && _save_state(0, 0))
+    _first = _used = 0;
 }
 
 #endif  // SENIOR_PROJECT_RCA_STABLE_LIB_SD_STORAGE_SD_STORAGE_H_

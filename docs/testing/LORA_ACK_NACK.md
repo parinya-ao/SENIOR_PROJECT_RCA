@@ -64,7 +64,7 @@ ports. In interactive mode, Enter runs the selected checkpoint, `r` retries,
 `b` moves back, and `l` shows capture lines. `q` and Ctrl-C request standby
 and release any acquired monitors. Stable port aliases are optional via
 `--gateway-port` and `--tracker-port`. Both aliases must resolve to the
-enrolled adapters in [the hardware inventory](../../config/current_hardware.json).
+enrolled adapters in [the hardware inventory](../../config/current_hardware.toml).
 
 For an established 915 MHz RF test arrangement, run the full set without
 interactive prompts:

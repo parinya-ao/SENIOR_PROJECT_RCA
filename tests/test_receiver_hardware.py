@@ -1,5 +1,5 @@
 import copy
-import json
+import tomllib
 import subprocess
 import sys
 import tempfile
@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tools/config"))
 
 class ReceiverHardwareTests(unittest.TestCase):
     def test_receiver_configuration_matches_rfm_rev1_and_keeps_gateway_separate(self) -> None:
-        config = json.loads((ROOT / "config/lora_system.json").read_text())
+        config = tomllib.loads((ROOT / "config/lora_system.toml").read_text())
         from tools.config.generate_lora_config import load_radio_profile
 
         radio = load_radio_profile()
@@ -57,7 +57,7 @@ class ReceiverHardwareTests(unittest.TestCase):
     def test_validator_accepts_receiver_hardware_without_relaxing_gateway_spi(self) -> None:
         from tools.config.validate_lora_ssot import validate
 
-        config = json.loads((ROOT / "config/lora_system.json").read_text())
+        config = tomllib.loads((ROOT / "config/lora_system.toml").read_text())
         error = None
         try:
             validate(config)

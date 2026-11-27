@@ -124,6 +124,16 @@ def ihex_record(address: int, record_type: int, data: bytes) -> bytes:
     return b":" + (record + bytes([checksum])).hex().upper().encode()
 
 
+def write_hardware_fixture(path: Path, hardware: dict[str, dict[str, str]]) -> None:
+    """Write the two enrolled target tables used by mock readback tests."""
+    path.write_text(
+        "".join(
+            f"[{role}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in board.items())
+            for role, board in hardware.items()
+        )
+    )
+
+
 def application_authorization_fixture(root: Path) -> dict[str, Any]:
     """Build isolated image metadata for upload authorization tests."""
     profile = rf_proof.device_profile_for_role(effective_platformio_config(), "receiver")
@@ -149,7 +159,7 @@ def application_authorization_fixture(root: Path) -> dict[str, Any]:
     }
     config = root / "config"
     config.mkdir(parents=True)
-    (config / "current_hardware.json").write_text(json.dumps(hardware))
+    write_hardware_fixture(config / "current_hardware.toml", hardware)
     generated = root / "generated"
     generated.mkdir()
     (generated / "lora_manifest.json").write_bytes(
@@ -1307,7 +1317,7 @@ class RfTestContinuationTests(unittest.TestCase):
 
 class FlashSafetyTests(unittest.TestCase):
     def test_no_meter_identity_uses_live_unique_serial_without_checklist(self) -> None:
-        backup = json.loads((dynamic_attr("ROOT") / "config/current_hardware.json").read_text())
+        backup = tomllib.loads((dynamic_attr("ROOT") / "config/current_hardware.toml").read_text())
         for wrong_serial in (False, True):
             with (
                 self.subTest(wrong_serial=wrong_serial),

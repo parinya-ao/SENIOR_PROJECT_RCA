@@ -152,7 +152,7 @@ class LiveProofTests(unittest.TestCase):
             self.assertFalse(rf.upload_evidence_matches(path, manifest))
 
     def test_fresh_readback_rejects_wrong_image_or_target_serial(self) -> None:
-        from tests.test_rf_proof import effective_platformio_config, ihex_record
+        from tests.test_rf_proof import effective_platformio_config, ihex_record, write_hardware_fixture
 
         manifest, _, _ = fixture()
         with tempfile.TemporaryDirectory() as directory:
@@ -169,18 +169,17 @@ class LiveProofTests(unittest.TestCase):
                 )
             )
             (root / "config").mkdir()
-            (root / "config/current_hardware.json").write_text(
-                json.dumps(
-                    {
-                        role: {
-                            "device_serial_hex": ("01" if role == "gateway" else "02") * 16,
-                            "fuses_hex": "00" * 16,
-                            "port_path": hardware_ports()[role],
-                            "design": f"{role} test fixture",
-                        }
-                        for role in ("gateway", "receiver")
+            write_hardware_fixture(
+                root / "config/current_hardware.toml",
+                {
+                    role: {
+                        "device_serial_hex": ("01" if role == "gateway" else "02") * 16,
+                        "fuses_hex": "00" * 16,
+                        "port_path": hardware_ports()[role],
+                        "design": f"{role} test fixture",
                     }
-                )
+                    for role in ("gateway", "receiver")
+                },
             )
             (root / "generated").mkdir()
             (root / "generated/lora_manifest.json").write_text(json.dumps(manifest))

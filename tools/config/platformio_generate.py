@@ -4,15 +4,15 @@ import sys
 from pathlib import Path
 
 Import("env")
-sys.path.insert(0, str(Path(env["PROJECT_DIR"]) / "tools/config"))
+sys.path.insert(0, env["PROJECT_DIR"])
 import json
 
-from generate_lora_config import _write_atomic, digest, load_radio_profile, prepare_build_inputs
-from validate_lora_ssot import load
+from tools.config.generate_lora_config import _write_atomic, digest, load_radio_profile, prepare_build_inputs
+from tools.config.validate_lora_ssot import load
 
 prepare_build_inputs()
 ROOT = Path(env["PROJECT_DIR"])
-config = load(ROOT / "config/lora_system.json")
+config = load(ROOT / "config/lora_system.toml")
 radio = load_radio_profile(ROOT / "config/radio_915.toml")
 power_candidates = {
     "sender_hello_5dbm": "sender_hello",
@@ -68,8 +68,6 @@ if env["PIOENV"] in power_candidates:
     build_id = digest({"base_build_id": build_id, "shared_fingerprint": fingerprint})
     env.Append(CPPDEFINES=[("LORA_TEST_CONFIG_FINGERPRINT", '\\"' + fingerprint + '\\"')])
 if build_id is None:
-    from generate_lora_config import _write_atomic, digest
-
     arq = json.loads((ROOT / "generated/arq_manifest.json").read_text())
     build_id = digest({"environment": env["PIOENV"], "arq": arq})
 contents = '#pragma once\n#define LORA_BUILD_ID "' + build_id + '"\n'

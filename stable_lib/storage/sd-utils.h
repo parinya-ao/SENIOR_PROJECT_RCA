@@ -19,8 +19,8 @@
 #endif
 
 // Sets every output to zero, then reports the config partition index (1..4)
-// and data/log starts and sizes in 512-byte sectors. All pointers and `card`
-// must be non-null; zero outputs indicate a missing partition or invalid MBR.
+// and data/log starts and sizes in 512-byte sectors. Null output pointers
+// are skipped. Zero outputs indicate missing partitions or an unreadable MBR.
 void get_data_and_log_partitions(Sd2Card& card, uint8_t* config_part_idx,
                                  uint32_t* data_start, uint32_t* data_size,
                                  uint32_t* log_start, uint32_t* log_size);

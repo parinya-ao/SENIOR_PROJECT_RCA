@@ -80,7 +80,7 @@ demonstrated; simulator verification is not physical proof.
 
 ## Verified software result
 
-The diagnostic configuration is maintained in [config/lora_system.json](config/lora_system.json).
+The diagnostic configuration is maintained in [config/lora_system.toml](config/lora_system.toml).
 Both boards consume generated pin definitions, SPI1 routing, radio/protocol constants,
 retry limits and timeouts. Generated PlatformIO configuration owns the target-specific
 Flash starts and expected fuses. Fuse expectations are compared with live reads;
@@ -173,7 +173,7 @@ stopped before opening serial ports.
 
 The supported validation commands are:
 
-- uv run python tools/config/validate_lora_ssot.py config/lora_system.json
+- uv run python tools/config/validate_lora_ssot.py config/lora_system.toml
 - uv run python tools/config/generate_lora_config.py
 - uv run python tools/config/generate_lora_config.py --check
 - uv run python tools/rf_proof.py --stage host-tests
