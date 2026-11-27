@@ -1,0 +1,217 @@
+"""Render FOTA constants from config/config.toml."""
+
+import argparse
+import re
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+CRC_FIELD = "packet_crc16"
+MAX_PAYLOAD_LENGTH = 255
+FLASH_END = 0x20000
+WIDTHS = {"uint8": 1, "uint16": 2, "uint32": 4}
+CPP_TYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}
+
+
+def _name(text: str) -> str:
+    return "".join(part.capitalize() for part in text.split("_"))
+
+
+def _width(kind: str, sizes: dict[str, int]) -> int:
+    if kind in WIDTHS:
+        return WIDTHS[kind]
+    match = re.fullmatch(r"bytes\[(\w+)\]", kind)
+    if match is None:
+        raise ValueError(f"unsupported field type: {kind}")
+    token = match.group(1)
+    return int(token) if token.isdigit() else sizes[token]
+
+
+def _emit(lines: list[str], name: str, value: int | bool, kind: str) -> None:
+    if isinstance(value, bool):
+        lines.append(f"inline constexpr bool k{name} = {str(value).lower()};")
+    else:
+        lines.append(f"inline constexpr {kind} k{name} = {value}U;")
+
+
+def _layout(
+    lines: list[str], layout: str, fields: list[dict[str, Any]], sizes: dict[str, int]
+) -> int:
+    offset = 0
+    for field in fields:
+        width = _width(field["type"], sizes)
+        if field["name"] != CRC_FIELD:
+            _emit(lines, f"{_name(layout)}{_name(field['name'])}Offset", offset, "uint16_t")
+        else:
+            _emit(lines, f"{_name(layout)}CrcCoveredSize", offset, "uint16_t")
+        offset += width
+    _emit(lines, f"{_name(layout)}Size", offset, "uint16_t")
+    return offset
+
+
+def _auth(lines: list[str], config: dict[str, Any], header: list[dict[str, Any]]) -> None:
+    types = {field["name"]: field["type"] for field in header}
+    offset = 0
+    for name in config["protocol"]["authentication"]["metadata"]:
+        _emit(lines, f"AuthMetadata{_name(name)}Offset", offset, "uint16_t")
+        offset += WIDTHS[types[name]]
+    _emit(lines, "AuthMetadataSize", offset, "uint16_t")
+
+
+def _crc(lines: list[str], prefix: str, crc: dict[str, Any], kind: str) -> None:
+    _emit(lines, f"{prefix}Polynomial", crc["polynomial"], kind)
+    _emit(lines, f"{prefix}Initial", crc["initial"], kind)
+    _emit(lines, f"{prefix}XorOutput", crc["xor_output"], kind)
+    _emit(lines, f"{prefix}Check", crc["check"], kind)
+    _emit(lines, f"{prefix}ReflectInput", crc["reflect_input"], "bool")
+    _emit(lines, f"{prefix}ReflectOutput", crc["reflect_output"], "bool")
+
+
+def _geometry(config: dict[str, Any]) -> dict[str, int]:
+    protocol = config["protocol"]
+    chunk, page, window = protocol["chunk_size"], protocol["page_size"], protocol["window_size"]
+    if not 0 < chunk <= MAX_PAYLOAD_LENGTH or page % chunk or window not in (1, page // chunk):
+        raise ValueError("invalid chunk, page or window geometry")
+    return {
+        "chunk_size": chunk,
+        "feedback_bitmap_size": (window + 7) // 8,
+        "fragments_per_page": page // chunk,
+    }
+
+
+def _scalars(lines: list[str], config: dict[str, Any], sizes: dict[str, int]) -> None:
+    protocol = config["protocol"]
+    _emit(lines, "ProtocolVersion", protocol["version"], "uint8_t")
+    _emit(lines, "ChunkSizeBytes", protocol["chunk_size"], "uint16_t")
+    _emit(lines, "WindowSize", protocol["window_size"], "uint16_t")
+    _emit(lines, "PageSizeBytes", protocol["page_size"], "uint16_t")
+    _emit(lines, "FragmentsPerPage", sizes["fragments_per_page"], "uint16_t")
+    _emit(lines, "FeedbackBitmapSize", sizes["feedback_bitmap_size"], "uint16_t")
+    _emit(lines, "FeedbackWindowFlag", 0x8000, "uint16_t")
+    _emit(lines, "HmacTagSize", 32, "uint16_t")
+    for key, value in protocol["packet_ids"].items():
+        _emit(lines, f"{_name(key)}PacketType", value, "uint8_t")
+    _crc(lines, "Crc16", protocol["crc16"], "uint16_t")
+    _crc(lines, "Crc32", protocol["crc32"], "uint32_t")
+
+
+def _policy(lines: list[str], config: dict[str, Any]) -> None:
+    _emit(lines, "DebugEnabled", config["debug"]["enabled"], "bool")
+    for role, kind in (
+        ("sender", "uint8_t"),
+        ("receiver", "uint32_t"),
+        ("bootloader", "uint32_t"),
+        ("timing", "uint32_t"),
+        ("control", "uint32_t"),
+        ("image", "uint32_t"),
+        ("storage", "uint32_t"),
+    ):
+        for key, value in config["fota"][role].items():
+            name = _name(key) if key.startswith("app_") else f"{_name(role)}{_name(key)}"
+            _emit(lines, name, value, kind)
+
+
+def render(config: dict[str, Any]) -> str:
+    """Return the C++ constants header."""
+    sizes = _geometry(config)
+    lines: list[str] = []
+    _scalars(lines, config, sizes)
+    layouts = config["protocol"]["layouts"]
+    for layout, fields in layouts.items():
+        _layout(lines, layout, fields, sizes)
+    _auth(lines, config, layouts["header"])
+    _policy(lines, config)
+    body = "\n".join(lines)
+    return (
+        "// Generated by tools/config/fota_config.py; edit config/config.toml.\n"
+        "#ifndef FOTA_PROTOCOL_CONSTANTS_H_\n#define FOTA_PROTOCOL_CONSTANTS_H_\n\n"
+        "#include <stdint.h>\n\nnamespace fota::config {\n\n"
+        f"{body}\n\n}}  // namespace fota::config\n\n#endif\n"
+    )
+
+
+def load(path: Path) -> dict[str, Any]:
+    """Read the canonical TOML file."""
+    with path.open("rb") as stream:
+        return tomllib.load(stream)
+
+
+def render_layout(base: str, config: dict[str, Any]) -> str:
+    """Return the receiver board header with the FOTA BOOT region applied."""
+    boot = config["fota"]["bootloader"]
+    pages = boot["app_start"] // config["protocol"]["page_size"]
+    text = re.sub(
+        r"#define LORA_BOOTSIZE_PAGES \d+U", f"#define LORA_BOOTSIZE_PAGES {pages}U", base
+    )
+    return re.sub(
+        r"#define LORA_IMAGE_END \d+", f"#define LORA_IMAGE_END {boot['app_start']}", text
+    )
+
+
+def write_layout(config: dict[str, Any], source: Path, output: Path) -> None:
+    """Write the dedicated FOTA boot layout override."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rendered = render_layout(source.read_text(), config)
+    if not output.exists() or output.read_text() != rendered:
+        output.write_text(rendered)
+
+
+def render_image(size: int, version: int, binary: str) -> str:
+    """Return the Sender image header that links the binary into its flash section."""
+    section = '.section .fota_image,\\"a\\",@progbits'
+    incbin = f'.incbin \\"{binary}\\"'
+    return (
+        "// Generated by tools/config/fota_config.py --embed-image.\n"
+        "#ifndef FOTA_V2_IMAGE_H_\n#define FOTA_V2_IMAGE_H_\n\n#include <stdint.h>\n\n"
+        f"inline constexpr uint32_t kFotaImageSize = {size}U;\n"
+        f"inline constexpr uint32_t kFotaImageVersion = {version}U;\n"
+        f'asm("{section}\\n.global kFotaImage\\nkFotaImage:\\n{incbin}\\n.text\\n");\n\n'
+        "#endif\n"
+    )
+
+
+def check_image(data: bytes, config: dict[str, Any]) -> None:
+    """Reject images that cannot fit the application range or the Sender window."""
+    boot = config["fota"]["bootloader"]
+    address = config["fota"]["image"]["flash_address"]
+    if not 0 < len(data) <= boot["app_end"] - boot["app_start"] or address + len(data) > FLASH_END:
+        raise ValueError("image does not fit the Sender flash window")
+
+
+def main() -> int:
+    """Write or check the generated header."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "config/config.toml")
+    parser.add_argument("--output", type=Path, default=ROOT / "generated/protocol_constants.h")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--embed-image", type=Path)
+    parser.add_argument("--image-version", type=int, default=2)
+    parser.add_argument("--image-output", type=Path, default=ROOT / "generated/fota_v2_image.h")
+    args = parser.parse_args()
+    try:
+        rendered = render(load(args.config))
+    except (KeyError, ValueError, OSError) as exc:
+        print(f"invalid configuration: {exc}", file=sys.stderr)
+        return 2
+    if args.embed_image is not None:
+        data = args.embed_image.read_bytes()
+        check_image(data, load(args.config))
+        args.image_output.with_suffix(".bin").write_bytes(data)
+        args.image_output.write_text(
+            render_image(
+                len(data),
+                args.image_version,
+                "generated/" + args.image_output.with_suffix(".bin").name,
+            )
+        )
+        return 0
+    if args.check:
+        return 0 if args.output.exists() and args.output.read_text() == rendered else 1
+    args.output.write_text(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

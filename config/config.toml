@@ -1,0 +1,118 @@
+[protocol]
+# Version encoded in HEADER packets and accepted by the schema validators.
+version = 1
+# DATA payload_len is one byte, so the chunk must fit in uint8.
+chunk_size = 128
+# Choose 1 for Stop-and-Wait ARQ or 4 for Selective ARQ on both endpoints.
+window_size = 1
+endianness = "little"
+page_size = 512
+
+[protocol.packet_ids]
+header = 1
+data = 2
+feedback = 3
+
+[protocol.crc16]
+name = "CRC-16/CCITT-FALSE"
+width = 16
+polynomial = 0x1021
+initial = 0xFFFF
+reflect_input = false
+reflect_output = false
+xor_output = 0x0000
+check = 0x29B1
+coverage = "prefix_before_crc"
+
+[protocol.crc32]
+name = "CRC-32/ISO-HDLC"
+width = 32
+polynomial = 0x04C11DB7
+initial = 0xFFFFFFFF
+reflect_input = true
+reflect_output = true
+xor_output = 0xFFFFFFFF
+check = 0xCBF43926
+coverage = "firmware_image"
+
+[protocol.layouts]
+header = [
+  { name = "packet_type", type = "uint8" },
+  { name = "protocol_version", type = "uint8" },
+  { name = "session_id", type = "uint32" },
+  { name = "firmware_size", type = "uint32" },
+  { name = "firmware_version", type = "uint32" },
+  { name = "image_crc32", type = "uint32" },
+  { name = "image_hmac_sha256", type = "bytes[32]" },
+  { name = "packet_crc16", type = "uint16" },
+]
+data = [
+  { name = "packet_type", type = "uint8" },
+  { name = "session_id", type = "uint32" },
+  { name = "fragment_index", type = "uint16" },
+  { name = "payload_len", type = "uint8" },
+  { name = "payload", type = "bytes[chunk_size]", padding = "zero" },
+  { name = "packet_crc16", type = "uint16" },
+]
+feedback = [
+  { name = "packet_type", type = "uint8" },
+  { name = "session_id", type = "uint32" },
+  { name = "window_index", type = "uint16" },
+  { name = "missing_bitmap", type = "bytes[feedback_bitmap_size]", bit_order = "lsb_first", one_means = "missing" },
+  { name = "packet_crc16", type = "uint16" },
+]
+
+[protocol.authentication]
+algorithm = "HMAC-SHA256"
+# Types are inherited from HEADER; raw firmware bytes follow this prefix.
+metadata = ["protocol_version", "firmware_version", "firmware_size", "image_crc32"]
+image = "firmware_image"
+
+[debug]
+enabled = true
+
+[fota.sender]
+start_retries = 1
+fragment_retries = 0
+page_retries = 1
+
+[fota.receiver]
+receive_retries = 1
+sync_retries = 1
+write_retries = 3
+write_time_ms = 3000
+sync_time_ms = 5000
+checkpoint_time_ms = 1000
+negotiation_time_ms = 15000
+launch_tolerance_ms = 0
+verify_time_ms = 60000
+commit_time_ms = 1000
+reset_time_ms = 2000
+
+[fota.bootloader]
+install_retries = 2
+app_start = 0x4000
+app_end = 0x20000
+
+[fota.timing]
+data_airtime_ms = 240
+feedback_airtime_ms = 50
+slot_ms = 300
+turnaround_ms = 50
+margin_ms = 20
+launch_tolerance_ms = 5
+ack_window_ms = 2000
+start_timeout_ms = 20000
+poll_ms = 1000
+result_ms = 4600000
+
+[fota.control]
+device = 1
+key_version = 1
+
+[fota.image]
+flash_address = 0x10000
+
+[fota.storage]
+stage_base_offset = 0
+golden_base_offset = 0
