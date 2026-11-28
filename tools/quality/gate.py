@@ -23,6 +23,8 @@ FIRST_PARTY_CPP = (
     "stable_lib/core",
 )
 # The gate never touches the published artifact set or its write-once Golden.
+# The formal model lives in the upstream reference; POC_ROOT overrides the sibling checkout.
+POC_ROOT = Path(os.environ.get("POC_ROOT", ROOT.parent / "POC_protocol_FOTA"))
 STATIC_ANALYSIS = ("tidy", "analyzer", "iwyu", "lizard", "duplication", "docs")
 SCRATCH = {"FOTA_ARTIFACTS_DIR": str(REPORT / "fota")}
 CPP_SUFFIXES = (".h", ".cpp")
@@ -100,6 +102,7 @@ def check_steps() -> list[Step]:
         *lint_steps(),
         Step("host-tests", [*PY, "test", "--host-only", "--artifacts"], SCRATCH),
         Step("pytest", [*UV, "pytest", "-q"]),
+        Step("tla", ["bash", str(POC_ROOT / "formal/tla/check.sh"), "Small"]),
     ]
 
 

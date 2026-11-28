@@ -27,13 +27,31 @@ struct Inbox {
   uint8_t count;
 };
 
+// One radio fault per direction, chosen by 1-based packet index (0 = none).
+struct Fault {
+  uint32_t drop_receiver = 0U;
+  uint32_t drop_sender = 0U;
+  uint32_t duplicate_receiver = 0U;
+  uint32_t duplicate_sender = 0U;
+  uint32_t delay_receiver = 0U;
+  uint32_t delay_sender = 0U;
+  uint32_t blackout_sender_after = 0U;  // drop every Sender packet past N
+};
+
+constexpr uint32_t kDelayMs = 700U;
+
+Fault Only(uint32_t Fault::* field, uint32_t index) {
+  Fault fault{};
+  fault.*field = index;
+  return fault;
+}
+
 struct World {
+  Fault fault{};
   uint32_t now = 100000U;
   Inbox to_sender{};
   Inbox to_receiver{};
-  uint32_t drop_receiver_packet = 0U;
   uint32_t receiver_packets = 0U;
-  uint32_t drop_sender_packet = 0U;
   uint32_t sender_packets = 0U;
   uint32_t delivered_to_sender = 0U;
   uint32_t delivered_to_receiver = 0U;
@@ -143,8 +161,17 @@ class SenderHw {
       }
     }
     ++world_.sender_packets;
-    if (world_.sender_packets != world_.drop_sender_packet) {
-      Deliver(world_.to_receiver, packet, length, world_.now + Airtime(length));
+    const Fault& f = world_.fault;
+    const bool blackout = (f.blackout_sender_after != 0U) &&
+                          (world_.sender_packets > f.blackout_sender_after);
+    if ((world_.sender_packets != f.drop_sender) && !blackout) {
+      const uint32_t at =
+          world_.now + Airtime(length) +
+          (world_.sender_packets == f.delay_sender ? kDelayMs : 0U);
+      Deliver(world_.to_receiver, packet, length, at);
+      if (world_.sender_packets == f.duplicate_sender) {
+        Deliver(world_.to_receiver, packet, length, at);
+      }
       ++world_.delivered_to_receiver;
     }
     done_ = true;
@@ -188,8 +215,15 @@ class ReceiverHw {
   uint32_t NowMs() const { return world_.now; }
   bool RadioSend(const uint8_t* packet, uint8_t length) {
     ++world_.receiver_packets;
-    if (world_.receiver_packets != world_.drop_receiver_packet) {
-      Deliver(world_.to_sender, packet, length, world_.now + Airtime(length));
+    const Fault& f = world_.fault;
+    if (world_.receiver_packets != f.drop_receiver) {
+      const uint32_t at =
+          world_.now + Airtime(length) +
+          (world_.receiver_packets == f.delay_receiver ? kDelayMs : 0U);
+      Deliver(world_.to_sender, packet, length, at);
+      if (world_.receiver_packets == f.duplicate_receiver) {
+        Deliver(world_.to_sender, packet, length, at);
+      }
       ++world_.delivered_to_sender;
     }
     done_ = true;
@@ -330,13 +364,11 @@ void RunTransfer(World& world, SenderRunner<SenderHw>& sender,
   }
 }
 
-void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
-                     bool interrupt_install = false) {
+void FullUpdateCycle(const Fault& fault, bool interrupt_install = false) {
   SdCard sd;
   Provision(sd);
   World world;
-  world.drop_receiver_packet = drop_receiver;
-  world.drop_sender_packet = drop_sender;
+  world.fault = fault;
   SenderHw sender_hw(world);
   ReceiverHw receiver_hw(world);
   SenderRunner<SenderHw> sender(sender_hw);
@@ -419,6 +451,42 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
   assert(slot.kind == SlotKind::kActive &&
          slot.reason == (interrupt_install ? kStatusError : 0U) &&
          slot.report != interrupt_install);
+}
+
+// Every early packet lost, duplicated or delayed once must still converge.
+void FaultSweep() {
+  for (uint32_t index = 1U; index <= 24U; ++index) {
+    FullUpdateCycle(Only(&Fault::drop_receiver, index));
+    FullUpdateCycle(Only(&Fault::drop_sender, index));
+    FullUpdateCycle(Only(&Fault::duplicate_receiver, index));
+    FullUpdateCycle(Only(&Fault::duplicate_sender, index));
+    FullUpdateCycle(Only(&Fault::delay_receiver, index));
+    FullUpdateCycle(Only(&Fault::delay_sender, index));
+  }
+}
+
+// Packet count N means the first N Sender packets get through (N >= 1).
+// A dead link must exhaust the bounded retries, never reboot, never touch
+// flash.
+void BlackoutExhaustsRetriesWithoutInstall(uint32_t sender_packets_before) {
+  SdCard sd;
+  Provision(sd);
+  World world;
+  world.fault.blackout_sender_after = sender_packets_before;
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 200000UL);
+  assert(!receiver_hw.reset_requested);
+  assert(!sender.confirmed());
+  assert(sender.context().state == SenderState::kError);
+  assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
 }
 
 void TamperedStageHasSafeFallback(bool corrupt_active) {
@@ -608,10 +676,14 @@ void RollbackIsRejected(uint32_t factory_version, uint32_t sender_version) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  FullUpdateCycle(0U, 0U);
-  FullUpdateCycle(5U, 0U);
-  FullUpdateCycle(0U, 4U);
-  FullUpdateCycle(0U, 0U, true);
+  FullUpdateCycle({});
+  FullUpdateCycle(Only(&Fault::drop_receiver, 5U));
+  FullUpdateCycle(Only(&Fault::drop_sender, 4U));
+  FullUpdateCycle({}, true);
+  FaultSweep();
+  BlackoutExhaustsRetriesWithoutInstall(1U);
+  BlackoutExhaustsRetriesWithoutInstall(2U);
+  BlackoutExhaustsRetriesWithoutInstall(6U);
   TamperedStageHasSafeFallback(false);
   TamperedStageHasSafeFallback(true);
   PowerCutDuringSecondStagedPageResumesCheckpoint();
@@ -624,7 +696,7 @@ int main(int argc, char** argv) {
     gImageBytes = ReadImageFile(argv[2], gImage, sizeof gImage);
     assert(ReadImageFile(argv[3], gExpectedHeader, sizeof gExpectedHeader) ==
            sizeof gExpectedHeader);
-    FullUpdateCycle(0U, 0U);
+    FullUpdateCycle({});
     puts(
         "PASS actual V1/V2 BINs, independent Python HMAC and exact installed "
         "bytes");

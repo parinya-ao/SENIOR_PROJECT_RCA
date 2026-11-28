@@ -56,6 +56,9 @@ NEGATIVE = tuple(name for name in ALL if name not in ("config", "led"))
 DEVICE_KEY = bytes.fromhex("37a7a0fbf7f11bc1ef0362c9c7b0b7a06e87c2b9b664d3fdb6a3b3a1e72db64b")
 EXPECTED_VERSION = 2
 ARTIFACT_TEST = "e2e"
+# Setting this to a directory builds with gcc --coverage instead of clang sanitizers and writes a
+# gcov branch report for src/ there (clang 23 profiles are not readable by the system llvm-cov).
+COVERAGE_DIR = os.environ.get("FOTA_COVERAGE_DIR")
 
 
 def _sources(name: str) -> list[str]:
@@ -69,7 +72,11 @@ def _object(source: str, work: Path) -> Path:
         return obj
     relaxed = source.startswith(("stable_lib/", "tests/fota/fake_", "tests/fota/e2e_eeprom"))
     flags = RELAXED if relaxed else STRICT
-    compile_command = ["clang", *COMMON, *flags, "-c", source, "-o", str(obj)]
+    if COVERAGE_DIR:
+        gcc_common = [flag for flag in COMMON if not flag.startswith(("--driver", "-fsanitize"))]
+        compile_command = ["g++", *gcc_common, "--coverage", "-O0", "-c", source, "-o", str(obj)]
+    else:
+        compile_command = ["clang", *COMMON, *flags, "-c", source, "-o", str(obj)]
     subprocess.run(compile_command, cwd=ROOT, check=True)  # noqa: S603
     return obj
 
@@ -77,14 +84,17 @@ def _object(source: str, work: Path) -> Path:
 def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
     objects = [str(_object(source, work)) for source in _sources(name)]
     binary = work / name
-    link = [
-        "clang",
-        "--driver-mode=g++",
-        "-fsanitize=address,undefined",
-        *objects,
-        "-o",
-        str(binary),
-    ]
+    if COVERAGE_DIR:
+        link = ["g++", "--coverage", *objects, "-o", str(binary)]
+    else:
+        link = [
+            "clang",
+            "--driver-mode=g++",
+            "-fsanitize=address,undefined",
+            *objects,
+            "-o",
+            str(binary),
+        ]
     subprocess.run(link, cwd=ROOT, check=True)  # noqa: S603
     subprocess.run([str(binary), *arguments], cwd=ROOT, check=True)  # noqa: S603
     print(f"PASS {name}")
@@ -108,5 +118,20 @@ def run(*, negative: bool = False, artifacts: bool = False) -> int:
         arguments = _artifact_arguments(work) if artifacts else []
         for name in names:
             _run(name, work, arguments if name == ARTIFACT_TEST else [])
+        if COVERAGE_DIR:
+            _coverage(work)
     print(f"FOTA host tests passed: {len(names)}")
     return len(names)
+
+
+def _coverage(work: Path) -> None:
+    """Write a gcov branch/line summary of first-party src/ code to COVERAGE_DIR."""
+    out = Path(COVERAGE_DIR or ".")
+    out.mkdir(parents=True, exist_ok=True)
+    notes = sorted(work.glob("*src_*.gcno"))
+    report = subprocess.run(  # noqa: S603
+        ["gcov", "-b", "-c", "-n", *map(str, notes)],  # noqa: S607
+        cwd=work, check=True, text=True, capture_output=True,
+    )  # fmt: skip
+    (out / "gcov.txt").write_text(report.stdout)
+    print(report.stdout)
