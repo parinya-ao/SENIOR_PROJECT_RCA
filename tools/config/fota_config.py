@@ -185,6 +185,7 @@ def load(path: Path) -> dict[str, Any]:
         "flash_page_bytes": page,
         "eeprom_bytes": constraint["eeprom"]["bytes"],
     }
+    config["fuses"] = dict(constraint["fuses"])
     config["radio"] = constraint["radio"]
     boot = config["fota"]["bootloader"]
     boot.update(boot_pages=receiver["boot_pages"], code_pages=receiver["code_pages"])

@@ -35,8 +35,6 @@ from tools.installed_rf import Capture
 from tools.receiver_boot import AVRDUDE, AVRDUDE_CONF, read_snapshot, require_preserved
 
 CAMPAIGNS = range(2, 12)
-FUSE_CODESIZE = 7
-FUSE_BOOTSIZE = 8
 BLKGETSIZE64 = 0x80081272
 BLKSSZGET = 0x1268
 BOOT_TIMEOUT = 45.0
@@ -120,8 +118,9 @@ def _offline_verified(manifest_hash: str) -> None:
 def _target_fuses(legacy: bytes, config: dict[str, Any]) -> bytes:
     fuses = bytearray(legacy)
     boot = config["fota"]["bootloader"]
-    fuses[FUSE_CODESIZE] = boot["code_pages"]
-    fuses[FUSE_BOOTSIZE] = boot["boot_pages"]
+    offsets = config["fuses"]
+    fuses[offsets["codesize_offset"]] = boot["code_pages"]
+    fuses[offsets["bootsize_offset"]] = boot["boot_pages"]
     return bytes(fuses)
 
 
