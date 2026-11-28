@@ -5,7 +5,11 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from tools.firmware.adapters.intel_hex import parse_intel_hex
+
 from .evidence import ROLES, FirmwareIdentity
+
+_parse_ihex = parse_intel_hex  # retained name for receiver_boot until it moves
 
 RUNTIME_IDENTITY_MATCH = "RUNTIME_IDENTITY_MATCH"
 RUNTIME_IDENTITY_UNVERIFIED = "RUNTIME_IDENTITY_UNVERIFIED"
@@ -20,13 +24,6 @@ _LEGACY_MARKER = re.compile(
     rb"([A-Z][a-z]{2} {1,2}\d{1,2} \d{4}) "
     rb"(\d{2}:\d{2}:\d{2})\r\n$"
 )
-_RECORD_DATA = 0
-_RECORD_EOF = 1
-_RECORD_SEGMENT_ADDRESS = 2
-_RECORD_LINEAR_ADDRESS = 4
-_RECORD_START_ADDRESS_TYPES = (3, 5)
-_MIN_RECORD_LENGTH = 5
-_ADDRESS_RECORD_LENGTH = 2
 
 
 @dataclass(frozen=True)
@@ -177,65 +174,9 @@ def parse_identity_stream(
     return IdentityParseResult("VALID", identity=identities[0], identities=identities)
 
 
-def _parse_ihex(text: str) -> dict[int, int]:
-    memory: dict[int, int] = {}
-    upper = 0
-    eof = False
-    for line_number, line in enumerate(text.splitlines(), 1):
-        if not line:
-            continue
-        if eof or not line.startswith(":"):
-            msg = f"invalid Intel HEX record at line {line_number}"
-            raise ValueError(msg)
-        try:
-            record = bytes.fromhex(line[1:])
-        except ValueError as exc:
-            msg = f"invalid Intel HEX bytes at line {line_number}"
-            raise ValueError(msg) from exc
-        if (
-            len(record) < _MIN_RECORD_LENGTH
-            or record[0] != len(record) - _MIN_RECORD_LENGTH
-            or sum(record) & 0xFF
-        ):
-            msg = f"invalid Intel HEX length/checksum at line {line_number}"
-            raise ValueError(msg)
-        length, offset, record_type = record[0], int.from_bytes(record[1:3], "big"), record[3]
-        data = record[4 : 4 + length]
-        if record_type == _RECORD_DATA:
-            start = upper + offset
-            for index, byte in enumerate(data):
-                address = start + index
-                if address in memory and memory[address] != byte:
-                    msg = f"conflicting Intel HEX data at address 0x{address:X}"
-                    raise ValueError(msg)
-                memory[address] = byte
-        elif record_type == _RECORD_EOF:
-            if length != 0 or offset != 0:
-                msg = f"invalid Intel HEX EOF at line {line_number}"
-                raise ValueError(msg)
-            eof = True
-        elif record_type == _RECORD_SEGMENT_ADDRESS:
-            if length != _ADDRESS_RECORD_LENGTH:
-                msg = f"invalid Intel HEX segment address at line {line_number}"
-                raise ValueError(msg)
-            upper = int.from_bytes(data, "big") << 4
-        elif record_type == _RECORD_LINEAR_ADDRESS:
-            if length != _ADDRESS_RECORD_LENGTH:
-                msg = f"invalid Intel HEX linear address at line {line_number}"
-                raise ValueError(msg)
-            upper = int.from_bytes(data, "big") << 16
-        elif record_type not in _RECORD_START_ADDRESS_TYPES:
-            msg = f"unsupported Intel HEX record type {record_type}"
-            raise ValueError(msg)
-    if not eof:
-        msg = "Intel HEX EOF record is missing"
-        raise ValueError(msg)
-    return memory
-
-
 def parse_ihex_image(text: str) -> dict[int, int]:
     """Return validated Intel HEX bytes keyed by absolute Flash address."""
-    return _parse_ihex(text)
+    return parse_intel_hex(text)
 
 
 def normalize_ihex_region(text: str, app_start: int, app_end: int) -> bytes:
@@ -243,7 +184,7 @@ def normalize_ihex_region(text: str, app_start: int, app_end: int) -> bytes:
     if app_start < 0 or app_end <= app_start:
         msg = "invalid application flash region"
         raise ValueError(msg)
-    memory = _parse_ihex(text)
+    memory = parse_intel_hex(text)
     normalized = bytearray(b"\xff" * (app_end - app_start))
     for address, byte in memory.items():
         if app_start <= address < app_end:

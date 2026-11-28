@@ -3,6 +3,7 @@
 import hashlib
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from tools.contract.derivation import derive_role
 from tools.contract.schema import Contract, FuseOffsets, SdLayout, integer, require_keys, section
@@ -23,8 +24,11 @@ def split_export(path: Path) -> tuple[bytes, bytes]:
     return lines[EXPORT_LINES], lines[2].split(b": ", 1)[1]
 
 
-def read_export(config_path: Path) -> tuple[dict[str, object], dict[str, object], str]:
-    """Return both parsed tables and the verified fingerprint."""
+def read_export(config_path: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Return both parsed tables and the verified fingerprint.
+
+    ``Any`` is confined to this TOML boundary; ``load_contract`` validates it.
+    """
     config_body, fingerprint = split_export(config_path)
     constraint_body, other = split_export(config_path.with_name("constraint.toml"))
     digest = hashlib.sha256(config_body + constraint_body).hexdigest().encode()
