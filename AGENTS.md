@@ -248,6 +248,9 @@ Shared FOTA values must originate in one canonical Simulation SSOT.
 Do not add manually maintained configuration copies or memory-layout headers.
 Change source configuration, regenerate outputs, and run stale-artifact checks.
 Cross-repository export must be reproducible without a compile-time absolute path.
+RCA `config/config.toml` is a generated Simulation export. Before updating it,
+follow `docs/FOTA_ARCHITECTURE.md` and verify the canonical export as well as local
+generated artifacts. Both FOTA Receiver roles consume `generated/fota_memory_layout.h`.
 
 Receiver contract: AVR128DA28, Flash 128 KiB, BOOT 24 KiB (48 pages),
 APPCODE 104 KiB (208 pages), APP_START 0x6000, expected BOOTSIZE 0x30,
