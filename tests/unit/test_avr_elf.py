@@ -70,3 +70,27 @@ def test_rjmp_reset_decodes_negative_offset() -> None:
     """RJMP with a negative offset is decoded relative to the instruction."""
     assert avr_elf.reset_target(bytes.fromhex("52c00000"), 0x5800) == 0x58A6
     assert avr_elf.reset_target(bytes.fromhex("0c94002c"), 0) == 0x5800
+
+
+def test_image_has_erased_gaps_and_separate_rounded_write_range() -> None:
+    """Use the linked address as offset zero and leave flash holes erased."""
+    loads = [avr_elf.LoadRange(".text", 0x6000, 4, 0), avr_elf.LoadRange(".data", 0x6200, 1, 4)]
+    memory = avr_elf.validate_loads(loads, b"abcdX", 0x6000, 0x20000, 512)
+    binary, padded = avr_elf.image_bytes(memory, 0x6000, 512)
+    assert binary == b"abcd" + b"\xff" * 508 + b"X"
+    assert padded == binary + b"\xff" * 511
+
+
+@pytest.mark.parametrize("name", [".data", ".bootloader"])
+def test_load_crossing_region_end_is_rejected(name: str) -> None:
+    """Check each load address rather than total used Flash."""
+    loads = [avr_elf.LoadRange(".text", 0, 4, 0), avr_elf.LoadRange(name, 0x5FFF, 2, 4)]
+    with pytest.raises(FirmwareError, match=name):
+        avr_elf.validate_loads(loads, b"abcdef", 0, 0x6000, 512)
+
+
+def test_overlapping_load_sections_are_rejected() -> None:
+    """An ELF must describe a single unambiguous byte at each load address."""
+    loads = [avr_elf.LoadRange(".text", 0x6000, 4, 0), avr_elf.LoadRange(".data", 0x6003, 2, 4)]
+    with pytest.raises(FirmwareError, match="overlap"):
+        avr_elf.validate_loads(loads, b"abcdef", 0x6000, 0x20000, 512)
