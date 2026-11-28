@@ -1,6 +1,10 @@
 """Thin Typer entry point; every command calls an application service."""
 
 import json
+import os
+import subprocess
+import sys
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -8,19 +12,35 @@ import typer
 
 from tools import bootstrap
 from tools.core.errors import ContractError, FirmwareError
+from tools import fota_hil
 from tools.core.identity import DeviceRole
+from tools.device_detection.hardware_registry import hardware_ports
 from tools.firmware import artifacts, manifest
 from tools.firmware.domain import FirmwareImage, FirmwareTarget
 from tools.firmware.service import prepare_firmware
 from tools.generation import service as generation
+from tools.quality import gate, host_tests
 
 app = typer.Typer(no_args_is_help=True, help="FOTA toolchain.")
 contract_app = typer.Typer(no_args_is_help=True, help="Canonical contract.")
 firmware_app = typer.Typer(no_args_is_help=True, help="Firmware preparation.")
+fota_app = typer.Typer(no_args_is_help=True, help="Hardware-in-the-loop (needs approval).")
+app.add_typer(fota_app, name="fota")
 app.add_typer(contract_app, name="contract")
 app.add_typer(firmware_app, name="firmware")
 
 EXIT_REFUSED = 2
+
+
+class Board(StrEnum):
+    """Boards a developer can monitor."""
+
+    SENDER = "sender"
+    RECEIVER = "receiver"
+
+
+# The hardware registry still names the Sender's board "gateway".
+ENROLLED_KEY = {Board.SENDER: "gateway", Board.RECEIVER: "receiver"}
 RoleOption = Annotated[DeviceRole, typer.Option("--role", help="Image consumer.")]
 
 
@@ -125,3 +145,53 @@ def firmware_prepare(
         except (FirmwareError, OSError) as error:
             raise _fail(error) from error
     typer.echo(manifest.serialise(entry).decode(), nl=False)
+
+
+@app.command("lint")
+def lint() -> None:
+    """Read-only Python and C++ style, format and type checks."""
+    raise typer.Exit(gate.exit_code(gate.run(gate.lint_steps())))
+
+
+@app.command("test")
+def test(
+    host_only: Annotated[bool, typer.Option("--host-only", help="Skip pytest.")] = False,
+    artifacts: Annotated[
+        bool, typer.Option("--artifacts", help="Also run e2e with the built Receiver binaries.")
+    ] = False,
+) -> None:
+    """Host C++ tests under ASan/UBSan, then pytest."""
+    try:
+        host_tests.run(artifacts=artifacts)
+    except (FirmwareError, OSError, subprocess.CalledProcessError) as error:
+        raise _fail(error) from error
+    if not host_only:
+        raise typer.Exit(gate.exit_code(gate.run([gate.test_steps()[1]])))
+
+
+@app.command("check")
+def check() -> None:
+    """Run the whole offline gate; any failing step fails it. Never touches hardware."""
+    raise typer.Exit(gate.exit_code(gate.run(gate.check_steps())))
+
+
+@app.command("debug")
+def debug(board: Annotated[Board, typer.Argument(help="Board to monitor.")]) -> None:
+    """Open the read-only UPDI serial monitor of the enrolled board."""
+    ports = hardware_ports(bootstrap.PROJECT_ROOT / "hardware" / "enrollment.toml")
+    key = ENROLLED_KEY[board]
+    if key not in ports:
+        msg = f"no enrolled port for {board.value}"
+        raise _fail(ContractError(msg))
+    monitor = bootstrap.PROJECT_ROOT / "third_party/upditerm/upditerm.py"
+    argv = ["uv", "run", "--locked", "--no-project", "python", str(monitor), ports[key], "38400"]
+    os.execvp(argv[0], argv)  # noqa: S606 -- hand the terminal to the monitor
+
+
+@fota_app.command(
+    "hil", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def hil(context: typer.Context) -> None:
+    """Plan or run the enrolled FOTA bench campaign; hardware needs --approval."""
+    sys.argv = ["fota_hil", *context.args]
+    raise typer.Exit(fota_hil.main())

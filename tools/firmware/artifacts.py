@@ -21,7 +21,7 @@ from tools.generation import application, image, service
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/config.toml"
-ARTIFACTS = ROOT / "artifacts/fota"
+ARTIFACTS = Path(os.environ.get("FOTA_ARTIFACTS_DIR", ROOT / "artifacts/fota"))
 MIN_CAMPAIGN = 2
 GOLDEN_FILE = "golden.bin"
 
