@@ -22,6 +22,7 @@ refactor change. Commands are run from the repository root.
 | HEX parsers | 2: strict `firmware_identity._parse_ihex`; `intelhex` in `sender/main.py` | grep |
 | Configuration authorities | 9 files in `config/`: canonical `config.toml` + `constraint.toml`, plus 7 legacy sources | `ls config` |
 | `mise run build:fota` | PASS | see sizes below |
+| `mise run check:ssot` | FAIL (pre-existing): `fota_ssot` requires `PIN_MAPPING_AUDIT.md`, deleted by `f25c316` | `fota_config.py --check` and `generate_lora_config.py --check` pass |
 
 ## AVR sizes (`mise run build:fota`)
 
