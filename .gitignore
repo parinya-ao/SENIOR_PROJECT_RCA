@@ -701,3 +701,22 @@ generated/fota_layout/*
 scripts/quality/*
 !scripts/quality/fota_tests.sh
 !scripts/quality/fota_build.sh
+
+# Hexagonal tools refactor: new test tree and capability packages are tracked.
+!tests/unit/
+!tests/unit/**
+!tests/integration/
+!tests/integration/**
+!tests/conformance/
+!tests/conformance/**
+!tests/architecture/
+!tests/architecture/**
+!tests/hil/
+!tests/hil/**
+!tests/fixtures/
+!tests/fixtures/**
+!tests/__init__.py
+!tach.toml
+secrets/
+tests/**/__pycache__/
+tools/**/__pycache__/
