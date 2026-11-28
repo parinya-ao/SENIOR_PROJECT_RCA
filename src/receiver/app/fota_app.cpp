@@ -9,8 +9,9 @@
 #include "receiver/app/fota_led.h"
 #include "receiver/app/fota_runner.h"
 #include "receiver/app/fota_storage.h"
-#include "shared/diagnostics/role_log.h"
+#include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
+#include "updi_uart.h"
 
 namespace {
 
@@ -75,11 +76,10 @@ void CheckGolden() {
   memset(key, 0, sizeof key);
   if (verified) {
     char message[] = "FOTA_GOLDEN_OK 00000000";
-    updi_role_log_format_hex(message + sizeof message - 9U, header.image_crc32,
-                             8U);
-    updi_role_log("RECEIVER", message);
+    debug::FormatHex(message + sizeof message - 9U, header.image_crc32, 8U);
+    debug::Log("RECEIVER", message);
   } else {
-    updi_role_log("RECEIVER", "FOTA_GOLDEN_FAILED");
+    debug::Log("RECEIVER", "FOTA_GOLDEN_FAILED");
   }
 }
 
@@ -125,10 +125,10 @@ class TrackerHw {
   void Log(const char* tag, uint32_t action, uint32_t ticket) {
     const uint32_t start = micros();
     char message[16];
-    updi_role_log_format_hex(message, action, 2U);
+    debug::FormatHex(message, action, 2U);
     message[2] = ' ';
-    updi_role_log_format_hex(&message[3], ticket, 4U);
-    updi_role_log(tag, message);
+    debug::FormatHex(&message[3], ticket, 4U);
+    debug::Log(tag, message);
     const uint32_t elapsed = micros() - start;
     if (elapsed > log_max_us_) log_max_us_ = elapsed;
   }
@@ -137,12 +137,12 @@ class TrackerHw {
     if (elapsed > poll_max_us_) poll_max_us_ = elapsed;
     if (now - last_timing_ms_ < 1000U) return;
     char message[] = "FOTA_METRICS 00000000 00000000 0000";
-    updi_role_log_format_hex(message + 13, poll_max_us_, 8U);
+    debug::FormatHex(message + 13, poll_max_us_, 8U);
     message[21] = ' ';
-    updi_role_log_format_hex(message + 22, log_max_us_, 8U);
+    debug::FormatHex(message + 22, log_max_us_, 8U);
     message[30] = ' ';
-    updi_role_log_format_hex(message + 31, updi_role_log_dropped(), 4U);
-    updi_role_log("RECEIVER", message);
+    debug::FormatHex(message + 31, debug::Dropped(), 4U);
+    debug::Log("RECEIVER", message);
     last_timing_ms_ = now;
   }
 
@@ -164,8 +164,7 @@ class TrackerHw {
     pinModeFast(LORA_PIN_DIO1, INPUT);
     digitalWriteFast(LORA_PIN_CS, HIGH);
     pinModeFast(LORA_PIN_CS, OUTPUT);
-    return SPI.swap(LORA_SPI_ROUTE) &&
-           (lora_.init(LORA_RECEIVER_ADDRESS) == 0);
+    return SPI.swap(LORA_SPI_ROUTE) && (lora_.init(LORA_RECEIVER_ADDRESS) == 0);
   }
 
  private:
@@ -190,7 +189,7 @@ void Initialize() {
   digitalWriteFast(LORA_PIN_LED1, HIGH);
   pinModeFast(LORA_PIN_LED1, OUTPUT);
   led.Begin(millis());
-  updi_role_log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
+  debug::Log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
   uint8_t key[iw::avr128da28::kHmacKeyBytes];
   ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
           storage.Open(card.cardSize()) && CheckLayout() &&
@@ -200,12 +199,12 @@ void Initialize() {
   memset(key, 0, sizeof key);
   if (ready) {
     char session[] = "FOTA_ACTIVE 00000000";
-    updi_role_log_format_hex(session + sizeof session - 9U,
-                             runner.installed_session(), 8U);
-    updi_role_log("RECEIVER", session);
+    debug::FormatHex(session + sizeof session - 9U, runner.installed_session(),
+                     8U);
+    debug::Log("RECEIVER", session);
   }
-  updi_role_log("RECEIVER",
-                ready ? "FOTA_READY " LORA_BUILD_ID : "FOTA_INIT_FAILED");
+  debug::Log("RECEIVER",
+             ready ? "FOTA_READY " LORA_BUILD_ID : "FOTA_INIT_FAILED");
 }
 
 void Poll() {
@@ -221,7 +220,7 @@ void Poll() {
     if (runner.context().state != fota::ReceiverState::kIdle)
       hardware.PollTiming(micros() - start, now);
   }
-  updi_role_log_service();
+  debug::Service();
 }
 
 }  // namespace fota_app

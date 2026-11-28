@@ -12,18 +12,6 @@
 #include <SPI.h>
 #include <stdint.h>
 
-#ifdef DEBUG_RAW
-#include "debug.h"
-#include "printf.h"
-#define RAW_DEBUG_PRINT DEBUG_PRINT
-#define RAW_DEBUG_PRINTLN DEBUG_PRINTLN
-#define RAW_DEBUG_PRINTF DEBUG_PRINTF
-#else
-#define RAW_DEBUG_PRINT(x)
-#define RAW_DEBUG_PRINTLN(x)
-#define RAW_DEBUG_PRINTF(...)
-#endif
-
 #define BLOCK_POSITION(bytepos) (bytepos / 512)
 #define BLOCK_OFFSET(bytepos) (bytepos % 512)
 #define RAW_INVALID_VALUE 0xFFFFFFFFFFFFFFFF

@@ -3,7 +3,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-common="--driver-mode=g++ -std=c++17 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DLORA_ROLE_RECEIVER=1 -Igenerated -Isrc -Istable_lib -Istable_lib/core -Istable_lib/crc -Istable_lib/avr128da28 -Istable_lib/sha256 -Itests/fota"
+common="--driver-mode=g++ -std=c++17 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DLORA_ROLE_RECEIVER=1 -Igenerated -Isrc -Istable_lib -Istable_lib/core -Istable_lib/crc -Istable_lib/avr128da28 -Istable_lib/sha256 -Istable_lib/updi_uart -Itests/fota"
 strict="-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wswitch-enum -Wformat=2 -Wundef -Werror"
 shared="src/shared/fota/model.cpp src/shared/fota/packet.cpp src/shared/fota/authentication.cpp src/shared/fota/control.cpp"
 libs="stable_lib/crc/crc16.cpp stable_lib/crc/crc32.cpp stable_lib/core/byte_codec.cpp stable_lib/sha256/SHA256.cpp stable_lib/sha256/Hash.cpp stable_lib/sha256/Crypto.cpp"
@@ -14,6 +14,7 @@ declare -A sources=(
   [led]=""
   [model]="src/shared/fota/model.cpp"
   [policy]=""
+  [debug]="src/shared/debug/debug.cpp"
   [packet]="$shared $libs"
   [authentication]="$shared $libs"
   [control]="$shared $libs"
@@ -27,9 +28,9 @@ declare -A sources=(
   [e2e]="tests/fota/e2e_eeprom.cpp src/shared/fota/journal.cpp src/shared/fota/slot_record.cpp src/sender/fota_sender.cpp src/sender/sender_store.cpp src/receiver/app/fota_receiver.cpp src/receiver/bootloader/fota_boot.cpp $shared $libs"
 )
 passed=0
-names=(config partition model policy packet authentication control journal sender receiver boot sender_store slot_record staging led e2e)
+names=(config partition model policy debug packet authentication control journal sender receiver boot sender_store slot_record staging led e2e)
 if [[ ${1:-} == --negative ]]; then
-  names=(partition model policy packet authentication control journal sender receiver boot sender_store slot_record staging e2e)
+  names=(partition model policy debug packet authentication control journal sender receiver boot sender_store slot_record staging e2e)
 fi
 for name in "${names[@]}"; do
   objects=()

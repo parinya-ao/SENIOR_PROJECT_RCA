@@ -1,0 +1,34 @@
+// One bounded, nonblocking diagnostics pipeline shared by both roles. A record
+// is framed as `[role] message\r\n` and queued whole or dropped whole; logging
+// loss never changes protocol, radio or storage behavior.
+#ifndef FOTA_SHARED_DEBUG_DEBUG_H_
+#define FOTA_SHARED_DEBUG_DEBUG_H_
+
+#include <stdint.h>
+
+namespace debug {
+
+inline constexpr uint8_t kRoleLimit = 12U;
+inline constexpr uint8_t kMessageLimit = 120U;
+inline constexpr uint16_t kQueueBytes = 1024U;
+
+/// Queues one `[role] message` line. Strings are borrowed for the call and
+/// truncated to kRoleLimit/kMessageLimit bytes. Nothing is queued when
+/// `[debug] enabled` is false or the UPDI link is off; a record that does not
+/// fit is dropped whole and counted. Foreground only; not ISR-safe.
+void Log(const char* role, const char* message);
+
+/// Transmits at most one queued byte when the UPDI mailbox is ready. Call once
+/// per main-loop pass.
+void Service();
+
+/// Returns the saturating count of records dropped because the queue was full.
+uint16_t Dropped();
+
+/// Writes `width` uppercase hexadecimal digits and a NUL terminator. `output`
+/// must have width+1 bytes and width must be at most 8.
+void FormatHex(char* output, uint32_t value, uint8_t width);
+
+}  // namespace debug
+
+#endif  // FOTA_SHARED_DEBUG_DEBUG_H_
