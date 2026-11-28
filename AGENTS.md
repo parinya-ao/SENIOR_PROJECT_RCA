@@ -223,3 +223,49 @@ Do not add STAR, RCA, executive summaries, success theater, or a documentation-o
 - Codex repository instructions: https://learn.chatgpt.com/docs/agent-configuration/agents-md
 
 **Bottom line:** deliver one reproducible real-radio `hello world` / ACK exchange on the two correctly identified AVR128DA28 boards, with the smallest necessary firmware change and no unnecessary ceremony.
+
+## FOTA Simulation-First Development Policy
+
+The authoritative FOTA reference is
+`/home/parinya/univervity/final_proj/POC_protocol_FOTA`.
+Before changing production FOTA behavior, inspect its corresponding source,
+configuration, tests, and TLA+ specification. Existing RCA behavior is not the
+default authority.
+
+Required order: reference requirement → TLA+ update when abstract behavior
+changes → Python implementation → Python verification → C++ implementation →
+differential verification → AVR build → authorized hardware verification.
+When the reference is already correct, fix C++ without unnecessary Python or
+TLA+ changes.
+
+RCA is authoritative only for its existing HMAC authentication and key
+derivation contract. Synchronize and verify cross-language crypto vectors
+before dependent production changes. Firmware anti-rollback and high-water
+are outside scope; remove existing policy and do not reintroduce it.
+Preserve session replay protection and journal generation counters.
+
+Shared FOTA values must originate in one canonical Simulation SSOT.
+Do not add manually maintained configuration copies or memory-layout headers.
+Change source configuration, regenerate outputs, and run stale-artifact checks.
+Cross-repository export must be reproducible without a compile-time absolute path.
+RCA `config/config.toml` is a generated Simulation export. Before updating it,
+follow `docs/FOTA_ARCHITECTURE.md` and verify the canonical export as well as local
+generated artifacts. Both FOTA Receiver roles consume `generated/fota_memory_layout.h`.
+
+Receiver contract: AVR128DA28, Flash 128 KiB, BOOT 24 KiB (48 pages),
+APPCODE 104 KiB (208 pages), APP_START 0x6000, expected BOOTSIZE 0x30,
+expected CODESIZE 0x00. Never apply these receiver fuses blindly to other roles.
+Keep expected configuration separate from actual hardware readback.
+
+Follow Simulation's SD partitions, EEPROM version 3 journal bytes, RawLayout,
+GOLDEN.HDR location, and recovery semantics. Do not introduce alternative RCA
+formats or permanent legacy compatibility without a deployed migration requirement.
+
+Every FOTA behavior change requires source evidence, relevant Python and native
+C++ tests, applicable differential comparisons, generated consistency, and formal
+verification when abstract behavior changes. Hardware claims require actual hardware
+evidence. Never label unexecuted checks PASS.
+
+Prefer the smallest implementation satisfying the reference. Preserve safety
+checks; avoid unnecessary abstractions and compatibility layers. Physical Flash
+and fuse writes require explicit authorization and verified target identity.

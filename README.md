@@ -88,6 +88,26 @@ snapshot must not race PlatformIO lock-file creation/removal. Native protocol
 tests compare exact bytes, boundaries, rollover and state transitions; adapter
 tests replace physical MCU/radio I/O and do not prove an RF link.
 
+## FOTA
+
+[config/config.toml](config/config.toml) owns the FOTA Flash layout, raw SD
+partition, wire protocol and application timing. The AVR128DA28 geometry comes
+from [lora_system.toml](config/lora_system.toml). The FOTA build publishes
+verified Tracker V1, V2 and Golden images, Gateway and BOOT images, and their
+manifest under `artifacts/fota/`.
+
+```sh
+mise run test:fota
+mise run build:fota
+mise run test:fota:all
+mise run test:fota:hil
+```
+
+`test:fota:all` builds all ten campaigns and runs offline validation. The HIL
+command defaults to dry-run. One-time provisioning and the campaign sequence
+use separately authorized plans tied to the enrolled MCU serials, exact image
+hashes and write ranges. See the [Tracker BOOT guide](src/receiver/bootloader/README.md).
+
 ## Static analysis and formatting
 
 ```sh

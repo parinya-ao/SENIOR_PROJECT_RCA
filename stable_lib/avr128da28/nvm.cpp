@@ -219,6 +219,33 @@ NvmResult ProgramPage(FlashAddress page_address,
 #endif  // !defined(APPLICATION_BUILD)
 }  // namespace
 
+BOOT_SECTION NvmResult EraseApplicationPage(FlashAddress address) noexcept {
+#if defined(APPLICATION_BUILD)
+  (void)address;
+  return NvmResult::kProtectedRegion;
+#else
+  if (FUSE.BOOTSIZE != DeviceLayout::kBootSizePages ||
+      FUSE.CODESIZE != DeviceLayout::kCodeSizePages)
+    return NvmResult::kProtectedRegion;
+  return EraseApplicationPageFlow<DeviceLayout>(address, ReadByte, ErasePage);
+#endif
+}
+
+BOOT_SECTION NvmResult ProgramApplicationPage(FlashAddress address,
+                                              const uint8_t* data) noexcept {
+#if defined(APPLICATION_BUILD)
+  (void)address;
+  (void)data;
+  return NvmResult::kProtectedRegion;
+#else
+  if (FUSE.BOOTSIZE != DeviceLayout::kBootSizePages ||
+      FUSE.CODESIZE != DeviceLayout::kCodeSizePages)
+    return NvmResult::kProtectedRegion;
+  return ProgramApplicationPageFlow<DeviceLayout>(address, data, ReadByte,
+                                                  ProgramPage);
+#endif
+}
+
 BOOT_SECTION NvmResult ProgramPageIfChanged(FlashAddress page_address,
                                             const uint8_t* page_data) noexcept {
 #if defined(APPLICATION_BUILD)

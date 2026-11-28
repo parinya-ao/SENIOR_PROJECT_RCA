@@ -14,6 +14,7 @@ from tools.device_detection.flash_layout import (
     calculate_flash_layout,
     page_write_range,
 )
+from tools.config import fota_config
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -199,7 +200,13 @@ def validate(config: Json) -> Json:
 def load(path: str | Path) -> Json:
     """Load and validate one diagnostic system configuration file."""
     with Path(path).open("rb") as source:
-        return validate(tomllib.load(source))
+        config = tomllib.load(source)
+    hardware = fota_config.load(Path(path).with_name("config.toml"))["hardware"]
+    profile = config.get("device_profiles", {}).get("AVR128DA28", {})
+    if any(name in profile for name in hardware):
+        raise ValueError("device profile must consume canonical geometry")
+    profile.update(hardware)
+    return validate(config)
 
 
 def main() -> None:

@@ -76,6 +76,15 @@ class ReliableTransportTests(unittest.TestCase):
     def test_existing_hal_vectors(self) -> None:
         self.compile_run("tests/lora_wrapper_test.cpp", "stable_lib/lora/lora.cpp")
 
+    def test_fota_uses_canonical_phy_through_existing_hal(self) -> None:
+        self.compile_run(
+            "tests/lora_wrapper_test.cpp",
+            "stable_lib/lora/lora.cpp",
+            "-Igenerated",
+            "-DLORA_APP_FOTA=1",
+            "-DFOTA_TEST_CANONICAL_PHY=1",
+        )
+
     def test_five_dbm_candidate_reaches_radio_without_other_phy_changes(self) -> None:
         self.compile_run(
             "tests/lora_wrapper_test.cpp",

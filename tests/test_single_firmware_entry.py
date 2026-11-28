@@ -49,7 +49,10 @@ class SingleFirmwareEntryTests(unittest.TestCase):
             if section.startswith("env:")
         }
         self.assertLessEqual(profiles, targets.keys())
-        self.assertEqual(len(targets) - len(profiles), 23)
+        self.assertEqual(len(targets) - len(profiles), 24)
+        golden = targets["receiver_fota_golden"]
+        self.assertEqual(golden["board_build.text_section_start"], "0x6000")
+        self.assertEqual(golden["upload_protocol"], "custom")
         for target, options in targets.items():
             with self.subTest(target=target):
                 filters = options["build_src_filter"]

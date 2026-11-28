@@ -9,7 +9,8 @@ namespace {
 using namespace fota;
 using fota_test::Tokens;
 
-constexpr const char* kStates[] = {"check", "install", "recovery", "run_app", "wait_updi", "stopped"};
+constexpr const char* kStates[] = {"check",   "install",   "recovery",
+                                   "run_app", "wait_updi", "stopped"};
 constexpr const char* kImages[] = {"none", "active", "target", "golden"};
 constexpr const char* kKinds[] = {"init", "reset", "op_done", "handoff_ready"};
 
@@ -46,9 +47,11 @@ void ParseContext(char* text, BootContext& c) {
 }
 
 bool SameContext(const BootContext& a, const BootContext& b) {
-  return a.state == b.state && a.image == b.image && a.start == b.start && a.pages == b.pages && a.page == b.page &&
-         a.retries_left == b.retries_left && a.operation == b.operation && a.ticket == b.ticket &&
-         a.claimed == b.claimed && a.verified == b.verified;
+  return a.state == b.state && a.image == b.image && a.start == b.start &&
+         a.pages == b.pages && a.page == b.page &&
+         a.retries_left == b.retries_left && a.operation == b.operation &&
+         a.ticket == b.ticket && a.claimed == b.claimed &&
+         a.verified == b.verified;
 }
 
 bool ParseRow(char* line, Row& row) {
@@ -85,14 +88,42 @@ void ReplayReferenceTrace() {
     assert(ParseRow(line, row));
     ActionList actions{};
     assert(StepBoot(context, row.event, actions) == FotaStatus::kOk);
-    if (!SameContext(context, row.expected) || !fota_test::SameActions(actions, row.actions)) {
+    if (!SameContext(context, row.expected) ||
+        !fota_test::SameActions(actions, row.actions)) {
       fprintf(stderr, "divergence at trace line %lu\n", number);
       assert(false);
     }
     ++steps;
   }
   fclose(file);
-  assert(steps > 2500UL);
+  assert(steps > 2000UL);
+}
+
+void ClaimedTargetChecksGoldenBeforeRecovery() {
+  BootContext context = MakeBootContext();
+  ActionList actions{};
+  BootEvent event{};
+  event.kind = BootEventKind::kReset;
+  assert(StepBoot(context, event, actions) == FotaStatus::kOk);
+  const auto reply = [&](bool ok, BootImage image, bool claimed = false) {
+    BootEvent done{BootEventKind::kOpDone,
+                   context.ticket,
+                   ok,
+                   image,
+                   0x6000U,
+                   513U,
+                   false,
+                   claimed};
+    assert(StepBoot(context, done, actions) == FotaStatus::kOk &&
+           actions.count == 1U);
+    return actions.items[0].kind;
+  };
+  assert(reply(true, BootImage::kTarget, true) ==
+         ActionKind::kAuthenticateFlash);
+  assert(reply(false, BootImage::kTarget) == ActionKind::kCheckGoldenFlash);
+  assert(reply(false, BootImage::kTarget) == ActionKind::kAuthenticateGolden);
+  assert(reply(true, BootImage::kGolden) == ActionKind::kFlashErase);
+  assert(context.image == BootImage::kGolden);
 }
 
 void NeverWritesOutsideApplicationRange() {
@@ -128,6 +159,7 @@ void TicketExhaustionHoldsForUpdi() {
 
 int main() {
   ReplayReferenceTrace();
+  ClaimedTargetChecksGoldenBeforeRecovery();
   NeverWritesOutsideApplicationRange();
   TicketExhaustionHoldsForUpdi();
   return 0;

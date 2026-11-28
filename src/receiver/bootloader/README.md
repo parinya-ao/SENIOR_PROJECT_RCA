@@ -1,15 +1,39 @@
 # Receiver BOOT boundary
 
-The handoff directory contains a standalone offline fixture. It verifies reset
+FOTA builds use the layout in [config/config.toml](../../../config/config.toml).
+The linker gate checks every Flash load, including initialized data and
+bootloader sections, and the BOOT-to-APPCODE interrupt handoff. Only the bounded
+staging area is writable by firmware. BOOT verifies the pending image, retains
+an authenticated active image on staging failure, and authenticates Golden
+before recovery. The EEPROM journal retains the highest installed normal
+version and the last consumed session.
+
+Run `mise run test:fota:all` before preparing a physical campaign. The dry-run
+plan is available through `mise run test:fota:hil`. Use
+`python -m tools.fota_hil` for authorized live work.
+
+- `prepare-provision --bench-ready --sd-device DEVICE --key-file FILE` backs up
+  the enrolled Tracker and the authorized SD ranges, and outputs the exact
+  provisioning plan and its approval digest.
+- `provision` with the same bench and media arguments plus `--approval DIGEST`
+  checks that plan again and records readback evidence. The SD card must
+  already contain the required partitions. The boards must already share a
+  provisioned device key, and V1 bootstrap requires an erased Tracker journal.
+- `run --bench-ready --provision-receipt FILE --approval DIGEST` uses the
+  campaign digest from dry-run and the verified provisioning receipt. It
+  checks the installed Tracker and stops at the first failed campaign.
+  Pass `--led-capture FILE` for timestamped independent sensor observations in
+  CSV columns `version,phase,edge_ns`, with phase `idle` or `update`.
+
+## Historical handoff fixture
+
+The handoff directory also contains a standalone offline fixture. It verifies reset
 vector validation, a jump to its fixture application address, and parking for
 blank or altered vectors. PlatformIO APPCODE filters explicitly exclude this
 directory.
 
-This fixture is not a FOTA installer. There is no active image staging,
-validation, Flash commit, rollback, or recovery implementation here. The
-project's current Receiver geometry reports BOOTSIZE=0 and image start 0 while
-the approved BOOT/APPCODE pairing remains blocked. Do not use the fixture
-address as an approved memory layout.
+The fixture records the legacy Receiver layout and a separate test application
+address. Use the generated FOTA layout for installer work.
 
 Microchip AN3341 describes the AVR DA BOOT, APPCODE, and APPDATA sections and
 self-programming constraints. The AVR128DA silicon errata documents that

@@ -33,7 +33,11 @@ static void reset_radio() {
 int main() {
   reset_radio();
   LoRa radio(PIN_PC3, PIN_PD2, PIN_PD0, PIN_PD3);
+#if defined(FOTA_TEST_CANONICAL_PHY)
+  CHECK(radio.init(0, 868.0f, 20, 1) == 0);
+#else
   CHECK(radio.init(0, 915.0f, 2, 0) == 0);
+#endif
   CHECK(radio.version() == 0x12);
   CHECK(fake_radio::state.frequency_mhz == 915.0f);
   CHECK(fake_radio::state.tx_power_dbm == 2);

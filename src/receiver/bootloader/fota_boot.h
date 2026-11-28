@@ -5,7 +5,14 @@
 
 namespace fota {
 
-enum class BootState : uint8_t { kCheck, kInstall, kRecovery, kRunApp, kWaitUpdi, kStopped };
+enum class BootState : uint8_t {
+  kCheck,
+  kInstall,
+  kRecovery,
+  kRunApp,
+  kWaitUpdi,
+  kStopped
+};
 enum class BootImage : uint8_t { kNone, kActive, kTarget, kGolden };
 enum class BootEventKind : uint8_t { kInit, kReset, kOpDone, kHandoffReady };
 
@@ -18,6 +25,7 @@ struct BootEvent {
   uint32_t size = 0U;
   bool retryable = false;
   bool claimed = false;
+  bool metadata_unreadable = false;
 };
 
 struct BootContext {
@@ -34,7 +42,8 @@ struct BootContext {
 };
 
 [[nodiscard]] BootContext MakeBootContext();
-[[nodiscard]] FotaStatus StepBoot(BootContext& context, const BootEvent& event, ActionList& actions);
+[[nodiscard]] FotaStatus StepBoot(BootContext& context, const BootEvent& event,
+                                  ActionList& actions);
 
 }  // namespace fota
 

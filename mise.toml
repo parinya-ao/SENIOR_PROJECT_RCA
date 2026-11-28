@@ -39,8 +39,24 @@ run = "uv run --locked --no-sync mypy"
 
 [tasks."test:fota"]
 description = "FOTA host tests with strict warnings and sanitizers"
-run = "python3 tools/config/fota_config.py --check && scripts/quality/fota_tests.sh"
+run = "python3 tools/config/fota_config.py --check && bash scripts/quality/fota_tests.sh"
 
 [tasks."build:fota"]
-description = "Build FOTA images in dependency order; boot_fota fails while the image exceeds BOOT"
+description = "Build and verify Tracker, Golden, Gateway and BOOT artifacts"
 run = "scripts/quality/fota_build.sh"
+
+[tasks."test:fota:negative"]
+description = "Exercise FOTA authentication, replay, storage and recovery failures"
+run = "bash scripts/quality/fota_tests.sh --negative && uv run --locked --no-sync pytest -q tests/test_fota_*.py"
+
+[tasks."check:ssot"]
+description = "Check generated FOTA and legacy contracts and Markdown consumers"
+run = "python3 tools/config/fota_config.py --check && python3 tools/config/generate_lora_config.py --check && python3 -m tools.config.fota_ssot"
+
+[tasks."test:fota:hil"]
+description = "Plan the enrolled FOTA bench campaign without accessing hardware by default"
+run = "uv run --locked --no-sync python -m tools.fota_hil"
+
+[tasks."test:fota:all"]
+description = "Build all ten campaigns and record offline acceptance plus HIL dry run"
+run = "uv run --locked --no-sync python -m tools.fota_validation"

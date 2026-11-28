@@ -1,22 +1,19 @@
-"""Fail the FOTA boot build when its image cannot fit the BOOT region."""
+"""PlatformIO post-link FOTA section and vector checks."""
 
-import subprocess
 import sys
 from pathlib import Path
 
 Import("env")
 sys.path.insert(0, env["PROJECT_DIR"])
-from tools.config import fota_config
+
+from tools.config.fota_artifacts import CONFIG, inspect_elf
+from tools.config.fota_config import load
 
 
 def gate(source, target, env):
-    config = fota_config.load(Path(env["PROJECT_DIR"]) / "config/config.toml")
-    limit = config["fota"]["bootloader"]["app_start"]
-    report = subprocess.check_output([env.subst("$SIZETOOL"), "-B", str(target[0])], text=True).splitlines()[1].split()
-    used = int(report[0]) + int(report[1])
-    print(f"FOTA BOOT image {used} bytes of {limit}")
-    if used > limit:
-        raise SystemExit(f"BLOCKED: BOOT image {used} bytes exceeds the {limit} byte BOOT region before APP_START")
+    """Fail the build as soon as a linked image violates its Flash contract."""
+    loads, memory = inspect_elf(Path(str(target[0])), env.WhereIs("avr-objdump"), env["PIOENV"], load(CONFIG))
+    print(f"FOTA {env['PIOENV']}: {len(memory)} flash load bytes in {len(loads)} sections")
 
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.elf", gate)

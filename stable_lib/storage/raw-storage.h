@@ -41,11 +41,16 @@ class RawStorage {
   // preserve the other bytes through the cache. Returns false on invalid
   // ranges or card errors; a failed write may have committed earlier sectors.
   bool write(uint64_t offset, const uint8_t* data, uint16_t len);
+  bool sync() {
+    _cached_pos = RAW_INVALID_VALUE;
+    return _write_ok;
+  }
 
  private:
   Sd2Card& _card;
   uint64_t _cached_pos;
   uint8_t _cached_block[512];
+  bool _write_ok = true;
 
   bool _cache_read(uint32_t sector);
   bool _cache_write(uint32_t sector);

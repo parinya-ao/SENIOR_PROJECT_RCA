@@ -13,10 +13,10 @@ using namespace fota;
 
 constexpr int kSenderBank = 0;
 constexpr int kReceiverBank = 1;
-constexpr uint32_t kImageBytes = 1100U;
+constexpr uint32_t kSyntheticBytes = 1100U;
 constexpr uint32_t kFlashBytes = 0x20000U;
 constexpr uint64_t kStageBase = 0U;
-constexpr uint64_t kGoldenBase = 128ULL * 1024ULL;
+constexpr uint64_t kGoldenBase = config::kStorageGoldenBaseOffset;
 constexpr size_t kInbox = 8U;
 
 struct Inbox {
@@ -37,11 +37,15 @@ struct World {
   uint32_t sender_packets = 0U;
   uint32_t delivered_to_sender = 0U;
   uint32_t delivered_to_receiver = 0U;
+  uint8_t start[config::kHeaderSize]{};
 };
 
-uint32_t Airtime(uint8_t length) { return 26U + ((3U * (static_cast<uint32_t>(length) + 4U)) / 2U); }
+uint32_t Airtime(uint8_t length) {
+  return 26U + ((3U * (static_cast<uint32_t>(length) + 4U)) / 2U);
+}
 
-void Deliver(Inbox& inbox, const uint8_t* packet, uint8_t length, uint32_t ready_at) {
+void Deliver(Inbox& inbox, const uint8_t* packet, uint8_t length,
+             uint32_t ready_at) {
   if (inbox.count < kInbox) {
     const size_t slot = (inbox.head + inbox.count) % kInbox;
     memcpy(inbox.data[slot], packet, length);
@@ -51,7 +55,8 @@ void Deliver(Inbox& inbox, const uint8_t* packet, uint8_t length, uint32_t ready
   }
 }
 
-bool Take(Inbox& inbox, uint8_t* out, uint8_t capacity, uint8_t& length, uint32_t now) {
+bool Take(Inbox& inbox, uint8_t* out, uint8_t capacity, uint8_t& length,
+          uint32_t now) {
   if ((inbox.count == 0U) || (inbox.ready_at[inbox.head] > now)) {
     return false;
   }
@@ -63,7 +68,11 @@ bool Take(Inbox& inbox, uint8_t* out, uint8_t capacity, uint8_t& length, uint32_
   return true;
 }
 
-uint8_t gImage[kImageBytes];
+uint8_t gImage[config::kStorageSlotBytes];
+uint32_t gImageBytes = kSyntheticBytes;
+uint8_t gFactoryBin[config::kStorageSlotBytes];
+uint32_t gFactoryBytes = 0U;
+uint8_t gExpectedHeader[config::kHeaderSize];
 uint8_t gFlash[kFlashBytes];
 uint8_t gSd[256U * 1024U];
 
@@ -85,11 +94,15 @@ class SdCard {
   }
 };
 
-HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session, uint32_t version) {
+HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session,
+                       uint32_t version,
+                       const uint8_t* key = fota_test::kDeviceKey) {
   uint8_t chunk[config::kChunkSizeBytes];
   uint32_t crc = iw::crc::CRC32_INITIAL;
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
-    const uint32_t length = ((size - offset) < config::kChunkSizeBytes) ? (size - offset) : config::kChunkSizeBytes;
+    const uint32_t length = ((size - offset) < config::kChunkSizeBytes)
+                                ? (size - offset)
+                                : config::kChunkSizeBytes;
     memcpy(chunk, image + offset, static_cast<size_t>(length));
     crc = iw::crc::crc32_update(chunk, length, crc);
   }
@@ -99,12 +112,14 @@ HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session, ui
   header.firmware_version = version;
   header.image_crc32 = iw::crc::crc32_finalize(crc);
   FirmwareHmac hmac;
-  assert(hmac.Start(fota_test::kDeviceKey, version, size, header.image_crc32) == FotaStatus::kOk);
+  assert(hmac.Start(key, version, size, header.image_crc32) == FotaStatus::kOk);
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
-    const uint32_t length = ((size - offset) < config::kChunkSizeBytes) ? (size - offset) : config::kChunkSizeBytes;
+    const uint32_t length = ((size - offset) < config::kChunkSizeBytes)
+                                ? (size - offset)
+                                : config::kChunkSizeBytes;
     assert(hmac.Append(&image[offset], length) == FotaStatus::kOk);
   }
-  assert(hmac.Finish(fota_test::kDeviceKey, header.image_hmac) == FotaStatus::kOk);
+  assert(hmac.Finish(key, header.image_hmac) == FotaStatus::kOk);
   HeaderImage out{};
   out.present = true;
   assert(EncodeHeader(header, out.bytes, sizeof out.bytes) == FotaStatus::kOk);
@@ -119,6 +134,12 @@ class SenderHw {
   explicit SenderHw(World& world) : world_(world) {}
   uint32_t NowMs() const { return world_.now; }
   bool RadioSend(const uint8_t* packet, uint8_t length) {
+    if (length == config::kHeaderSize) {
+      memcpy(world_.start, packet, sizeof world_.start);
+      if (gFactoryBytes != 0U) {
+        assert(memcmp(packet, gExpectedHeader, sizeof gExpectedHeader) == 0);
+      }
+    }
     ++world_.sender_packets;
     if (world_.sender_packets != world_.drop_sender_packet) {
       Deliver(world_.to_receiver, packet, length, world_.now + Airtime(length));
@@ -133,11 +154,13 @@ class SenderHw {
     done_ = done_ && !value;
     return value;
   }
-  bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) { return Take(world_.to_sender, packet, capacity, length, world_.now); }
-  uint32_t ImageSize() const { return kImageBytes; }
+  bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) {
+    return Take(world_.to_sender, packet, capacity, length, world_.now);
+  }
+  uint32_t ImageSize() const { return gImageBytes; }
   uint32_t FirmwareVersion() const { return 2U; }
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
-    if (offset + length > kImageBytes) {
+    if (offset + length > gImageBytes) {
       return false;
     }
     memcpy(out, &gImage[offset], length);
@@ -153,6 +176,12 @@ class SenderHw {
 
 class ReceiverHw {
  public:
+  bool FlashRead(uint32_t address, uint8_t* out, uint16_t length) {
+    if (address > sizeof gFlash || length > sizeof gFlash - address)
+      return false;
+    memcpy(out, &gFlash[address], length);
+    return true;
+  }
   explicit ReceiverHw(World& world) : world_(world) {}
   uint32_t NowMs() const { return world_.now; }
   bool RadioSend(const uint8_t* packet, uint8_t length) {
@@ -170,10 +199,11 @@ class ReceiverHw {
     done_ = done_ && !value;
     return value;
   }
-  bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) { return Take(world_.to_receiver, packet, capacity, length, world_.now); }
+  bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) {
+    return Take(world_.to_receiver, packet, capacity, length, world_.now);
+  }
   bool RestoreRx() { return true; }
   bool SyncStorage() { return true; }
-  void FactoryHeader(HeaderImage& out) const { out = gFactory; }
   void SoftwareReset() { reset_requested = true; }
   void WatchdogReset() { reset_requested = true; }
   void Log(const char*, uint32_t, uint32_t) {}
@@ -195,21 +225,27 @@ class BootHw {
     return true;
   }
   bool FlashErase(uint32_t address) {
-    if ((address < config::kAppStart) || (address + config::kPageSizeBytes > kFlashBytes)) {
+    if ((address < config::kAppStart) ||
+        (address + config::kPageSizeBytes > kFlashBytes)) {
       return false;
     }
     memset(&gFlash[address], 0xFF, config::kPageSizeBytes);
+    ++erases;
     return true;
   }
   bool FlashWrite(uint32_t address, const uint8_t* page) {
-    if ((address < config::kAppStart) || (address + config::kPageSizeBytes > kFlashBytes)) {
+    if ((address < config::kAppStart) ||
+        (address + config::kPageSizeBytes > kFlashBytes)) {
       return false;
     }
     memcpy(&gFlash[address], page, config::kPageSizeBytes);
+    if (interrupt_after_first_page) throw 1;
     return true;
   }
-  void FactoryHeader(HeaderImage& out) const { out = gFactory; }
-  void GoldenHeader(HeaderImage& out) const { out = gGolden; }
+  bool OpenStorage(const RawLayout&) {
+    ++storage_opens;
+    return storage_available;
+  }
   void JumpToApplication(uint32_t address) {
     jumped = true;
     jump_address = address;
@@ -217,7 +253,11 @@ class BootHw {
   void HoldForUpdi() { held = true; }
   void Log(const char*, uint32_t, uint32_t) {}
   bool jumped = false;
+  bool storage_available = true;
+  unsigned storage_opens = 0U;
   bool held = false;
+  bool interrupt_after_first_page = false;
+  uint32_t erases = 0U;
   uint32_t jump_address = 0U;
 };
 
@@ -225,31 +265,49 @@ void Provision(SdCard& sd) {
   e2e_eeprom::Reset();
   memset(gFlash, 0xFF, sizeof gFlash);
   memset(gSd, 0xFF, sizeof gSd);
-  for (uint32_t index = 0U; index < kImageBytes; ++index) {
-    gImage[index] = static_cast<uint8_t>((index * 31U) + 7U);
+  if (gFactoryBytes == 0U) {
+    for (uint32_t index = 0U; index < gImageBytes; ++index) {
+      gImage[index] = static_cast<uint8_t>((index * 31U) + 7U);
+    }
+    for (uint32_t index = 0U; index < 600U; ++index) {
+      gFactoryBin[index] = static_cast<uint8_t>(index ^ 0x5AU);
+    }
   }
-  uint8_t v1[600];
-  for (uint32_t index = 0U; index < sizeof v1; ++index) {
-    v1[index] = static_cast<uint8_t>(index ^ 0x5AU);
-  }
-  gFactory = MakeHeader(v1, sizeof v1, 1U, 1U);
-  memcpy(&gFlash[config::kAppStart], v1, sizeof v1);
+  const uint32_t factory_bytes = gFactoryBytes == 0U ? 600U : gFactoryBytes;
+  gFactory = MakeHeader(gFactoryBin, factory_bytes, 1U, 1U);
+  memcpy(&gFlash[config::kAppStart], gFactoryBin, factory_bytes);
   uint8_t golden[400];
   for (uint32_t index = 0U; index < sizeof golden; ++index) {
     golden[index] = static_cast<uint8_t>(index * 3U);
   }
-  gGolden = MakeHeader(golden, sizeof golden, 1U, 0U);
+  uint8_t key[kKeyBytes];
+  assert(DeriveGoldenKey(fota_test::kDeviceKey, config::kControlDevice,
+                         static_cast<uint8_t>(config::kControlKeyVersion),
+                         key) == FotaStatus::kOk);
+  gGolden = MakeHeader(golden, sizeof golden, 1U, 0U, key);
   uint8_t page[config::kPageSizeBytes];
   memset(page, 0xFF, sizeof page);
   memcpy(page, golden, sizeof golden);
   assert(sd.write(kGoldenBase, page, sizeof page));
+  e2e_eeprom::Select(kReceiverBank);
+  SlotStore initial;
+  const RawLayout layout{0U, config::kStorageGoldenLba, config::kStorageRawLba,
+                         gGolden};
+  assert(initial.Open(1U, 1U, &layout) == FotaStatus::kOk);
+  assert(initial.Finalize(gFactory, false) == FotaStatus::kOk);
+  BootHw hw;
+  BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(hw.jumped && !hw.held);
 }
 
 bool AppliedUpdateMatches() {
-  if (memcmp(&gFlash[config::kAppStart], gImage, kImageBytes) != 0) {
+  if (memcmp(&gFlash[config::kAppStart], gImage, gImageBytes) != 0) {
     return false;
   }
-  for (uint32_t index = kImageBytes; index < 1536U; ++index) {
+  for (uint32_t index = gImageBytes;
+       index < PageCount(gImageBytes) * config::kPageSizeBytes; ++index) {
     if (gFlash[config::kAppStart + index] != 0xFFU) {
       return false;
     }
@@ -257,9 +315,11 @@ bool AppliedUpdateMatches() {
   return true;
 }
 
-void RunTransfer(World& world, SenderRunner<SenderHw>& sender, ReceiverRunner<ReceiverHw, SdCard>& receiver, ReceiverHw& receiver_hw,
-                 unsigned long limit) {
-  for (unsigned long step = 0UL; (step < limit) && !receiver_hw.reset_requested; ++step) {
+void RunTransfer(World& world, SenderRunner<SenderHw>& sender,
+                 ReceiverRunner<ReceiverHw, SdCard>& receiver,
+                 ReceiverHw& receiver_hw, unsigned long limit) {
+  for (unsigned long step = 0UL; (step < limit) && !receiver_hw.reset_requested;
+       ++step) {
     world.now += 5U;
     e2e_eeprom::Select(kSenderBank);
     sender.Poll();
@@ -268,7 +328,8 @@ void RunTransfer(World& world, SenderRunner<SenderHw>& sender, ReceiverRunner<Re
   }
 }
 
-void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender) {
+void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
+                     bool interrupt_install = false) {
   SdCard sd;
   Provision(sd);
   World world;
@@ -285,47 +346,80 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender) {
   assert(sender.StartUpdate() == FotaStatus::kOk);
   RunTransfer(world, sender, receiver, receiver_hw, 200000UL);
   if (!receiver_hw.reset_requested) {
-    fprintf(stderr, "stalled: sender state=%u op=%u page=%u window=%u reason=%u ticket=%u | receiver state=%u phase=%u op=%u page=%u mask=%u pages_done=%u | to_rx=%u to_tx=%u\n",
-            static_cast<unsigned>(sender.context().state), static_cast<unsigned>(sender.context().operation),
-            sender.context().page, sender.context().window, static_cast<unsigned>(sender.context().reason), sender.context().ticket,
-            static_cast<unsigned>(receiver.context().state), static_cast<unsigned>(receiver.context().phase),
-            static_cast<unsigned>(receiver.context().operation), receiver.context().page, receiver.context().mask,
-            receiver.context().pages_done, world.delivered_to_receiver, world.delivered_to_sender);
+    fprintf(stderr,
+            "stalled: sender state=%u op=%u page=%u window=%u reason=%u "
+            "ticket=%u | receiver state=%u phase=%u op=%u page=%u mask=%u "
+            "pages_done=%u | to_rx=%u to_tx=%u\n",
+            static_cast<unsigned>(sender.context().state),
+            static_cast<unsigned>(sender.context().operation),
+            sender.context().page, sender.context().window,
+            static_cast<unsigned>(sender.context().reason),
+            sender.context().ticket,
+            static_cast<unsigned>(receiver.context().state),
+            static_cast<unsigned>(receiver.context().phase),
+            static_cast<unsigned>(receiver.context().operation),
+            receiver.context().page, receiver.context().mask,
+            receiver.context().pages_done, world.delivered_to_receiver,
+            world.delivered_to_sender);
   }
   assert(receiver_hw.reset_requested);
   assert(receiver.context().state == ReceiverState::kRebooting);
   assert(!sender.confirmed());
+  if (interrupt_install) {
+    BootHw interrupted_hw;
+    interrupted_hw.interrupt_after_first_page = true;
+    BootRunner<BootHw, SdCard> interrupted(interrupted_hw, sd, kStageBase,
+                                           kGoldenBase);
+    assert(interrupted.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+    try {
+      interrupted.Poll();
+      assert(false);
+    } catch (int cut) {
+      assert(cut == 1 && !interrupted_hw.jumped && !AppliedUpdateMatches());
+    }
+  }
   BootHw boot_hw;
   BootRunner<BootHw, SdCard> boot(boot_hw, sd, kStageBase, kGoldenBase);
   e2e_eeprom::Select(kReceiverBank);
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
-  assert(boot_hw.jumped && boot_hw.jump_address == config::kAppStart && !boot_hw.held);
+  assert(boot_hw.jumped && boot_hw.jump_address == config::kAppStart &&
+         !boot_hw.held);
   assert(boot.context().state == BootState::kStopped);
-  assert(AppliedUpdateMatches());
+  assert(AppliedUpdateMatches() != interrupt_install);
   ReceiverHw receiver_v2_hw(world);
-  ReceiverRunner<ReceiverHw, SdCard> receiver_v2(receiver_v2_hw, sd, kStageBase);
+  ReceiverRunner<ReceiverHw, SdCard> receiver_v2(receiver_v2_hw, sd,
+                                                 kStageBase);
   e2e_eeprom::Select(kReceiverBank);
   assert(receiver_v2.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
-  for (unsigned long step = 0UL; (step < 200000UL) && !sender.confirmed(); ++step) {
+  for (unsigned long step = 0UL;
+       (step < 200000UL) && !sender.confirmed() &&
+       (sender.context().state != SenderState::kError ||
+        sender.context().request_present);
+       ++step) {
     world.now += 5U;
     e2e_eeprom::Select(kSenderBank);
     sender.Poll();
     e2e_eeprom::Select(kReceiverBank);
     receiver_v2.Poll();
   }
-  assert(sender.confirmed());
-  assert(sender.context().state == SenderState::kIdle);
+  assert(sender.confirmed() != interrupt_install);
+  assert(sender.context().state ==
+         (interrupt_install ? SenderState::kError : SenderState::kIdle));
   SlotStore slots;
   Slot slot{};
   bool present = false;
   e2e_eeprom::Select(kReceiverBank);
-  assert(slots.Open(config::kControlDevice, static_cast<uint8_t>(config::kControlKeyVersion)) == FotaStatus::kOk);
+  assert(slots.Open(config::kControlDevice,
+                    static_cast<uint8_t>(config::kControlKeyVersion)) ==
+         FotaStatus::kOk);
   assert(slots.Load(slot, present) == FotaStatus::kOk && present);
-  assert(slot.kind == SlotKind::kActive && slot.reason == 0U && slot.report);
+  assert(slot.kind == SlotKind::kActive &&
+         slot.reason == (interrupt_install ? kStatusError : 0U) &&
+         slot.report != interrupt_install);
 }
 
-void TamperedStageIsRejectedAndGoldenRestored() {
+void TamperedStageHasSafeFallback(bool corrupt_active) {
   SdCard sd;
   Provision(sd);
   World world;
@@ -341,21 +435,169 @@ void TamperedStageIsRejectedAndGoldenRestored() {
   RunTransfer(world, sender, receiver, receiver_hw, 200000UL);
   assert(receiver_hw.reset_requested);
   gSd[kStageBase + 700U] = static_cast<uint8_t>(gSd[kStageBase + 700U] ^ 1U);
+  if (corrupt_active) gFlash[config::kAppStart] ^= 1U;
   BootHw boot_hw;
   BootRunner<BootHw, SdCard> boot(boot_hw, sd, kStageBase, kGoldenBase);
   e2e_eeprom::Select(kReceiverBank);
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
   assert(boot_hw.jumped);
+  assert(boot_hw.erases != 0U);
   assert(memcmp(&gFlash[config::kAppStart], gImage, 64U) != 0);
-  assert(gFlash[config::kAppStart + 0U] == 0x00U);
+  assert(gFlash[config::kAppStart] == 0x00U);
+  SlotStore store;
+  Slot slot{};
+  bool present = false;
+  assert(store.Open(1U, 1U) == FotaStatus::kOk);
+  assert(store.Load(slot, present) == FotaStatus::kOk && present);
+  assert(slot.kind == SlotKind::kInstall && slot.active_golden);
+  assert(slot.consumed == 1U && slot.reason == kStatusError);
+  if (corrupt_active) {
+    ReceiverHw recovered_hw(world);
+    ReceiverRunner<ReceiverHw, SdCard> recovered(recovered_hw, sd, kStageBase);
+    assert(recovered.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+    e2e_eeprom::Select(kSenderBank);
+    assert(sender.context().request_present);
+    for (unsigned long step = 0UL;
+         step < 20000UL && sender.context().request_present; ++step) {
+      world.now += 5U;
+      e2e_eeprom::Select(kSenderBank);
+      sender.Poll();
+      e2e_eeprom::Select(kReceiverBank);
+      recovered.Poll();
+    }
+    assert(sender.context().state == SenderState::kError &&
+           !sender.context().request_present);
+    e2e_eeprom::Select(kSenderBank);
+    SenderRunner<SenderHw> next(sender_hw);
+    assert(next.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+    assert(next.StartUpdate() == FotaStatus::kOk);
+    RunTransfer(world, next, recovered, recovered_hw, 200000UL);
+    assert(recovered_hw.reset_requested);
+    BootHw next_hw;
+    BootRunner<BootHw, SdCard> later(next_hw, sd, kStageBase, kGoldenBase);
+    assert(later.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+    later.Poll();
+    assert(next_hw.jumped && AppliedUpdateMatches());
+    assert(store.Load(slot, present) == FotaStatus::kOk && present &&
+           !slot.active_golden);
+    assert(slot.consumed == 2U);
+  }
+}
+
+uint32_t ReadImageFile(const char* path, uint8_t* data, size_t capacity) {
+  FILE* file = fopen(path, "rb");
+  assert(file != nullptr);
+  const size_t size = fread(data, 1U, capacity, file);
+  assert(size > 0U && fgetc(file) == EOF && !ferror(file));
+  assert(fclose(file) == 0);
+  return static_cast<uint32_t>(size);
+}
+
+void PowerCutDuringSecondStagedPageResumesCheckpoint() {
+  SdCard sd;
+  Provision(sd);
+  World world;
+  SenderHw tx_hw(world);
+  ReceiverHw rx_hw(world);
+  SenderRunner<SenderHw> sender(tx_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(rx_hw, sd, kStageBase);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  for (unsigned step = 0U; step < 10000U && receiver.context().pages_done == 0U;
+       ++step) {
+    RunTransfer(world, sender, receiver, rx_hw, 1UL);
+  }
+  assert(receiver.context().pages_done == 1U);
+  gSd[config::kPageSizeBytes] ^= 1U;
+  BootHw boot_hw;
+  BootRunner<BootHw, SdCard> boot(boot_hw, sd, kStageBase, kGoldenBase);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(boot_hw.jumped && boot_hw.erases == 0U);
+
+  World restarted;
+  ReceiverHw restarted_hw(restarted);
+  ReceiverRunner<ReceiverHw, SdCard> resumed(restarted_hw, sd, kStageBase);
+  assert(resumed.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  Deliver(restarted.to_receiver, world.start, config::kHeaderSize,
+          restarted.now);
+  resumed.Poll();
+  assert(resumed.context().session == 1U && resumed.context().pages_done == 1U);
+  uint8_t response[kMaxPacketBytes];
+  uint8_t length = 0U;
+  assert(Take(restarted.to_sender, response, sizeof response, length,
+              restarted.now + 1000U));
+  bool accepted = false;
+  uint16_t page = 0U;
+  assert(DecodeStartReply(response, length, world.start, sizeof world.start,
+                          accepted, page) == FotaStatus::kOk);
+  assert(accepted && page == 1U);
+}
+
+void GoldenSignedWithNormalKeyCannotErase() {
+  SdCard sd;
+  Provision(sd);
+  gGolden = MakeHeader(&gSd[kGoldenBase], 400U, 1U, 0U);
+  SlotStore slots;
+  assert(slots.Open(1U, 1U) == FotaStatus::kOk);
+  Slot slot{};
+  bool present = false;
+  assert(slots.Load(slot, present) == FotaStatus::kOk && present);
+  slot.raw_layout.golden_header = gGolden;
+  uint8_t payload[kSlotPayloadBytes];
+  assert(EncodeSlot(slot, 1U, 1U, payload) == FotaStatus::kOk);
+  Journal journal;
+  assert(journal.Configure(kSlotPayloadBytes, 3U) == FotaStatus::kOk);
+  assert(journal.Save(payload) == FotaStatus::kOk);
+  gFlash[config::kAppStart] ^= 1U;
+  BootHw hw;
+  BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(hw.held && !hw.jumped && hw.erases == 0U);
+}
+
+void ActiveFlashBootsWithoutSd() {
+  SdCard sd;
+  Provision(sd);
+  BootHw hw;
+  hw.storage_available = false;
+  BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(hw.jumped && !hw.held && hw.storage_opens == 0U && hw.erases == 0U);
+  gFlash[config::kAppStart] ^= 1U;
+  BootHw damaged;
+  damaged.storage_available = false;
+  BootRunner<BootHw, SdCard> recovery(damaged, sd, kStageBase, kGoldenBase);
+  assert(recovery.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  recovery.Poll();
+  assert(!damaged.jumped && damaged.held && damaged.erases == 0U);
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   FullUpdateCycle(0U, 0U);
   FullUpdateCycle(5U, 0U);
   FullUpdateCycle(0U, 4U);
-  TamperedStageIsRejectedAndGoldenRestored();
+  FullUpdateCycle(0U, 0U, true);
+  TamperedStageHasSafeFallback(false);
+  TamperedStageHasSafeFallback(true);
+  PowerCutDuringSecondStagedPageResumesCheckpoint();
+  GoldenSignedWithNormalKeyCannotErase();
+  ActiveFlashBootsWithoutSd();
+  if (argc == 4) {
+    gFactoryBytes = ReadImageFile(argv[1], gFactoryBin, sizeof gFactoryBin);
+    gImageBytes = ReadImageFile(argv[2], gImage, sizeof gImage);
+    assert(ReadImageFile(argv[3], gExpectedHeader, sizeof gExpectedHeader) ==
+           sizeof gExpectedHeader);
+    FullUpdateCycle(0U, 0U);
+    puts(
+        "PASS actual V1/V2 BINs, independent Python HMAC and exact installed "
+        "bytes");
+  }
   return 0;
 }

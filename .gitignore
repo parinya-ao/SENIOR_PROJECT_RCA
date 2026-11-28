@@ -683,7 +683,10 @@ tests/rf_stress_special/**/*.pyc
 # FOTA build products
 generated/fota_receiver_v2.bin
 generated/fota_v2_image.bin
-generated/fota_layout/
+generated/fota_layout/*
+!generated/fota_layout/app/
+!generated/fota_layout/boot/
+!tests/test_fota_*.py
 
 # FOTA sources, tests and tooling (new, tracked).
 !src/receiver/fota_*

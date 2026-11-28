@@ -55,9 +55,9 @@ class ReceiverHardwareTests(unittest.TestCase):
         )
 
     def test_validator_accepts_receiver_hardware_without_relaxing_gateway_spi(self) -> None:
-        from tools.config.validate_lora_ssot import validate
+        from tools.config.validate_lora_ssot import load, validate
 
-        config = tomllib.loads((ROOT / "config/lora_system.toml").read_text())
+        config = load(ROOT / "config/lora_system.toml")
         error = None
         try:
             validate(config)

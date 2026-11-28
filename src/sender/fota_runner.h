@@ -26,8 +26,10 @@ class SenderRunner {
     memcpy(device_key_, device_key, kKeyBytes);
     control_.device = config::kControlDevice;
     control_.key_version = static_cast<uint8_t>(config::kControlKeyVersion);
-    if ((DeriveControlKeys(device_key_, control_.device, control_.key_version, control_.keys) != FotaStatus::kOk) ||
-        (store_.Open(control_) != FotaStatus::kOk) || (SealImage() != FotaStatus::kOk)) {
+    if ((DeriveControlKeys(device_key_, control_.device, control_.key_version,
+                           control_.keys) != FotaStatus::kOk) ||
+        (store_.Open(control_) != FotaStatus::kOk) ||
+        (SealImage() != FotaStatus::kOk)) {
       return FotaStatus::kInvalidState;
     }
     context_ = MakeSenderContext(DefaultSenderLimits());
@@ -35,10 +37,14 @@ class SenderRunner {
   }
 
   [[nodiscard]] FotaStatus StartUpdate() {
+    if (context_.state != SenderState::kIdle || context_.request_present)
+      return FotaStatus::kInvalidState;
     SenderSnapshot snapshot{};
     if (store_.Load(snapshot) != FotaStatus::kOk) {
       return FotaStatus::kStorageFailure;
     }
+    if (snapshot.has_pending || snapshot.counter == UINT32_MAX)
+      return FotaStatus::kInvalidState;
     SenderEvent event{};
     event.kind = SenderEventKind::kStartUpdate;
     event.has_session = true;
@@ -86,8 +92,12 @@ class SenderRunner {
     if (!Transferable(size)) {
       return FotaStatus::kInvalidArgument;
     }
-    for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
-      const uint16_t length = static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes) ? (size - offset) : config::kChunkSizeBytes);
+    for (uint32_t offset = 0U; offset < size;
+         offset += config::kChunkSizeBytes) {
+      const uint16_t length =
+          static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes)
+                                    ? (size - offset)
+                                    : config::kChunkSizeBytes);
       if (!hw_.ReadImage(offset, chunk, length)) {
         return FotaStatus::kStorageFailure;
       }
@@ -95,12 +105,18 @@ class SenderRunner {
     }
     image_crc_ = iw::crc::crc32_finalize(crc);
     FirmwareHmac hmac;
-    if (hmac.Start(device_key_, hw_.FirmwareVersion(), size, image_crc_) != FotaStatus::kOk) {
+    if (hmac.Start(device_key_, hw_.FirmwareVersion(), size, image_crc_) !=
+        FotaStatus::kOk) {
       return FotaStatus::kInvalidArgument;
     }
-    for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
-      const uint16_t length = static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes) ? (size - offset) : config::kChunkSizeBytes);
-      if (!hw_.ReadImage(offset, chunk, length) || (hmac.Append(chunk, length) != FotaStatus::kOk)) {
+    for (uint32_t offset = 0U; offset < size;
+         offset += config::kChunkSizeBytes) {
+      const uint16_t length =
+          static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes)
+                                    ? (size - offset)
+                                    : config::kChunkSizeBytes);
+      if (!hw_.ReadImage(offset, chunk, length) ||
+          (hmac.Append(chunk, length) != FotaStatus::kOk)) {
         return FotaStatus::kStorageFailure;
       }
     }
@@ -125,7 +141,8 @@ class SenderRunner {
     event.session = snapshot.counter;
     event.size = snapshot.has_header ? hw_.ImageSize() : 0U;
     event.has_packet = snapshot.has_pending;
-    event.terminal = snapshot.has_result ? TerminalResult::kSuccess : TerminalResult::kNone;
+    event.terminal =
+        snapshot.has_result ? TerminalResult::kSuccess : TerminalResult::kNone;
     if (event.has_session) {
       BuildHeader(snapshot.counter);
     }
@@ -147,9 +164,11 @@ class SenderRunner {
   }
 
   void Drain() {
-    for (uint8_t pass = 0U; (pass < kSenderPassBound) && (queue_count_ != 0U); ++pass) {
+    for (uint8_t pass = 0U; (pass < kSenderPassBound) && (queue_count_ != 0U);
+         ++pass) {
       const SenderEvent event = queue_[queue_head_];
-      queue_head_ = static_cast<uint8_t>((queue_head_ + 1U) % kSenderQueueDepth);
+      queue_head_ =
+          static_cast<uint8_t>((queue_head_ + 1U) % kSenderQueueDepth);
       --queue_count_;
       ActionList actions{};
       if (StepSender(context_, event, actions) != FotaStatus::kOk) {
@@ -176,7 +195,8 @@ class SenderRunner {
     }
   }
 
-  void Transmit(const uint8_t* packet, uint8_t length, ActionKind op, uint32_t ticket) {
+  void Transmit(const uint8_t* packet, uint8_t length, ActionKind op,
+                uint32_t ticket) {
     timer_.kind = SenderTimerKind::kNone;
     tx_op_ = op;
     tx_ticket_ = ticket;
@@ -208,8 +228,10 @@ class SenderRunner {
       Arm(SenderTimerKind::kAck, config::kTimingAckWindowMs, action.ticket);
     } else if (kind == ActionKind::kSaveInstall) {
       SaveInstall(action.ticket);
-    } else if ((kind == ActionKind::kFirstInstall) || (kind == ActionKind::kPollInstall)) {
-      Transmit(install_, static_cast<uint8_t>(kInstallSize), kind, action.ticket);
+    } else if ((kind == ActionKind::kFirstInstall) ||
+               (kind == ActionKind::kPollInstall)) {
+      Transmit(install_, static_cast<uint8_t>(kInstallSize), kind,
+               action.ticket);
     } else if (kind == ActionKind::kSaveResult) {
       SaveResult(action.ticket);
     } else if (kind == ActionKind::kRetryExhausted) {
@@ -229,13 +251,18 @@ class SenderRunner {
     DataPacket data{};
     const uint32_t size = hw_.ImageSize();
     const uint32_t offset = action.arg0 * config::kChunkSizeBytes;
-    const uint32_t used = (offset >= size) ? 0U : (((size - offset) < config::kChunkSizeBytes) ? (size - offset) : config::kChunkSizeBytes);
+    const uint32_t used = (offset >= size)
+                              ? 0U
+                              : (((size - offset) < config::kChunkSizeBytes)
+                                     ? (size - offset)
+                                     : config::kChunkSizeBytes);
     data.session_id = context_.session;
     data.fragment_index = static_cast<uint16_t>(action.arg0);
     data.payload_len = static_cast<uint8_t>(config::kChunkSizeBytes);
     memset(data.payload, kErasedByte, sizeof data.payload);
     uint8_t packet[config::kDataSize];
-    if (((used != 0U) && !hw_.ReadImage(offset, data.payload, static_cast<uint16_t>(used))) ||
+    if (((used != 0U) &&
+         !hw_.ReadImage(offset, data.payload, static_cast<uint16_t>(used))) ||
         (EncodeData(data, packet, sizeof packet) != FotaStatus::kOk)) {
       Enqueue(Make(SenderEventKind::kPageSent, action.ticket));
       return;
@@ -250,7 +277,8 @@ class SenderRunner {
     memcpy(snapshot.header, header_bytes_, config::kHeaderSize);
     snapshot.has_pending = true;
     SenderEvent event = Make(SenderEventKind::kInstallSaved, ticket);
-    const bool built = EncodeInstallRequest(control_, header_, install_, sizeof install_) == FotaStatus::kOk;
+    const bool built = EncodeInstallRequest(control_, header_, install_,
+                                            sizeof install_) == FotaStatus::kOk;
     memcpy(snapshot.pending, install_, kInstallSize);
     event.has_packet = built;
     event.deadline = event.now + config::kTimingResultMs;
@@ -268,7 +296,8 @@ class SenderRunner {
     snapshot.has_result = true;
     memcpy(snapshot.result, status_, kStatusSize);
     SenderEvent event = Make(SenderEventKind::kResultSaved, ticket);
-    event.terminal = status_success_ ? TerminalResult::kSuccess : TerminalResult::kError;
+    event.terminal =
+        status_success_ ? TerminalResult::kSuccess : TerminalResult::kError;
     if (store_.Save(snapshot) != FotaStatus::kOk) {
       event.kind = SenderEventKind::kResultSaveFailed;
     }
@@ -297,18 +326,22 @@ class SenderRunner {
     if (kind == PacketKind::kStartReply) {
       bool accepted = false;
       uint16_t page = kNoPage;
-      if (DecodeStartReply(packet, length, header_bytes_, config::kHeaderSize, accepted, page) != FotaStatus::kOk) {
+      if (DecodeStartReply(packet, length, header_bytes_, config::kHeaderSize,
+                           accepted, page) != FotaStatus::kOk) {
         return;
       }
-      event.kind = accepted ? SenderEventKind::kStartAck : SenderEventKind::kStartNack;
+      event.kind =
+          accepted ? SenderEventKind::kStartAck : SenderEventKind::kStartNack;
       event.page = accepted ? static_cast<int32_t>(page) : -1;
     } else if (kind == PacketKind::kFeedback) {
       FeedbackPacket feedback{};
       if ((DecodeFeedback(packet, length, feedback) != FotaStatus::kOk) ||
-          (feedback.window_index >= (PageCount(hw_.ImageSize()) * kWindowsPerPage))) {
+          (feedback.window_index >=
+           (PageCount(hw_.ImageSize()) * kWindowsPerPage))) {
         return;
       }
-      event.kind = (feedback.missing_bitmap == 0U) ? SenderEventKind::kPageAck : SenderEventKind::kPageNack;
+      event.kind = (feedback.missing_bitmap == 0U) ? SenderEventKind::kPageAck
+                                                   : SenderEventKind::kPageNack;
       event.session = feedback.session_id;
       event.page = feedback.window_index;
       event.mask = feedback.missing_bitmap;
@@ -321,7 +354,8 @@ class SenderRunner {
     } else {
       return;
     }
-    if (event.kind != SenderEventKind::kPageAck && event.kind != SenderEventKind::kPageNack) {
+    if (event.kind != SenderEventKind::kPageAck &&
+        event.kind != SenderEventKind::kPageNack) {
       event.has_session = true;
       event.session = context_.session;
     }
@@ -330,25 +364,30 @@ class SenderRunner {
 
   bool OnStatus(const uint8_t* packet, uint8_t length, SenderEvent& event) {
     StatusReport report{};
-    if (VerifyStatus(control_, header_, packet, length, report) != FotaStatus::kOk) {
+    if (VerifyStatus(control_, header_, packet, length, report) !=
+        FotaStatus::kOk) {
       return false;
     }
     event.ok = true;
     event.has_packet = true;
     if (report.phase == StatusPhase::kInstall) {
-      event.kind = report.success ? SenderEventKind::kStatusSuccess : SenderEventKind::kStatusError;
+      event.kind = report.success ? SenderEventKind::kStatusSuccess
+                                  : SenderEventKind::kStatusError;
       memcpy(status_, packet, kStatusSize);
       status_success_ = report.success;
     } else {
       event.kind = SenderEventKind::kStatusError;
-      event.page = (report.page == kNoPage) ? static_cast<int32_t>(context_.page) : static_cast<int32_t>(report.page);
+      event.page = (report.page == kNoPage)
+                       ? static_cast<int32_t>(context_.page)
+                       : static_cast<int32_t>(report.page);
       event.has_packet = false;
     }
     return true;
   }
 
   void OnTimers(uint32_t now) {
-    if ((timer_.kind != SenderTimerKind::kNone) && TimeAtOrAfter(now, timer_.deadline)) {
+    if ((timer_.kind != SenderTimerKind::kNone) &&
+        TimeAtOrAfter(now, timer_.deadline)) {
       const SenderTimerKind kind = timer_.kind;
       timer_.kind = SenderTimerKind::kNone;
       SenderEvent event = Make(SenderEventKind::kAckTimeout, timer_.ticket);
@@ -359,7 +398,8 @@ class SenderRunner {
       }
       Enqueue(event);
     }
-    const bool awaiting = ((context_.state == SenderState::kRequestInstall) || (context_.state == SenderState::kWaitResult)) &&
+    const bool awaiting = ((context_.state == SenderState::kRequestInstall) ||
+                           (context_.state == SenderState::kWaitResult)) &&
                           context_.request_present;
     if (awaiting && TimeAtOrAfter(now, context_.deadline)) {
       Enqueue(Make(SenderEventKind::kResultTimeout, kNoTicket));

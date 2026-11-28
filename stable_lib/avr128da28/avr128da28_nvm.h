@@ -25,6 +25,11 @@
 
 namespace iw::avr128da28 {
 
+[[nodiscard]] BOOT_SECTION NvmResult
+EraseApplicationPage(FlashAddress address) noexcept;
+[[nodiscard]] BOOT_SECTION NvmResult
+ProgramApplicationPage(FlashAddress address, const uint8_t* data) noexcept;
+
 // Compares one APPCODE page and erases/programs it only when bytes differ.
 [[nodiscard]] BOOT_SECTION __attribute__((noinline)) NvmResult
 ProgramPageIfChanged(FlashAddress page_address,

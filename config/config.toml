@@ -1,3 +1,6 @@
+# GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/config.toml
+# Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
+# Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
 [protocol]
 # Version encoded in HEADER packets and accepted by the schema validators.
 version = 1
@@ -6,7 +9,6 @@ chunk_size = 128
 # Choose 1 for Stop-and-Wait ARQ or 4 for Selective ARQ on both endpoints.
 window_size = 1
 endianness = "little"
-page_size = 512
 
 [protocol.packet_ids]
 header = 1
@@ -91,8 +93,8 @@ reset_time_ms = 2000
 
 [fota.bootloader]
 install_retries = 2
-app_start = 0x4000
-app_end = 0x20000
+boot_pages = 48
+code_pages = 0
 
 [fota.timing]
 data_airtime_ms = 240
@@ -111,8 +113,39 @@ device = 1
 key_version = 1
 
 [fota.image]
-flash_address = 0x10000
+flash_address = 0xC800
 
 [fota.storage]
-stage_base_offset = 0
-golden_base_offset = 0
+sector_bytes = 512
+raw_partition_type = 0xDA
+
+[fota.application]
+slow_interval_ms = 2000
+fast_interval_ms = 200
+
+[hardware]
+flash_bytes = 131072
+flash_page_bytes = 512
+eeprom_bytes = 512
+
+[radio]
+frequency_hz = 915000000
+spreading_factor = 7
+bandwidth_hz = 125000
+coding_rate = "4/5"
+preamble_symbols = 8
+sync_word = 0x12
+crc_enabled = true
+implicit_header = false
+invert_iq = false
+tx_power_dbm = 2
+
+[eeprom]
+journal_slots = 2
+format_version = 3
+commit_marker = 0xA5
+
+[sd]
+fixture_sectors = 131072
+fat_start_lba = 2048
+fat_sectors = 126976

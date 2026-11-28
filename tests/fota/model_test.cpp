@@ -1,6 +1,6 @@
-#include <assert.h>
-
 #include "shared/fota/model.h"
+
+#include <assert.h>
 
 namespace {
 using fota::FotaStatus;
@@ -10,31 +10,38 @@ void PageCountBoundaries() {
   assert(fota::PageCount(1U) == 1U);
   assert(fota::PageCount(kPageSizeBytes) == 1U);
   assert(fota::PageCount(kPageSizeBytes + 1U) == 2U);
-  assert(fota::PageCount(0x1C000U) == 224U);
+  assert(fota::PageCount(0x1A000U) == 208U);
   assert(fota::PageCount(0xFFFFFFFFU) == 8388608U);
 }
 
 void TransferableBoundaries() {
   assert(!fota::Transferable(0U));
   assert(fota::Transferable(1U));
-  assert(fota::Transferable(0x1C000U));
-  assert(!fota::Transferable(0x1C001U));
+  assert(fota::Transferable(0x1A000U));
+  assert(!fota::Transferable(0x1A001U));
 }
 
 void PageAddressRules() {
   uint32_t address = 0U;
-  assert(fota::PageAddress(0x4000U, 224U, 0U, address) == FotaStatus::kOk);
-  assert(address == 0x4000U);
-  assert(fota::PageAddress(0x4000U, 224U, 223U, address) == FotaStatus::kOk);
+  assert(fota::PageAddress(0x6000U, 208U, 0U, address) == FotaStatus::kOk);
+  assert(address == 0x6000U);
+  assert(fota::PageAddress(0x6000U, 208U, 207U, address) == FotaStatus::kOk);
   assert(address == 0x1FE00U);
-  assert(fota::PageAddress(0x4000U, 224U, 224U, address) == FotaStatus::kUnsafeMemoryRange);
-  assert(fota::PageAddress(0x4000U, 225U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
-  assert(fota::PageAddress(0x4000U, 0U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
-  assert(fota::PageAddress(0x4001U, 10U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
-  assert(fota::PageAddress(0x3E00U, 10U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
-  assert(fota::PageAddress(0x20000U, 1U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x6000U, 208U, 208U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x6000U, 209U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x6000U, 0U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x6001U, 10U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x5E00U, 10U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x20000U, 1U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
   assert(fota::PageAddress(0x1FE00U, 1U, 0U, address) == FotaStatus::kOk);
-  assert(fota::PageAddress(0x1FE00U, 2U, 0U, address) == FotaStatus::kUnsafeMemoryRange);
+  assert(fota::PageAddress(0x1FE00U, 2U, 0U, address) ==
+         FotaStatus::kUnsafeMemoryRange);
 }
 
 void WindowMasks() {
@@ -75,9 +82,7 @@ void ActionListIsBounded() {
   assert(list.count == 0U);
 }
 
-void RetryLimitsFitUint8() {
-  assert(fota::kMaxRetryLimit == 255U);
-}
+void RetryLimitsFitUint8() { assert(fota::kMaxRetryLimit == 255U); }
 }  // namespace
 
 int main() {

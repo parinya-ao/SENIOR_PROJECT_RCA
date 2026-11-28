@@ -187,6 +187,7 @@ class Radio915ValidationTests(unittest.TestCase):
             (root / "config/current_hardware.toml").write_bytes(
                 (ROOT / "config/current_hardware.toml").read_bytes()
             )
+            (root / "config/config.toml").write_bytes((ROOT / "config/config.toml").read_bytes())
             (root / "config/lora_system.toml").write_text(
                 (ROOT / "config/lora_system.toml").read_text()
             )

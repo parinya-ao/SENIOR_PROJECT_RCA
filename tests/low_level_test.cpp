@@ -57,6 +57,17 @@ void CheckPageFlow() {
   assert(ProgramPageFlow<Layout>(4, other, read, erase, program) ==
          NvmResult::kVerifyFailed);
   assert(erase_count == 2);
+  assert(iw::avr128da28::EraseApplicationPageFlow<Layout>(0, read, erase) ==
+         NvmResult::kProtectedRegion);
+  assert(iw::avr128da28::EraseApplicationPageFlow<Layout>(4, read, erase) ==
+         NvmResult::kOk);
+  assert(memory[4] == 0xff && erase_count == 3);
+  fail_program = false;
+  assert(iw::avr128da28::ProgramApplicationPageFlow<Layout>(
+             4, other, read, program) == NvmResult::kOk);
+  assert(erase_count == 3 && memcmp(memory + 4, other, sizeof other) == 0);
+  assert(iw::avr128da28::ProgramApplicationPageFlow<Layout>(
+             4, replacement, read, program) == NvmResult::kVerifyFailed);
 }
 
 void CheckCrc() {

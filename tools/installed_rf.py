@@ -91,8 +91,8 @@ class Capture:
             self.lines.append(line)
             self.line_segments.append((role, generation, line))
 
-    def connect(self, role: str, *, after_rf: bool = False) -> None:
-        """Open a new capture segment without explicitly resetting the target."""
+    def connect(self, role: str, *, after_rf: bool = False, reset: bool = False) -> None:
+        """Open a capture segment, optionally performing an authorized reset."""
         self.close(role)
         self.generations[role] += 1
         generation = self.generations[role]
@@ -101,7 +101,7 @@ class Capture:
         if after_rf:
             self.after_rf.add((role, generation))
         self.monitors[role] = rf.start_rf_monitor(
-            self.proof, label, self.ports[role], self.incoming
+            self.proof, label, self.ports[role], self.incoming, **({"reset": True} if reset else {})
         )
         self.record(role, "capture_open", label, generation)
 
