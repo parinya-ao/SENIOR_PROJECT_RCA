@@ -1,140 +1,35 @@
-# AVR128DA28 LoRa firmware
+# AVR128DA28 FOTA over LoRa
 
-Gateway sends DATA; Tracker receives it and returns ACK. The existing SSOT wire
-format carries exactly 11 application bytes (`hello world`) and ACK type `0x03`.
-The separate ARQ diagnostic protocol retains its own existing framing and values.
+A Sender transfers a firmware image over LoRa to a Receiver, which stages it on an SD card,
+verifies it with HMAC and installs it from a bootloader. Both roles run on the AVR128DA28
+with an RFM95W/SX127x radio. One Stop-and-Wait protocol, one bootloader, three PlatformIO
+environments: `sender`, `receiver`, `receiver_boot`.
 
-The handwritten application implementations are C++17. Existing Arduino entry
-points, RadioLib integration, fixed-capacity buffers and caller-owned protocol
-state remain in place. Start with the [source map](src/README.md), the
-[hardware pin audit](PIN_MAPPING_AUDIT.md), and the
-[ACK/NACK protocol and test guide](docs/testing/LORA_ACK_NACK.md). Historical
-source ownership evidence is in [Source Ownership V2](docs/refactoring/SOURCE_OWNERSHIP_V2.md).
-The [flat architecture and migration results](docs/migration/FLAT_ARCHITECTURE.md),
-[historical regression matrix](docs/testing/REGRESSION_MATRIX.md),
-[real-radio evidence](docs/testing/REAL_RADIO_EVIDENCE.md), and
-[deletion audit](docs/migration/DELETION_AUDIT.md) are separate focused references.
+Start with [FOTA architecture](docs/FOTA_ARCHITECTURE.md), the [source map](src/README.md)
+and the [final verification report](docs/verification/final-report.md). Project rules for
+agents are in [AGENTS.md](AGENTS.md).
 
-## Build
+## Tasks
 
-The verified setup uses PlatformIO Core 6.2.0, the `atmelmegaavr` platform,
-Arduino DxCore 1.6.2, and AVR GCC 7.3.0. PlatformIO selects `AVR128DA28`, a 24 MHz
-clock, and `gnu++17`. RadioLib 7.1.2 and Time 1.6.1 are declared in
-`platformio.ini`. This AVR toolchain lacks the C++ standard-library headers;
-firmware uses the available `<stdint.h>` and `<stddef.h>` without adding an STL.
+Everything runs through `mise`; versions are pinned in `mise.toml`.
 
-```sh
-pio run
-pio run -e sender_arq -e receiver_arq
-pio project config
-```
+| Task | Does |
+|---|---|
+| `mise run generate` | Write `generated/` from `config/` (`-- --check` only verifies) |
+| `mise run build` | Build Golden, Receiver v1..N, Sender images and the bootloader |
+| `mise run lint` | Ruff, ruff format, mypy --strict, clang-format, tach and static analysis |
+| `mise run test` | Host C++ tests (ASan/UBSan) and pytest |
+| `mise run check` | Whole offline gate, writes `artifacts/quality/report.json` |
+| `mise run debug sender\|receiver` | Read-only UPDI serial monitor |
 
-The default targets are `sender` and `receiver`. Other role targets are
-`sender_hello`, `sender_hello_spi`, `sender_hello_5dbm`, `receiver_5dbm`,
-`receiver_spi`, `sender_mvp`, `receiver_mvp`, `sender_arq`, `receiver_arq`,
-`sender_arq_test`, `receiver_arq_test`, `sender_arq_radio_only`,
-`receiver_arq_radio_only`, `sender_reverse_raw`, `receiver_reverse_raw`,
-`sender_arq_radio_only_reverse`, and `receiver_arq_radio_only_reverse`.
-The existing `debug` and `release` sections are roleless templates; invoking them
-as standalone targets fails the role check.
+## Safety
 
-Builds validate generated hardware configuration without rewriting it. They update
-only source provenance manifests and the build-directory identity header. Stale
-protected configuration stops the build. The portable protocol, command and diagnostic modules compile with
-`-Wall -Wextra -Wshadow -Wconversion -Wsign-conversion`, without `-w` or
-`-fpermissive`; vendor compiler options remain unchanged.
+Nothing here flashes, changes fuses, writes EEPROM or USERROW, provisions keys, formats SD
+cards or transmits RF without explicit authorization. `upload_command` is refused in
+`platformio.ini`. Hardware-in-the-loop runs go through `python -m tools fota hil` with an
+approval digest and identity checks.
 
-[lora_system.toml](config/lora_system.toml) defines the protocol and linked
-Flash range. [radio_915.toml](config/radio_915.toml) owns the radio PHY and pin
-routes. [current_hardware.toml](config/current_hardware.toml) records the
-reviewed bench pair and fuse readbacks. The generator verifies the build fuse
-settings against that enrollment and emits PlatformIO's adapter locators.
-Verify the live MCU serial before associating a connected adapter with a role.
+## Configuration
 
-```sh
-uv run --locked python tools/config/generate_lora_config.py --prepare-build
-uv run --locked python tools/config/generate_lora_config.py --check
-```
-
-## Application configuration
-
-Pins, PHY, wire constants and application image bounds retain their existing SSOT.
-Edit `config/application.toml` for diagnostic payloads, log/command capacities,
-startup delays, raw-test timing and gateway resource policy, then run:
-
-```sh
-python tools/config/application_config.py
-```
-
-Only `include/application_config.h` is regenerated by this command. Builds reject
-stale policy. Host diagnostic commands and validators read the same TOML, so payload
-changes reach both firmware and capture checks. Radio-only diagnostics remain
-restricted to one physical attempt; result buffers must have power-of-two capacity.
-No upload runs automatically. Rebuild after configuration changes.
-
-## Host tests
-
-Use the existing Python environment (`uv sync --locked` if it needs setup), then:
-
-```sh
-uv run --no-sync python -m unittest discover -s tests -v
-uv run --no-sync python -m unittest discover -s tests -p test_ssot_protocol.py -v
-uv run --no-sync python -m unittest discover -s tests -p test_arq.py -v
-```
-
-Host checks require GCC/G++ and Clang; some tests also build firmware with
-PlatformIO. Run the full suite after builds finish, because its dependency
-snapshot must not race PlatformIO lock-file creation/removal. Native protocol
-tests compare exact bytes, boundaries, rollover and state transitions; adapter
-tests replace physical MCU/radio I/O and do not prove an RF link.
-
-## FOTA
-
-[config/config.toml](config/config.toml) owns the FOTA Flash layout, raw SD
-partition, wire protocol and application timing. The AVR128DA28 geometry comes
-from [lora_system.toml](config/lora_system.toml). The FOTA build publishes
-verified Tracker V1, V2 and Golden images, Gateway and BOOT images, and their
-manifest under `artifacts/fota/`.
-
-```sh
-mise run test:fota
-mise run build:fota
-mise run test:fota:all
-mise run test:fota:hil
-```
-
-`test:fota:all` builds all ten campaigns and runs offline validation. The HIL
-command defaults to dry-run. One-time provisioning and the campaign sequence
-use separately authorized plans tied to the enrolled MCU serials, exact image
-hashes and write ranges. See the [Tracker BOOT guide](src/receiver/bootloader/README.md).
-
-## Static analysis and formatting
-
-```sh
-pio check -e sender_arq -f '+<src/sender/appcode/main.cpp>' -f '+<src/shared/arq>' \
-  -f '-<src/shared/arq/receiver.cpp>' -f '-<src/shared/arq/receiver_app.cpp>' \
-  --flags 'cppcheck: --enable=warning,performance,portability --std=c++17 -ULORA_APP_GATEWAY' \
-  --fail-on-defect high
-bash scripts/quality/check_cpp.sh
-```
-
-The Cppcheck selector follows the sender ARQ build. PlatformIO's default
-selector scans both physical roles, and its Cppcheck adapter needs the
-inherited Gateway application define explicitly removed.
-
-The checked-in Clang configuration uses Google formatting and focused correctness
-checks. It preserves existing native enum layout and positional APIs. The
-historical C++ quality baseline is in
-[docs/refactoring/BASELINE.md](docs/refactoring/BASELINE.md). Current ACK/NACK
-validation evidence is in [docs/testing/LORA_ACK_NACK.md](docs/testing/LORA_ACK_NACK.md).
-
-## Preserved boundaries
-
-The generated board implementation and the UPDI UART adapter compile as C++
-and expose C linkage. The boot handoff still uses assembly with a compile-time
-C contract. Third-party notices are retained with their sources.
-
-No migration command uploads firmware or changes fuses, EEPROM, boot Flash, pin
-maps or PHY settings. Physical startup, SPI/RF behavior, runtime stack/heap usage,
-interrupt latency and prolonged hardware operation remain unverified until an
-explicitly authorized hardware validation.
+`config/config.toml` and `config/constraint.toml` are generated exports from the upstream
+reference at `../POC_protocol_FOTA`. Change them there and re-export; never edit them here.
