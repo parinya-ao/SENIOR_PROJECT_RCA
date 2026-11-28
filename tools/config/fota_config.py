@@ -15,6 +15,8 @@ FUSE_MAX = 0xFF
 BOOTLOADER = "bootloader"
 SD_SECTOR_BYTES = 512
 MAX_VERSION = 0xFFFFFFFF
+MAX_UINT8 = 0xFF
+EXPORT_LINES = 3
 CODING_RATE = "coding_rate"
 WIDTHS = {"uint8": 1, "uint16": 2, "uint32": 4}
 CPP_TYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}
@@ -83,10 +85,12 @@ def _geometry(config: dict[str, Any]) -> dict[str, int]:
     )
     if not 0 < chunk <= MAX_PAYLOAD_LENGTH or page % chunk or window not in (1, page // chunk):
         raise ValueError("invalid chunk, page or window geometry")
+    tag = next(f for f in protocol["layouts"]["header"] if f["name"] == "image_hmac_sha256")
     return {
         "chunk_size": chunk,
         "feedback_bitmap_size": (window + 7) // 8,
         "fragments_per_page": page // chunk,
+        "hmac_tag_size": _width(tag["type"], {}),
     }
 
 
@@ -98,8 +102,9 @@ def _scalars(lines: list[str], config: dict[str, Any], sizes: dict[str, int]) ->
     lines.append("inline constexpr uint16_t kPageSizeBytes = kFlashPageBytes;")
     _emit(lines, "FragmentsPerPage", sizes["fragments_per_page"], "uint16_t")
     _emit(lines, "FeedbackBitmapSize", sizes["feedback_bitmap_size"], "uint16_t")
-    _emit(lines, "FeedbackWindowFlag", 0x8000, "uint16_t")
-    _emit(lines, "HmacTagSize", 32, "uint16_t")
+    _emit(lines, "HmacTagSize", sizes["hmac_tag_size"], "uint16_t")
+    for key, value in protocol["codes"].items():
+        _emit(lines, _name(key), value, "uint8_t" if value <= MAX_UINT8 else "uint16_t")
     for key, value in protocol["packet_ids"].items():
         _emit(lines, f"{_name(key)}PacketType", value, "uint8_t")
     _crc(lines, "Crc16", protocol["crc16"], "uint16_t")
@@ -141,6 +146,8 @@ def render(config: dict[str, Any]) -> str:
     layouts = config["protocol"]["layouts"]
     for layout, fields in layouts.items():
         length = _layout(lines, layout, fields, sizes)
+        if layout == "header":
+            sizes["header_size"] = length
         if layout in ("data", "feedback"):
             airtime_ms = _airtime_ms(length + 4, config["radio"])
             if airtime_ms > config["fota"]["timing"][f"{layout}_airtime_ms"]:
@@ -161,24 +168,39 @@ def render(config: dict[str, Any]) -> str:
     )
 
 
-def load(path: Path) -> dict[str, Any]:
-    """Read the canonical TOML and derive byte ranges from the MCU geometry."""
-    exported = path.read_bytes()
-    marker = b"# Source SHA256: "
-    if marker not in exported:
+def _export_body(path: Path) -> tuple[bytes, bytes]:
+    """Return the canonical bytes and fingerprint carried by one exported file."""
+    marker = b"# Source SHA256"
+    lines = path.read_bytes().split(b"\n", 3)
+    if len(lines) != EXPORT_LINES + 1 or not lines[2].startswith(marker):
         raise ValueError("FOTA configuration must be exported from Simulation")
-    _, source = exported.split(marker, 1)
-    fingerprint, source = source.split(b"\n", 1)
-    if hashlib.sha256(source).hexdigest().encode() != fingerprint:
+    return lines[3], lines[2].split(b": ", 1)[1]
+
+
+def load(path: Path) -> dict[str, Any]:
+    """Read both exported canonical files and derive byte ranges from the MCU geometry."""
+    constraint_path = path.with_name("constraint.toml")
+    config_bytes, fingerprint = _export_body(path)
+    constraint_bytes, other = _export_body(constraint_path)
+    if (
+        fingerprint != other
+        or hashlib.sha256(config_bytes + constraint_bytes).hexdigest().encode() != fingerprint
+    ):
         raise ValueError("edited FOTA export; regenerate from Simulation")
-    with path.open("rb") as stream:
-        config = tomllib.load(stream)
+    config = tomllib.loads(config_bytes.decode())
+    constraint = tomllib.loads(constraint_bytes.decode())
     config["source_sha256"] = fingerprint.decode("ascii")
-    with (ROOT / "config/lora_system.toml").open("rb") as stream:
-        system = tomllib.load(stream)
-    profile = config["hardware"]
-    flash, page = profile["flash_bytes"], profile["flash_page_bytes"]
+    page = constraint["flash"]["page_bytes"]
+    flash = constraint["flash"]["bytes"]
+    receiver, gateway = constraint["roles"]["receiver"], constraint["roles"]["gateway"]
+    config["hardware"] = {
+        "flash_bytes": flash,
+        "flash_page_bytes": page,
+        "eeprom_bytes": constraint["eeprom"]["bytes"],
+    }
+    config["radio"] = constraint["radio"]
     boot = config["fota"]["bootloader"]
+    boot.update(boot_pages=receiver["boot_pages"], code_pages=receiver["code_pages"])
     boot_bytes = boot["boot_pages"] * page
     if (
         not 0 < boot["boot_pages"] <= FUSE_MAX
@@ -188,11 +210,12 @@ def load(path: Path) -> dict[str, Any]:
         msg = "invalid FOTA BOOT or APPCODE geometry"
         raise ValueError(msg)
     boot.update(app_start=boot_bytes, app_end=flash)
+    config["fota"]["image"] = {"flash_address": gateway["embedded_image_address"]}
     config["flash"] = {
         "page_bytes": page,
-        "gateway_end": system["sender_board"]["image_end_exclusive"],
+        "gateway_end": gateway["embedded_image_end_exclusive"],
     }
-    storage = config["fota"]["storage"]
+    storage = config["fota"]["storage"] = dict(constraint["sd"])
     sector = storage["sector_bytes"]
     if (
         sector != SD_SECTOR_BYTES

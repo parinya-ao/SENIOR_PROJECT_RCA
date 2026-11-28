@@ -1,6 +1,6 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/config/fota_config.py
-// Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
+// Source SHA256: 39aaf4e555fd3daaaba103bee100b1ab29c6bd2377fc2ec595a4eb39ba1630e2
 #ifndef FOTA_PROTOCOL_CONSTANTS_H_
 #define FOTA_PROTOCOL_CONSTANTS_H_
 
@@ -15,11 +15,26 @@ inline constexpr uint16_t kWindowSize = 1U;
 inline constexpr uint16_t kPageSizeBytes = kFlashPageBytes;
 inline constexpr uint16_t kFragmentsPerPage = 4U;
 inline constexpr uint16_t kFeedbackBitmapSize = 1U;
-inline constexpr uint16_t kFeedbackWindowFlag = 32768U;
 inline constexpr uint16_t kHmacTagSize = 32U;
+inline constexpr uint8_t kStartReplyVersion = 1U;
+inline constexpr uint8_t kStartAck = 1U;
+inline constexpr uint8_t kStartNack = 2U;
+inline constexpr uint8_t kStatusOk = 1U;
+inline constexpr uint8_t kStatusError = 2U;
+inline constexpr uint8_t kPhaseNegotiation = 1U;
+inline constexpr uint8_t kPhasePage = 2U;
+inline constexpr uint8_t kPhaseInstall = 3U;
+inline constexpr uint8_t kReasonNone = 0U;
+inline constexpr uint8_t kReasonRejected = 1U;
+inline constexpr uint8_t kReasonInstallFailed = 2U;
+inline constexpr uint16_t kNoPage = 65535U;
+inline constexpr uint16_t kFeedbackWindowFlag = 32768U;
 inline constexpr uint8_t kHeaderPacketType = 1U;
 inline constexpr uint8_t kDataPacketType = 2U;
 inline constexpr uint8_t kFeedbackPacketType = 3U;
+inline constexpr uint8_t kStartReplyPacketType = 240U;
+inline constexpr uint8_t kInstallPacketType = 1U;
+inline constexpr uint8_t kStatusPacketType = 2U;
 inline constexpr uint16_t kCrc16Polynomial = 4129U;
 inline constexpr uint16_t kCrc16Initial = 65535U;
 inline constexpr uint16_t kCrc16XorOutput = 0U;
@@ -54,6 +69,41 @@ inline constexpr uint16_t kFeedbackWindowIndexOffset = 5U;
 inline constexpr uint16_t kFeedbackMissingBitmapOffset = 7U;
 inline constexpr uint16_t kFeedbackCrcCoveredSize = 8U;
 inline constexpr uint16_t kFeedbackSize = 10U;
+inline constexpr uint16_t kStartReplyPacketTypeOffset = 0U;
+inline constexpr uint16_t kStartReplyProtocolVersionOffset = 1U;
+inline constexpr uint16_t kStartReplyKindOffset = 2U;
+inline constexpr uint16_t kStartReplyPageOffset = 3U;
+inline constexpr uint16_t kStartReplyRequestOffset = 5U;
+inline constexpr uint16_t kStartReplyCrcCoveredSize = 57U;
+inline constexpr uint16_t kStartReplySize = 59U;
+inline constexpr uint16_t kInstallPacketTypeOffset = 0U;
+inline constexpr uint16_t kInstallPurposeOffset = 1U;
+inline constexpr uint16_t kInstallProtocolVersionOffset = 2U;
+inline constexpr uint16_t kInstallDeviceOffset = 3U;
+inline constexpr uint16_t kInstallKeyVersionOffset = 7U;
+inline constexpr uint16_t kInstallSessionIdOffset = 8U;
+inline constexpr uint16_t kInstallFirmwareVersionOffset = 12U;
+inline constexpr uint16_t kInstallImageCrc32Offset = 16U;
+inline constexpr uint16_t kInstallFirmwareSizeOffset = 20U;
+inline constexpr uint16_t kInstallImageHmacSha256Offset = 24U;
+inline constexpr uint16_t kInstallAuthTagOffset = 56U;
+inline constexpr uint16_t kInstallSize = 88U;
+inline constexpr uint16_t kStatusPacketTypeOffset = 0U;
+inline constexpr uint16_t kStatusPurposeOffset = 1U;
+inline constexpr uint16_t kStatusProtocolVersionOffset = 2U;
+inline constexpr uint16_t kStatusDeviceOffset = 3U;
+inline constexpr uint16_t kStatusKeyVersionOffset = 7U;
+inline constexpr uint16_t kStatusSessionIdOffset = 8U;
+inline constexpr uint16_t kStatusFirmwareVersionOffset = 12U;
+inline constexpr uint16_t kStatusImageCrc32Offset = 16U;
+inline constexpr uint16_t kStatusFirmwareSizeOffset = 20U;
+inline constexpr uint16_t kStatusImageHmacSha256Offset = 24U;
+inline constexpr uint16_t kStatusPhaseOffset = 56U;
+inline constexpr uint16_t kStatusCodeOffset = 57U;
+inline constexpr uint16_t kStatusReasonOffset = 58U;
+inline constexpr uint16_t kStatusPageOffset = 59U;
+inline constexpr uint16_t kStatusAuthTagOffset = 61U;
+inline constexpr uint16_t kStatusSize = 93U;
 inline constexpr uint16_t kAuthMetadataProtocolVersionOffset = 0U;
 inline constexpr uint16_t kAuthMetadataFirmwareVersionOffset = 1U;
 inline constexpr uint16_t kAuthMetadataFirmwareSizeOffset = 5U;

@@ -12,7 +12,6 @@ constexpr uint8_t kJournalVersion = config::kEepromFormatVersion;
 constexpr uint8_t kKindMask = 3U;
 constexpr uint8_t kClaimedFlag = 1U << 5U;
 constexpr uint8_t kFlagLimit = 1U << 6U;
-constexpr uint8_t kReasonInstallFailed = 2U;
 constexpr size_t kHeaderCount = 3U;
 
 bool AllZero(const uint8_t* bytes, size_t length) {
@@ -56,7 +55,7 @@ bool OutcomeValid(const Slot& slot) {
     return false;
   }
   const bool reason_ok =
-      (slot.reason == 0U) || (slot.reason == kReasonInstallFailed);
+      (slot.reason == 0U) || (slot.reason == config::kReasonInstallFailed);
   return reason_ok && (slot.report == (slot.reason == 0U)) &&
          (outcome.session_id <= slot.consumed);
 }
@@ -153,7 +152,7 @@ bool ResolveIntent(Slot& slot, const HeaderImage& active, bool golden,
     return false;
   }
   slot.outcome = slot.candidate;
-  slot.reason = success ? 0U : kReasonInstallFailed;
+  slot.reason = success ? 0U : config::kReasonInstallFailed;
   slot.report = success;
   return true;
 }

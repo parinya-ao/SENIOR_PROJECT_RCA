@@ -6,27 +6,33 @@
 
 namespace fota {
 
-inline constexpr uint8_t kStartReplyType = 0xF0U;
-inline constexpr uint8_t kStartReplyVersion = 1U;
-inline constexpr uint8_t kStartAck = 1U;
-inline constexpr uint8_t kStartNack = 2U;
-inline constexpr uint8_t kInstallKind = 1U;
-inline constexpr uint8_t kStatusKind = 2U;
-inline constexpr uint8_t kStatusOk = 1U;
-inline constexpr uint8_t kStatusError = 2U;
-inline constexpr size_t kIdentitySize = 56U;
-inline constexpr size_t kInstallSize = kIdentitySize + kTagBytes;
-inline constexpr size_t kStatusBodySize = kIdentitySize + 5U;
-inline constexpr size_t kStatusSize = kStatusBodySize + kTagBytes;
-inline constexpr size_t kStartReplyPrefixSize = 5U;
-inline constexpr size_t kStartReplySize = kStartReplyPrefixSize + config::kHeaderSize + 2U;
+// Generated from the canonical config; these only add the names this module uses.
+using config::kStartAck;
+using config::kStartNack;
+using config::kStartReplySize;
+using config::kStartReplyVersion;
+using config::kStatusError;
+using config::kStatusOk;
+using config::kInstallSize;
+using config::kStatusSize;
+inline constexpr uint8_t kStartReplyType = config::kStartReplyPacketType;
+inline constexpr uint8_t kInstallKind = config::kInstallPacketType;
+inline constexpr uint8_t kStatusKind = config::kStatusPacketType;
+inline constexpr size_t kIdentitySize = config::kInstallAuthTagOffset;
+inline constexpr size_t kStatusBodySize = config::kStatusAuthTagOffset;
+inline constexpr size_t kStartReplyPrefixSize = config::kStartReplyRequestOffset;
 
-static_assert(kInstallSize == 88U);
-static_assert(kStatusSize == 93U);
-static_assert(kStartReplySize == 59U);
+static_assert(kIdentitySize == config::kStatusPhaseOffset);
+static_assert(kInstallSize == kIdentitySize + kTagBytes);
+static_assert(kStatusSize == kStatusBodySize + kTagBytes);
 
 enum class PacketKind : uint8_t { kUnknown, kHeader, kData, kFeedback, kStartReply, kInstall, kStatus };
-enum class StatusPhase : uint8_t { kUnset = 0U, kNegotiation = 1U, kPage = 2U, kInstall = 3U };
+enum class StatusPhase : uint8_t {
+  kUnset = 0U,
+  kNegotiation = config::kPhaseNegotiation,
+  kPage = config::kPhasePage,
+  kInstall = config::kPhaseInstall
+};
 
 struct StatusReport {
   StatusPhase phase;

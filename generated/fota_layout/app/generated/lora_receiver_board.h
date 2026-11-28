@@ -1,6 +1,6 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/config/fota_config.py
-// Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
+// Source SHA256: 39aaf4e555fd3daaaba103bee100b1ab29c6bd2377fc2ec595a4eb39ba1630e2
 #include "fota_memory_layout.h"
 #pragma once
 // Generated from config/lora_system.toml.

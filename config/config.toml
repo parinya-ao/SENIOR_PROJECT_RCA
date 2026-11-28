@@ -1,6 +1,6 @@
 # GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/config.toml
 # Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
-# Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
+# Source SHA256 (config.toml+constraint.toml): 39aaf4e555fd3daaaba103bee100b1ab29c6bd2377fc2ec595a4eb39ba1630e2
 [protocol]
 # Version encoded in HEADER packets and accepted by the schema validators.
 version = 1
@@ -14,6 +14,26 @@ endianness = "little"
 header = 1
 data = 2
 feedback = 3
+# INSTALL/STATUS reuse the HEADER/DATA ids; packets are told apart by (id, size).
+start_reply = 0xF0
+install = 1
+status = 2
+
+# Control-packet constants shared by Sender, Receiver and Bootloader.
+[protocol.codes]
+start_reply_version = 1
+start_ack = 1
+start_nack = 2
+status_ok = 1
+status_error = 2
+phase_negotiation = 1
+phase_page = 2
+phase_install = 3
+reason_none = 0
+reason_rejected = 1
+reason_install_failed = 2
+no_page = 0xFFFF
+feedback_window_flag = 0x8000
 
 [protocol.crc16]
 name = "CRC-16/CCITT-FALSE"
@@ -63,6 +83,46 @@ feedback = [
   { name = "missing_bitmap", type = "bytes[feedback_bitmap_size]", bit_order = "lsb_first", one_means = "missing" },
   { name = "packet_crc16", type = "uint16" },
 ]
+# START_REPLY echoes the complete HEADER so the Sender can bind the reply to it.
+start_reply = [
+  { name = "packet_type", type = "uint8" },
+  { name = "protocol_version", type = "uint8" },
+  { name = "kind", type = "uint8" },
+  { name = "page", type = "uint16" },
+  { name = "request", type = "bytes[header_size]" },
+  { name = "packet_crc16", type = "uint16" },
+]
+# INSTALL and STATUS: authenticated identity block, then HMAC over everything before auth_tag.
+install = [
+  { name = "packet_type", type = "uint8" },
+  { name = "purpose", type = "uint8" },
+  { name = "protocol_version", type = "uint8" },
+  { name = "device", type = "uint32" },
+  { name = "key_version", type = "uint8" },
+  { name = "session_id", type = "uint32" },
+  { name = "firmware_version", type = "uint32" },
+  { name = "image_crc32", type = "uint32" },
+  { name = "firmware_size", type = "uint32" },
+  { name = "image_hmac_sha256", type = "bytes[32]" },
+  { name = "auth_tag", type = "bytes[hmac_tag_size]" },
+]
+status = [
+  { name = "packet_type", type = "uint8" },
+  { name = "purpose", type = "uint8" },
+  { name = "protocol_version", type = "uint8" },
+  { name = "device", type = "uint32" },
+  { name = "key_version", type = "uint8" },
+  { name = "session_id", type = "uint32" },
+  { name = "firmware_version", type = "uint32" },
+  { name = "image_crc32", type = "uint32" },
+  { name = "firmware_size", type = "uint32" },
+  { name = "image_hmac_sha256", type = "bytes[32]" },
+  { name = "phase", type = "uint8" },
+  { name = "code", type = "uint8" },
+  { name = "reason", type = "uint8" },
+  { name = "page", type = "uint16" },
+  { name = "auth_tag", type = "bytes[hmac_tag_size]" },
+]
 
 [protocol.authentication]
 algorithm = "HMAC-SHA256"
@@ -93,8 +153,6 @@ reset_time_ms = 2000
 
 [fota.bootloader]
 install_retries = 2
-boot_pages = 48
-code_pages = 0
 
 [fota.timing]
 data_airtime_ms = 240
@@ -112,33 +170,9 @@ result_ms = 4600000
 device = 1
 key_version = 1
 
-[fota.image]
-flash_address = 0xC800
-
-[fota.storage]
-sector_bytes = 512
-raw_partition_type = 0xDA
-
 [fota.application]
 slow_interval_ms = 2000
 fast_interval_ms = 200
-
-[hardware]
-flash_bytes = 131072
-flash_page_bytes = 512
-eeprom_bytes = 512
-
-[radio]
-frequency_hz = 915000000
-spreading_factor = 7
-bandwidth_hz = 125000
-coding_rate = "4/5"
-preamble_symbols = 8
-sync_word = 0x12
-crc_enabled = true
-implicit_header = false
-invert_iq = false
-tx_power_dbm = 2
 
 [eeprom]
 journal_slots = 2
@@ -149,3 +183,40 @@ commit_marker = 0xA5
 fixture_sectors = 131072
 fat_start_lba = 2048
 fat_sectors = 126976
+
+# Software simulation settings (not hardware constraints).
+[simulation.transport]
+protocol = "tcp"
+socket_type = "DEALER"
+host = "127.0.0.1"
+port = 5555
+send_hwm = 16
+receive_hwm = 16
+command_timeout_ms = 1000
+
+[simulation.channel]
+duplex = "half"
+packet_loss_rate = 0.0
+seed = 0
+
+[simulation.storage]
+backend = "file"
+root = ".sim/devices/node-001"
+persistent = true
+reset_on_start = false
+
+[simulation.storage.sd]
+file = "sd.img"
+filesystem = "fat32"
+
+[simulation.storage.flash]
+file = "flash.bin"
+erased_value = 255
+protect_boot = true
+
+[simulation.storage.persistence]
+atomic_metadata = true
+sync_before_ack = true
+
+[simulation.storage.timing]
+mode = "functional"

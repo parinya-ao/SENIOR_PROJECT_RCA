@@ -12,6 +12,9 @@ def test_edited_reference_export_is_rejected(tmp_path: Path) -> None:
     """An edited production copy cannot become an independent configuration."""
     target = tmp_path / "config.toml"
     target.write_bytes((fota_config.ROOT / "config/config.toml").read_bytes() + b"# drift\n")
+    (tmp_path / "constraint.toml").write_bytes(
+        (fota_config.ROOT / "config/constraint.toml").read_bytes()
+    )
     with pytest.raises(ValueError, match="edited FOTA export"):
         fota_config.load(target)
 
@@ -30,7 +33,8 @@ def test_device_profile_cannot_override_canonical_geometry(tmp_path: Path) -> No
     )
     source = source.replace("flash_bytes = 131072\n", "")
     target.write_text(source)
-    (tmp_path / "config.toml").write_bytes((fota_config.ROOT / "config/config.toml").read_bytes())
+    for name in ("config.toml", "constraint.toml"):
+        (tmp_path / name).write_bytes((fota_config.ROOT / "config" / name).read_bytes())
     with pytest.raises(ValueError, match="canonical geometry"):
         load_board(target)
 
@@ -51,6 +55,7 @@ def test_generator_check_rejects_obsolete_layout(
     monkeypatch.setattr(fota_config, "ROOT", tmp_path)
     for name in (
         "config/config.toml",
+        "config/constraint.toml",
         "config/lora_system.toml",
         "include/generated/lora_receiver_board.h",
     ):
