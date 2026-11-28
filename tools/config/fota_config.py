@@ -1,14 +1,17 @@
 """Render FOTA constants from config/config.toml."""
 
 import argparse
-import hashlib
 import re
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.contract.loader import read_export  # noqa: E402 -- needs ROOT on sys.path
+from tools.core.errors import ContractError  # noqa: E402
 CRC_FIELD = "packet_crc16"
 MAX_PAYLOAD_LENGTH = 255
 FUSE_MAX = 0xFF
@@ -16,7 +19,6 @@ BOOTLOADER = "bootloader"
 SD_SECTOR_BYTES = 512
 MAX_VERSION = 0xFFFFFFFF
 MAX_UINT8 = 0xFF
-EXPORT_LINES = 3
 CODING_RATE = "coding_rate"
 WIDTHS = {"uint8": 1, "uint16": 2, "uint32": 4}
 CPP_TYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}
@@ -168,28 +170,13 @@ def render(config: dict[str, Any]) -> str:
     )
 
 
-def _export_body(path: Path) -> tuple[bytes, bytes]:
-    """Return the canonical bytes and fingerprint carried by one exported file."""
-    marker = b"# Source SHA256"
-    lines = path.read_bytes().split(b"\n", 3)
-    if len(lines) != EXPORT_LINES + 1 or not lines[2].startswith(marker):
-        raise ValueError("FOTA configuration must be exported from Simulation")
-    return lines[3], lines[2].split(b": ", 1)[1]
-
-
 def load(path: Path) -> dict[str, Any]:
     """Read both exported canonical files and derive byte ranges from the MCU geometry."""
-    constraint_path = path.with_name("constraint.toml")
-    config_bytes, fingerprint = _export_body(path)
-    constraint_bytes, other = _export_body(constraint_path)
-    if (
-        fingerprint != other
-        or hashlib.sha256(config_bytes + constraint_bytes).hexdigest().encode() != fingerprint
-    ):
-        raise ValueError("edited FOTA export; regenerate from Simulation")
-    config = tomllib.loads(config_bytes.decode())
-    constraint = tomllib.loads(constraint_bytes.decode())
-    config["source_sha256"] = fingerprint.decode("ascii")
+    try:
+        config, constraint, fingerprint = read_export(path)
+    except ContractError as exc:
+        raise ValueError(str(exc)) from exc
+    config["source_sha256"] = fingerprint
     page = constraint["flash"]["page_bytes"]
     flash = constraint["flash"]["bytes"]
     receiver, gateway = constraint["roles"]["receiver"], constraint["roles"]["gateway"]
