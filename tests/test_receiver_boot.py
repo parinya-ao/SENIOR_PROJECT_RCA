@@ -444,8 +444,9 @@ class ApplicationPageWriteTests(unittest.TestCase):
             build.mkdir(parents=True)
             (root / "config").mkdir()
             (root / "generated").mkdir()
-            (root / "config/current_hardware.toml").write_text(
-                (ROOT / "config/current_hardware.toml").read_text()
+            (root / "hardware").mkdir(exist_ok=True)
+            (root / "hardware/enrollment.toml").write_text(
+                (ROOT / "hardware/enrollment.toml").read_text()
             )
             (root / "generated/lora_manifest.json").write_text(
                 (ROOT / "generated/lora_manifest.json").read_text()

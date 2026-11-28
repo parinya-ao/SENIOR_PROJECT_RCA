@@ -74,7 +74,7 @@ def sha(data: bytes) -> str:
 
 def enrolled_port(role: str = "receiver") -> str:
     """Resolve the current stable UPDI locator from the hardware registry."""
-    return hardware_ports(ROOT / "config/current_hardware.toml")[role]
+    return hardware_ports(ROOT / "hardware/enrollment.toml")[role]
 
 
 def reset_target(entry: bytes, base: int) -> int:
@@ -335,14 +335,14 @@ def read_snapshot(  # noqa: PLR0913 -- exact expected fuses remain explicit at t
     reviewed_fuses: bytes | None = None,
 ) -> Json:
     """Capture and validate protected memories before or after an authorized write."""
-    ports = hardware_ports(ROOT / "config/current_hardware.toml")
+    ports = hardware_ports(ROOT / "hardware/enrollment.toml")
     canonical_role = DeviceRole.from_legacy(role)
     if role not in ports or canonical_role is None:
         msg = "unknown programming target"
         raise ValueError(msg)
     backup_name = "receiver" if role == "receiver" else "gateway"
     if current_target:
-        enrolled = load_hardware_registry(ROOT / "config/current_hardware.toml")[canonical_role]
+        enrolled = load_hardware_registry(ROOT / "hardware/enrollment.toml")[canonical_role]
         if enrolled.port_path != ports[role]:
             msg = "current target port differs from inventory"
             raise ValueError(msg)

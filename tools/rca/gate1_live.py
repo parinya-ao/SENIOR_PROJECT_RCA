@@ -40,7 +40,7 @@ SOURCE_HASH_PATHS = (
     "src/shared/arq/arq_bench.cpp",
     "src/shared/arq/arq_ingress.cpp",
     "src/shared/arq/arq_radio.cpp",
-    "config/current_hardware.toml",
+    "hardware/enrollment.toml",
     "generated/arq_manifest.json",
     "artifacts/arq/20261113T123837Z-standby/independent-verification.json",
 )
@@ -904,7 +904,7 @@ def run_gate1(
     deadline = start + 45
     status_timeout = MAILBOX_PROBE_TIMEOUT_S if mailbox_probe else STATUS_STABILITY_TIMEOUT_S
     status_deadline = None
-    enrollment = load_hardware_registry(ROOT / "config/current_hardware.toml")
+    enrollment = load_hardware_registry(ROOT / "hardware/enrollment.toml")
     hardware = {
         name: {
             "port_path": enrollment[role].port_path,

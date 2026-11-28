@@ -391,9 +391,10 @@ class RadioBringupTests(unittest.TestCase):
             root = Path(directory)
             (root / "config").mkdir()
             (root / "generated").mkdir()
-            enrollment = (rf.ROOT / "config/current_hardware.toml").read_text()
+            enrollment = (rf.ROOT / "hardware/enrollment.toml").read_text()
             hardware = tomllib.loads(enrollment)
-            (root / "config/current_hardware.toml").write_text(enrollment)
+            (root / "hardware").mkdir(exist_ok=True)
+            (root / "hardware/enrollment.toml").write_text(enrollment)
             (root / "generated/lora_manifest.json").write_text(
                 (rf.ROOT / "generated/lora_manifest.json").read_text()
             )

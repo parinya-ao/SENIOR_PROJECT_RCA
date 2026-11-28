@@ -25,7 +25,7 @@ class RawMvpTests(unittest.TestCase):
     def test_current_target_snapshot_is_strict_about_serial_and_fuses(self) -> None:
         import tools.receiver_boot as boot
 
-        inventory = tomllib.loads((ROOT / "config/current_hardware.toml").read_text())
+        inventory = tomllib.loads((ROOT / "hardware/enrollment.toml").read_text())
         with tempfile.TemporaryDirectory() as directory:
             proof = SimpleNamespace(run_dir=Path(directory))
             for role in ("receiver", "gateway"):

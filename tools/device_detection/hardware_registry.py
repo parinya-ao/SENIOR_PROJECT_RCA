@@ -23,7 +23,7 @@ class EnrolledDevice:
 
 def load_hardware_registry(path: Path | None = None) -> dict[DeviceRole, EnrolledDevice]:
     """Validate an enrollment and reject duplicate serials or port locators."""
-    path = path if path is not None else ROOT / "config/current_hardware.toml"
+    path = path if path is not None else ROOT / "hardware/enrollment.toml"
     with path.open("rb") as source:
         document = tomllib.load(source)
     if document.keys() != _ROLES.keys():

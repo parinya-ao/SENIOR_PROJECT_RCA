@@ -397,7 +397,7 @@ class Hardware:
     def _select_ports(self) -> None:
         """Accept aliases of both enrolled adapters; live serial confirms the role."""
         ports = {Path(port).resolve() for port in discover_ports()}
-        enrolled_ports = hardware_ports(ROOT / "config" / "current_hardware.toml")
+        enrolled_ports = hardware_ports(ROOT / "hardware" / "enrollment.toml")
         if len(ports) < len(enrolled_ports):
             msg = f"Need two available serial devices; found {len(ports)}"
             raise bench.BenchBlockedError(msg)
@@ -414,7 +414,7 @@ class Hardware:
         ports = {Path(port).resolve() for port in discover_ports()}
         self.usb_present = {
             role
-            for role, port in hardware_ports(ROOT / "config/current_hardware.toml").items()
+            for role, port in hardware_ports(ROOT / "hardware/enrollment.toml").items()
             if Path(port).resolve() in ports
         }
         self.proof = rf.ProofRun(self.log.path / f"preparation-{time.monotonic_ns()}")
@@ -513,7 +513,7 @@ class Hardware:
         self.stage = "SERIAL_MONITORS"
         start = len(self.log.snapshot())
         try:
-            for role, port in hardware_ports(ROOT / "config" / "current_hardware.toml").items():
+            for role, port in hardware_ports(ROOT / "hardware" / "enrollment.toml").items():
                 self.monitors[role] = rf.start_rf_monitor(
                     self.proof, role, port, self.incoming, reset=reset
                 )

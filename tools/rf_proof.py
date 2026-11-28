@@ -60,7 +60,7 @@ RADIO_SPI_TIMEOUT_SECONDS = 10
 
 def enrolled_ports() -> Mapping[str, str]:
     """Load stable Gateway/Tracker port hints from this repository's hardware registry."""
-    return hardware_ports(ROOT / "config" / "current_hardware.toml")
+    return hardware_ports(ROOT / "hardware" / "enrollment.toml")
 
 
 def hardware_blockers(
@@ -547,7 +547,7 @@ def identify_targets(proof: ProofRun, args: argparse.Namespace, effective_config
         return 2
 
     all_ok = True
-    registry = load_hardware_registry(ROOT / "config" / "current_hardware.toml")
+    registry = load_hardware_registry(ROOT / "hardware" / "enrollment.toml")
     for role, port in enrolled_ports().items():
         sib_code, sib_out, _ = proof.command(
             f"target-{role}-sib",
@@ -1528,7 +1528,7 @@ def authorized_application_pages(
         canonical_role = DeviceRole.from_legacy(role)
         if canonical_role is None:
             return None
-        identity = load_hardware_registry(ROOT / "config/current_hardware.toml")[canonical_role]
+        identity = load_hardware_registry(ROOT / "hardware/enrollment.toml")[canonical_role]
         data = (ROOT / ".pio/build" / environment / "firmware.hex").read_bytes()
         region = parse_ihex_range(data)
         layout = firmware_image_bounds_for_environment(effective_config, environment)
@@ -2974,7 +2974,7 @@ def verify_installed_images(
     core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
     executable = core / "packages/tool-avrdude/avrdude"
     configuration = core / "packages/tool-avrdude/avrdude.conf"
-    registry = load_hardware_registry(ROOT / "config" / "current_hardware.toml")
+    registry = load_hardware_registry(ROOT / "hardware" / "enrollment.toml")
     ports = enrolled_ports()
     images: dict[str, Json] = {}
     for role, environment in zip(("GATEWAY", "RECEIVER"), environments, strict=True):

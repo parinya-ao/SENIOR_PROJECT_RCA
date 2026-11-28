@@ -126,6 +126,7 @@ def ihex_record(address: int, record_type: int, data: bytes) -> bytes:
 
 def write_hardware_fixture(path: Path, hardware: dict[str, dict[str, str]]) -> None:
     """Write the two enrolled target tables used by mock readback tests."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "".join(
             f"[{role}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in board.items())
@@ -159,7 +160,7 @@ def application_authorization_fixture(root: Path) -> dict[str, Any]:
     }
     config = root / "config"
     config.mkdir(parents=True)
-    write_hardware_fixture(config / "current_hardware.toml", hardware)
+    write_hardware_fixture(root / "hardware/enrollment.toml", hardware)
     generated = root / "generated"
     generated.mkdir()
     (generated / "lora_manifest.json").write_bytes(
@@ -1317,7 +1318,7 @@ class RfTestContinuationTests(unittest.TestCase):
 
 class FlashSafetyTests(unittest.TestCase):
     def test_no_meter_identity_uses_live_unique_serial_without_checklist(self) -> None:
-        backup = tomllib.loads((dynamic_attr("ROOT") / "config/current_hardware.toml").read_text())
+        backup = tomllib.loads((dynamic_attr("ROOT") / "hardware/enrollment.toml").read_text())
         for wrong_serial in (False, True):
             with (
                 self.subTest(wrong_serial=wrong_serial),

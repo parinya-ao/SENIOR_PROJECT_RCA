@@ -189,7 +189,7 @@ def _profile_python(radio: Json) -> str:
 
 def _target_ports(config: Json) -> list[str]:
     """Resolve the historical enrollment and verify its build fuse projection."""
-    inventory = load_hardware_registry(ROOT / "config/current_hardware.toml")
+    inventory = load_hardware_registry(ROOT / "hardware/enrollment.toml")
     ports = ["", "[target_ports]"]
     for target, role, device in (
         ("gateway", "sender", DeviceRole.GATEWAY),

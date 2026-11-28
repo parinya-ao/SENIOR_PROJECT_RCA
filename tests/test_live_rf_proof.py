@@ -170,7 +170,7 @@ class LiveProofTests(unittest.TestCase):
             )
             (root / "config").mkdir()
             write_hardware_fixture(
-                root / "config/current_hardware.toml",
+                root / "hardware/enrollment.toml",
                 {
                     role: {
                         "device_serial_hex": ("01" if role == "gateway" else "02") * 16,

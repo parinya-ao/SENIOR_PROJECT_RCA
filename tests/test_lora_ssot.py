@@ -57,7 +57,7 @@ class ConfigurationTests(unittest.TestCase):
         from tools.device_detection.evidence import DeviceRole
         from tools.device_detection.hardware_registry import load_hardware_registry
 
-        source = ROOT / "config/current_hardware.toml"
+        source = ROOT / "hardware/enrollment.toml"
         enrolled = load_hardware_registry(source)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / source.name
@@ -95,8 +95,9 @@ class ConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "project"
             (root / "config").mkdir(parents=True)
-            (root / "config/current_hardware.toml").write_bytes(
-                (ROOT / "config/current_hardware.toml").read_bytes()
+            (root / "hardware").mkdir(exist_ok=True)
+            (root / "hardware/enrollment.toml").write_bytes(
+                (ROOT / "hardware/enrollment.toml").read_bytes()
             )
             (root / "config/config.toml").write_bytes((ROOT / "config/config.toml").read_bytes())
             (root / "config/constraint.toml").write_bytes(
@@ -119,7 +120,7 @@ class ConfigurationTests(unittest.TestCase):
                 )
                 generator.generate()
                 generator.generate(check=True)
-                registry = root / "config/current_hardware.toml"
+                registry = root / "hardware/enrollment.toml"
                 enrollment = registry.read_text()
                 registry.write_text(enrollment.replace('fuses_hex = "0000', 'fuses_hex = "0001'))
                 with self.assertRaisesRegex(ValueError, "differs from reviewed readback"):

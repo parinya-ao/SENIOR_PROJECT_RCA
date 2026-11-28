@@ -184,8 +184,9 @@ class Radio915ValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "project"
             (root / "config").mkdir(parents=True)
-            (root / "config/current_hardware.toml").write_bytes(
-                (ROOT / "config/current_hardware.toml").read_bytes()
+            (root / "hardware").mkdir(exist_ok=True)
+            (root / "hardware/enrollment.toml").write_bytes(
+                (ROOT / "hardware/enrollment.toml").read_bytes()
             )
             (root / "config/config.toml").write_bytes((ROOT / "config/config.toml").read_bytes())
             (root / "config/constraint.toml").write_bytes(
