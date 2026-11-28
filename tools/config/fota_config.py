@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
 
 from tools.contract.loader import read_export  # noqa: E402 -- needs ROOT on sys.path
 from tools.core.errors import ContractError  # noqa: E402
+
 CRC_FIELD = "packet_crc16"
 MAX_PAYLOAD_LENGTH = 255
 FUSE_MAX = 0xFF

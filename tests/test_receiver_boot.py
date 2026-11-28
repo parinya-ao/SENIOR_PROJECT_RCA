@@ -1,9 +1,9 @@
 import hashlib
 import importlib
-import tomllib
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ import tools.receiver_boot as boot
 
 ROOT = Path(__file__).resolve().parents[1]
 from tools.device_detection.firmware_identity import normalize_ihex_region
+from tools.firmware.adapters import avr_elf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 receiver_boot_module = importlib.import_module("receiver_boot")
@@ -87,10 +88,10 @@ class ReceiverBootTests(unittest.TestCase):
                 boot.page_write_command("a", "c", "p", "f", start, size)
 
     def test_address_units_use_byte_addresses(self) -> None:
-        self.assertEqual(boot.reset_target(bytes.fromhex("0c94002c"), 0), 0x5800)
-        self.assertEqual(boot.reset_target(bytes.fromhex("52c00000"), 0x5800), 0x58A6)
+        self.assertEqual(avr_elf.reset_target(bytes.fromhex("0c94002c"), 0), 0x5800)
+        self.assertEqual(avr_elf.reset_target(bytes.fromhex("52c00000"), 0x5800), 0x58A6)
         with self.assertRaises(ValueError):
-            boot.reset_target(b"\xff" * 4, 0x5800)
+            avr_elf.reset_target(b"\xff" * 4, 0x5800)
 
     def test_missing_or_wrong_specific_authorization_opens_no_port(self) -> None:
         proof: Any = SimpleNamespace(note=lambda *_: None)

@@ -15,6 +15,24 @@ from tools.config.validate_lora_ssot import load as load_lora_system
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_identity import _parse_ihex, normalize_ihex_region
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
+from tools.firmware.adapters.avr_elf import (
+    JMP_MASK as _JMP_MASK,
+)
+from tools.firmware.adapters.avr_elf import (
+    JMP_OPCODE as _JMP_OPCODE,
+)
+from tools.firmware.adapters.avr_elf import (
+    RJMP_MASK as _RJMP_MASK,
+)
+from tools.firmware.adapters.avr_elf import (
+    RJMP_OPCODE as _RJMP_OPCODE,
+)
+from tools.firmware.adapters.avr_elf import (
+    VECTOR_BYTES as _RESET_VECTOR_SIZE,
+)
+from tools.firmware.adapters.avr_elf import (
+    reset_target,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,13 +40,6 @@ Json = Any
 PAGE_SIZE = 512
 FLASH_SIZE = 131072
 APP_START = 0x5800
-_RESET_VECTOR_SIZE = 4
-_RJMP_MASK = 0xF000
-_RJMP_OPCODE = 0xC000
-_RJMP_OFFSET_MASK = 0x0FFF
-_RJMP_SIGN_BIT = 0x0800
-_JMP_MASK = 0xFE0E
-_JMP_OPCODE = 0x940C
 _CCP_REGISTER = 0x0034
 _CCP_IOREG_KEY = 0xD8
 _CPUINT_CTRLA = 0x0110
@@ -75,25 +86,6 @@ def sha(data: bytes) -> str:
 def enrolled_port(role: str = "receiver") -> str:
     """Resolve the current stable UPDI locator from the hardware registry."""
     return hardware_ports(ROOT / "hardware/enrollment.toml")[role]
-
-
-def reset_target(entry: bytes, base: int) -> int:
-    """Decode the first AVR RJMP/JMP instruction into its byte address."""
-    if len(entry) != _RESET_VECTOR_SIZE:
-        msg = "reset vector must contain four bytes"
-        raise ValueError(msg)
-    word = int.from_bytes(entry[:2], "little")
-    if word & _RJMP_MASK == _RJMP_OPCODE:
-        offset = word & _RJMP_OFFSET_MASK
-        if offset & _RJMP_SIGN_BIT:
-            offset -= _RJMP_OFFSET_MASK + 1
-        return base + 2 + 2 * offset
-    if word & _JMP_MASK == _JMP_OPCODE:
-        return 2 * (
-            ((word & 0x1F0) << 13) | ((word & 1) << 16) | int.from_bytes(entry[2:], "little")
-        )
-    msg = "reset is not an AVR RJMP/JMP instruction"
-    raise ValueError(msg)
 
 
 def patch_page0(original: bytes, stub: bytes) -> tuple[bytes, list[list[int]]]:

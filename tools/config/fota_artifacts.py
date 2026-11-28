@@ -16,13 +16,11 @@ from typing import Any
 from tools.config import fota_config
 from tools.config.generate_lora_config import load_radio_profile
 from tools.device_detection.firmware_identity import parse_ihex_image
-from tools.receiver_boot import reset_target
+from tools.firmware.adapters.avr_elf import check_vectors
 
 ROOT = fota_config.ROOT
 CONFIG = ROOT / "config/config.toml"
 ARTIFACTS = ROOT / "artifacts/fota"
-AVR_VECTORS = 41
-VECTOR_BYTES = 4
 SECTION = re.compile(
     r"^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)[^\n]*\n"
     r"[^\n]*\bLOAD\b",
@@ -93,20 +91,7 @@ def _objdump(elf: Path, option: str, command: str) -> str:
     return subprocess.check_output([command, option, str(elf)], text=True)  # noqa: S603
 
 
-def _vectors(disassembly: str, memory: dict[int, int], origin: int, text_end: int) -> int:
-    marker = re.search(r"^([0-9a-f]+) <__vectors>:", disassembly, re.MULTILINE)
-    if marker is None or int(marker[1], 16) != origin:
-        msg = "ELF interrupt vector origin disagrees with configured Flash origin"
-        raise ValueError(msg)
-    for index in range(AVR_VECTORS):
-        address = origin + index * VECTOR_BYTES
-        target = reset_target(
-            bytes(memory[address + byte] for byte in range(VECTOR_BYTES)), address
-        )
-        if not origin + AVR_VECTORS * VECTOR_BYTES <= target < text_end or target % 2:
-            msg = f"interrupt vector {index} targets 0x{target:X} outside .text"
-            raise ValueError(msg)
-    return reset_target(bytes(memory[origin + byte] for byte in range(VECTOR_BYTES)), origin)
+_vectors = check_vectors
 
 
 def _interrupt_contract(disassembly: str, reset: int, app_start: int, *, boot: bool) -> None:
