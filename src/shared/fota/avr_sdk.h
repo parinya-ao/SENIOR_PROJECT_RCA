@@ -13,9 +13,7 @@
 #include <SD.h>
 #include <raw-storage.h>
 #endif
-#if defined(LORA_APP_FOTA)
 #include <lora.h>
-#endif
 #pragma GCC diagnostic pop
 
 #endif

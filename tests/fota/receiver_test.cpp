@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "receiver/fota_receiver.h"
+#include "receiver/app/fota_receiver.h"
 #include "trace_names.h"
 
 namespace {

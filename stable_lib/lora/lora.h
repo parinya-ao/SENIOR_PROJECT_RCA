@@ -22,15 +22,11 @@ class LoRa {
   /// @param dio1_pin DIO1 Arduino pin.
   LoRa(uint32_t cs_pin, uint32_t irq_pin, uint32_t rst_pin, uint32_t dio1_pin);
 
-  /// Configures the radio and starts continuous RX. On failure the object
-  /// remains uninitialized.
+  /// Configures the radio from the generated protocol constants and starts
+  /// continuous RX. On failure the object remains uninitialized.
   /// @param my_addr Local wire address.
-  /// @param freq Center frequency in MHz.
-  /// @param tx_power Output power in dBm.
-  /// @param long_range Nonzero to select the long-range PHY.
   /// @return RadioLib status. Zero means continuous RX is armed.
-  int16_t init(Address my_addr, float freq, int8_t tx_power,
-               uint8_t long_range);
+  int16_t init(Address my_addr);
 
   /// Returns SX127x RegVersion captured during init; zero means it was not
   /// read.

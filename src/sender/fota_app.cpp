@@ -4,10 +4,8 @@
 
 #include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
-#include "fota_v2_image.h"
-#include "generated/lora_sender_board.h"
-#include "generated/lora_shared_config.h"
-#include "generated/radio_915_config.h"
+#include "firmware_image.h"
+#include "board_config.h"
 #include "sender/fota_runner.h"
 #include "shared/diagnostics/role_log.h"
 #include "shared/fota/avr_sdk.h"
@@ -63,8 +61,7 @@ class GatewayHw {
     digitalWriteFast(LORA_PIN_CS, HIGH);
     pinModeFast(LORA_PIN_CS, OUTPUT);
     return SPI.swap(LORA_SPI_ROUTE) &&
-           (lora_.init(LORA_SENDER_ADDRESS, HELLO_RF_FREQUENCY_MHZ,
-                       HELLO_RF_TX_POWER_DBM, HELLO_RF_LONG_RANGE) == 0);
+           (lora_.init(LORA_SENDER_ADDRESS) == 0);
   }
 
  private:

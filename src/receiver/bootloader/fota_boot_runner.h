@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "receiver/bootloader/fota_boot.h"
-#include "receiver/staging.h"
+#include "receiver/app/staging.h"
 #include "shared/fota/slot_record.h"
 
 namespace fota {

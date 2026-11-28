@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include "byte_codec.h"
-#include "receiver/fota_storage.h"
+#include "receiver/app/fota_storage.h"
 
 namespace {
 

@@ -4,7 +4,7 @@
 
 #include "e2e_eeprom.h"
 #include "receiver/bootloader/fota_boot_runner.h"
-#include "receiver/fota_runner.h"
+#include "receiver/app/fota_runner.h"
 #include "reference_vectors.h"
 #include "sender/fota_runner.h"
 

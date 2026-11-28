@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tools import fota_hil, rf_proof
+from tools import fota_hil
+from tools.adapters import proof as rf_proof
 from tools.fota_hil import terminal_session, tracker_ready
 from tools.fota_metrics import led_observations
 
@@ -56,7 +57,7 @@ def test_dry_run_records_missing_enrolled_pair_without_probe(
     monkeypatch.setattr(
         fota_hil,
         "_verified_artifacts",
-        lambda: ({"applications": {}, "gateways": {}}, "test-manifest"),
+        lambda: ({"applications": {}, "senders": {"2": {}}}, "test-manifest"),
     )
     monkeypatch.setattr(fota_hil, "hardware_ports", lambda: {"gateway": str(tmp_path / "missing")})
     proof = rf_proof.ProofRun(tmp_path / "evidence")

@@ -3,11 +3,7 @@
 
 #include <stdint.h>
 
-#if defined(LORA_RECEIVER_BOARD)
-#include <generated/lora_receiver_board.h>
-#else
-#include <generated/lora_sender_board.h>
-#endif
+#include "board_config.h"
 
 namespace iw::avr128da28::generated {
 inline constexpr uint32_t kFlashBytes = LORA_FLASH_BYTES;

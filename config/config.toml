@@ -1,6 +1,7 @@
 # GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/config.toml
 # Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
-# Source SHA256 (config.toml+constraint.toml): 39aaf4e555fd3daaaba103bee100b1ab29c6bd2377fc2ec595a4eb39ba1630e2
+# Source SHA256 (config.toml+constraint.toml): 4acb2dedc73763cf95ac4457e1554397242bd43b896cc697c38998f01431acdb
+# Upstream commit: 8d3507e739396ce78040617144fcceba06a03f1f
 [protocol]
 # Version encoded in HEADER packets and accepted by the schema validators.
 version = 1
@@ -173,6 +174,11 @@ key_version = 1
 [fota.application]
 slow_interval_ms = 2000
 fast_interval_ms = 200
+
+# Normal installs must carry a firmware_version above the active image's. Session
+# freshness, HMAC and Golden recovery are separate mechanisms and stay unconditional.
+[fota.policy]
+anti_rollback = true
 
 [eeprom]
 journal_slots = 2

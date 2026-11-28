@@ -5,8 +5,8 @@ import struct
 
 import pytest
 
-from tools.config.fota_artifacts import CONFIG
-from tools.config.fota_config import load
+from tools.firmware.artifacts import CONFIG
+from tools.generation.protocol import load
 from tools.fota_media import image_header, inspect_sd, receiver_eeprom
 
 KEY = bytes(range(32))

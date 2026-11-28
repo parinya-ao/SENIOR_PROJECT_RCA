@@ -9,9 +9,10 @@ import typer
 from tools import bootstrap
 from tools.core.errors import ContractError, FirmwareError
 from tools.core.identity import DeviceRole
-from tools.firmware import manifest
+from tools.firmware import artifacts, manifest
 from tools.firmware.domain import FirmwareImage, FirmwareTarget
 from tools.firmware.service import prepare_firmware
+from tools.generation import service as generation
 
 app = typer.Typer(no_args_is_help=True, help="FOTA toolchain.")
 contract_app = typer.Typer(no_args_is_help=True, help="Canonical contract.")
@@ -26,6 +27,42 @@ RoleOption = Annotated[DeviceRole, typer.Option("--role", help="Image consumer."
 def _fail(error: Exception) -> typer.Exit:
     typer.echo(f"error: {error}", err=True)
     return typer.Exit(EXIT_REFUSED)
+
+
+@app.command("generate")
+def generate(
+    check: Annotated[
+        bool, typer.Option("--check", help="Read-only drift check; exit 1 when stale.")
+    ] = False,
+) -> None:
+    """Write generated/ from the exported contract, or verify it is current."""
+    try:
+        if check:
+            problems = generation.drift(bootstrap.PROJECT_ROOT)
+            for problem in problems:
+                typer.echo(problem, err=True)
+            if problems:
+                raise typer.Exit(1)
+            typer.echo("generated files are current")
+            return
+        for path in generation.write(bootstrap.PROJECT_ROOT):
+            typer.echo(f"wrote {path.relative_to(bootstrap.PROJECT_ROOT)}")
+    except ContractError as error:
+        raise _fail(error) from error
+
+
+@app.command("build")
+def build(
+    campaign: Annotated[
+        int,
+        typer.Option("--campaign", min=artifacts.MIN_CAMPAIGN, help="Highest version to install."),
+    ] = artifacts.MIN_CAMPAIGN,
+) -> None:
+    """Build Golden, Receiver versions 1..N, their Sender images and the bootloader."""
+    try:
+        artifacts.build_set(campaign)
+    except (ContractError, FirmwareError) as error:
+        raise _fail(error) from error
 
 
 @contract_app.command("check")

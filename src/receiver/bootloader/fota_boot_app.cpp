@@ -4,11 +4,9 @@
 
 #include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
-#include "generated/lora_receiver_board.h"
-#include "generated/lora_shared_config.h"
-#include "generated/radio_915_config.h"
+#include "board_config.h"
+#include "receiver/app/fota_storage.h"
 #include "receiver/bootloader/fota_boot_runner.h"
-#include "receiver/fota_storage.h"
 #include "shared/fota/avr_sdk.h"
 
 namespace {

@@ -47,9 +47,8 @@ extend-exclude = [
     "generated/**",
     "third_party",
     "get-platformio.py",
-    "tools/config/lora_profile.py", # Generated from the radio configuration.
-    "tools/config/platformio_generate.py", # Loaded by PlatformIO with SCons-injected globals.
-    "tools/config/fota_boot_gate.py", # Loaded by PlatformIO with SCons-injected globals.
+    "tools/build/pio_pre.py", # Loaded by PlatformIO with SCons-injected globals.
+    "tools/build/pio_post.py", # Loaded by PlatformIO with SCons-injected globals.
 ]
 
 [tool.ruff.lint]
@@ -81,7 +80,7 @@ files = ["tools", "tests"]
 exclude = [
     '^(\.pio|artifacts|docs/rca|generated|graphify-out|third_party)/',
     '^(get-platformio\.py|tools/bootstrap/get-platformio\.py)$',
-    '^tools/config/(lora_profile|platformio_generate|fota_boot_gate)\.py$',
+    '^tools/build/pio_(pre|post)\.py$',
 ]
 explicit_package_bases = true
 mypy_path = ["$MYPY_CONFIG_FILE_DIR"]

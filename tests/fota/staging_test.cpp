@@ -1,4 +1,4 @@
-#include "receiver/staging.h"
+#include "receiver/app/staging.h"
 
 #include <assert.h>
 #include <string.h>

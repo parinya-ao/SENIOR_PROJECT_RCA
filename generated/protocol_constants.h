@@ -1,6 +1,7 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
-// Generator: tools/config/fota_config.py
-// Source SHA256: 39aaf4e555fd3daaaba103bee100b1ab29c6bd2377fc2ec595a4eb39ba1630e2
+// Generator: tools/generation
+// Source SHA256: 4acb2dedc73763cf95ac4457e1554397242bd43b896cc697c38998f01431acdb
+// Upstream commit: 8d3507e739396ce78040617144fcceba06a03f1f
 #ifndef FOTA_PROTOCOL_CONSTANTS_H_
 #define FOTA_PROTOCOL_CONSTANTS_H_
 
@@ -149,6 +150,7 @@ inline constexpr uint32_t kStorageRawLba = 129024U;
 inline constexpr uint32_t kStorageGoldenLba = 129232U;
 inline constexpr uint32_t kApplicationSlowIntervalMs = 2000U;
 inline constexpr uint32_t kApplicationFastIntervalMs = 200U;
+inline constexpr bool kPolicyAntiRollback = true;
 inline constexpr uint16_t kEepromJournalSlots = 2U;
 inline constexpr uint16_t kEepromFormatVersion = 3U;
 inline constexpr uint16_t kEepromCommitMarker = 165U;
@@ -162,6 +164,7 @@ inline constexpr bool kRadioCrcEnabled = true;
 inline constexpr bool kRadioImplicitHeader = false;
 inline constexpr bool kRadioInvertIq = false;
 inline constexpr uint32_t kRadioTxPowerDbm = 2U;
+inline constexpr uint32_t kRadioCurrentLimitMa = 200U;
 
 }  // namespace fota::config
 

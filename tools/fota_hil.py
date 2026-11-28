@@ -15,9 +15,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from tools import rf_proof
-from tools.config import fota_config
-from tools.config.fota_artifacts import ARTIFACTS, CONFIG
+from tools.adapters import proof as rf_proof
+from tools.adapters.avrdude import AVRDUDE, AVRDUDE_CONF, read_snapshot, require_preserved
+from tools.adapters.capture import Capture
+from tools.firmware.artifacts import ARTIFACTS, CONFIG
+from tools.generation import protocol as fota_config
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_identity import normalize_ihex_region, parse_ihex_image
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
@@ -31,10 +33,7 @@ from tools.fota_media import (
     inspect_sd,
 )
 from tools.fota_metrics import led_observations, radio_observations
-from tools.installed_rf import Capture
-from tools.receiver_boot import AVRDUDE, AVRDUDE_CONF, read_snapshot, require_preserved
 
-CAMPAIGNS = range(2, 12)
 BLKGETSIZE64 = 0x80081272
 BLKSSZGET = 0x1268
 BOOT_TIMEOUT = 45.0
@@ -65,6 +64,11 @@ def terminal_session(lines: list[str]) -> int | None:
     if [event[0] for event in events] != ["START", "SUCCESS"]:
         return None
     return (int(events[0][1], 16) or None) if events[0][1] == events[1][1] else None
+
+
+def campaign(manifest: dict[str, Any]) -> range:
+    """Return the installed versions the built artifact set covers, from 2 upward."""
+    return range(2, max(map(int, manifest["senders"])) + 1)
 
 
 def tracker_ready(lines: list[str], build_id: str, session: int) -> bool:
@@ -98,7 +102,7 @@ def _verified_artifacts() -> tuple[dict[str, Any], str]:
     for row in [
         manifest["boot"],
         *manifest["applications"].values(),
-        *manifest["gateways"].values(),
+        *manifest["senders"].values(),
     ]:
         for entry in row["files"].values():
             name = Path(entry["file"])
@@ -187,7 +191,7 @@ def _gateway_program(proof: rf_proof.ProofRun, row: dict[str, Any], version: int
         raise ValueError(msg)
     path, expected = _exact_hex(row, (start, end))
     name = f"gateway-v{version}-before"
-    before = read_snapshot(proof, name, "gateway", current_target=True)
+    before = read_snapshot(proof, name, "gateway")
     if before["flash"][start:end] == expected:
         return
     argv = (
@@ -196,7 +200,7 @@ def _gateway_program(proof: rf_proof.ProofRun, row: dict[str, Any], version: int
     if proof.command(f"gateway-v{version}-program", argv, 120)[0]:
         msg = "Gateway page programming failed"
         raise OSError(msg)
-    after = read_snapshot(proof, f"gateway-v{version}-after", "gateway", current_target=True)
+    after = read_snapshot(proof, f"gateway-v{version}-after", "gateway")
     require_preserved(before, after, start, end)
     if after["flash"][start:end] != expected:
         msg = "Gateway page readback differs from the verified artifact"
@@ -363,8 +367,8 @@ def _provision(
         raise ValueError(msg)
     key = _key_file(args.key_file)
     desired = _receipt_rows(manifest, config, key)
-    before = read_snapshot(proof, "tracker-before", current_target=True)
-    read_snapshot(proof, "gateway-before", "gateway", current_target=True)
+    before = read_snapshot(proof, "tracker-before")
+    read_snapshot(proof, "gateway-before", "gateway")
     _verify_keys(proof, key)
     if before["eeprom"] != b"\xff" * len(before["eeprom"]):
         msg = "initial V1 provisioning requires an erased Tracker journal"
@@ -417,7 +421,7 @@ def _provision(
     if proof.command("tracker-provision", argv, 120)[0]:
         msg = "Tracker provisioning failed"
         raise OSError(msg)
-    after = read_snapshot(proof, "tracker-after", current_target=True, reviewed_fuses=fuses)
+    after = read_snapshot(proof, "tracker-after", reviewed_fuses=fuses)
     require_preserved(before | {"fuses": fuses, "eeprom": journal}, after, 0, app_span[1])
     if after["flash"][: app_span[1]] != boot_bytes + app_bytes:
         msg = "Tracker BOOT or APPCODE disagrees with the approved readback"
@@ -441,10 +445,10 @@ def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
             {
                 "from": target - 1,
                 "to": target,
-                "gateway": manifest["gateways"].get(str(target)),
+                "gateway": manifest["senders"].get(str(target)),
                 "tracker": manifest["applications"].get(str(target)),
             }
-            for target in CAMPAIGNS
+            for target in campaign(manifest)
         ],
     }
 
@@ -456,9 +460,7 @@ def _check_tracker(
     version: int,
 ) -> dict[str, Any]:
     row = manifest["applications"][str(version)]
-    snapshot = read_snapshot(
-        proof, f"tracker-v{version}-readback", current_target=True, reviewed_fuses=fuses
-    )
+    snapshot = read_snapshot(proof, f"tracker-v{version}-readback", reviewed_fuses=fuses)
     for image, limits in (
         (manifest["boot"], (0, row["flash_region"][0])),
         (row, tuple(row["write_range"])),
@@ -557,9 +559,9 @@ def _run(
         msg = "validated Tracker provisioning receipt is required"
         raise ValueError(msg)
     apps = manifest["applications"]
-    gateways = manifest["gateways"]
-    if any(str(target) not in apps or str(target) not in gateways for target in CAMPAIGNS):
-        msg = "campaign builds for Tracker and Gateway V2 through V11 are required"
+    gateways = manifest["senders"]
+    if any(str(target) not in apps or str(target) not in gateways for target in campaign(manifest)):
+        msg = "campaign builds must cover every Receiver and Sender version"
         raise ValueError(msg)
     enrolled = load_hardware_registry()[DeviceRole.TRACKER]
     fuses = _target_fuses(enrolled.fuses, config)
@@ -581,7 +583,7 @@ def _run(
     capture = Capture(proof)
     try:
         _tracker_preflight(capture, apps)
-        for target in CAMPAIGNS:
+        for target in campaign(manifest):
             row = {"from": target - 1, "to": target, "status": "FAIL"}
             try:
                 gateway, tracker = gateways[str(target)], apps[str(target)]
@@ -622,7 +624,7 @@ def _save_led_timing(folder: Path, source: Path, apps: dict[str, Any]) -> None:
             version,
             apps[str(version)]["led_interval_ms"],
         )
-        for version in range(1, max(CAMPAIGNS) + 1)
+        for version in range(1, len(apps))
     }
     (folder / "led-timing.json").write_text(json.dumps(measurements, indent=2) + "\n")
     if any(item["idle"]["status"] == FAIL for item in measurements.values()):

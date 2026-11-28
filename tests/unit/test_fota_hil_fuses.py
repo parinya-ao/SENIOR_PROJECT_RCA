@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from tools import fota_hil
-from tools.config import fota_config
+from tools.generation import protocol as fota_config
 
 ROOT = Path(__file__).resolve().parents[2]
 

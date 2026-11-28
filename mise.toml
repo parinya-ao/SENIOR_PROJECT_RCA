@@ -4,20 +4,6 @@ d2 = "latest"
 python = "3.14"
 uv = "latest"
 
-[tasks.hello]
-run = "echo hello"
-[tasks.debug_protocol_ACK_NACK]
-description = "Production LoRa DATA/ACK/NACK bench debugger"
-run = "uv run --locked python -m tools.debug_protocol_ack_nack"
-
-[tasks.lora_chat]
-description = "Interactive Gateway ↔ Tracker LoRa debug console"
-run = "uv run --no-sync python -m tools.lora_chat"
-
-[tasks.rf_stress]
-description = "Build a safe dry-run bundle for the isolated LoRa stress suite"
-run = "uv run --locked python -m tools.rf_stress"
-
 [tasks."monitor_reciver"]
 run = """uv run --locked third_party/upditerm/upditerm.py "$(uv run --locked python -c 'from tools.device_detection.hardware_registry import hardware_ports; print(hardware_ports()["receiver"])')" 38400"""
 
@@ -39,7 +25,7 @@ run = "uv run --locked --no-sync mypy"
 
 [tasks."test:fota"]
 description = "FOTA host tests with strict warnings and sanitizers"
-run = "python3 tools/config/fota_config.py --check && bash scripts/quality/fota_tests.sh"
+run = "python3 -m tools generate --check && bash scripts/quality/fota_tests.sh"
 
 [tasks."build:fota"]
 description = "Build and verify Tracker, Golden, Gateway and BOOT artifacts"
@@ -51,7 +37,7 @@ run = "bash scripts/quality/fota_tests.sh --negative && uv run --locked --no-syn
 
 [tasks."check:ssot"]
 description = "Check generated FOTA and legacy contracts and Markdown consumers"
-run = "python3 tools/config/fota_config.py --check && python3 tools/config/generate_lora_config.py --check && python3 -m tools.config.fota_ssot"
+run = "python3 -m tools generate --check"
 
 [tasks."test:fota:hil"]
 description = "Plan the enrolled FOTA bench campaign without accessing hardware by default"

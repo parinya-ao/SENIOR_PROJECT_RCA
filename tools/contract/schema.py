@@ -57,6 +57,36 @@ class SdLayout:
 
 
 @dataclass(frozen=True)
+class Pins:
+    """Pin names of one board; optional pins exist only on boards that wire them."""
+
+    mosi: str
+    miso: str
+    sck: str
+    cs: str
+    rst: str
+    irq: str
+    dio1: str
+    enable: str | None
+    sd_cs: str | None
+    sd_enable: str | None
+    sd_detect: str | None
+    led1: str | None
+    led2: str | None
+    gps_enable: str | None
+
+
+@dataclass(frozen=True)
+class Board:
+    """Immutable wiring of one role's board."""
+
+    spi_route: str
+    node_address: int
+    radio_enable_active_level: int | None
+    pins: Pins
+
+
+@dataclass(frozen=True)
 class RoleMemory:
     """Flash regions and fuse values derived for one device role."""
 
@@ -67,6 +97,7 @@ class RoleMemory:
     codesize_fuse: int
     has_sd: bool
     has_bootloader: bool
+    board: Board
 
 
 @dataclass(frozen=True)
@@ -74,6 +105,7 @@ class Contract:
     """Everything tools may read from the canonical contract."""
 
     fingerprint: str
+    upstream_commit: str
     geometry: FlashGeometry
     receiver: RoleMemory
     gateway: RoleMemory
@@ -81,5 +113,6 @@ class Contract:
     sd: SdLayout
     led_slow_ms: int
     led_fast_ms: int
+    anti_rollback: bool
     raw_config: Mapping[str, object]
     raw_constraint: Mapping[str, object]

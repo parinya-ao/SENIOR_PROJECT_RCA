@@ -720,3 +720,7 @@ scripts/quality/*
 secrets/
 tests/**/__pycache__/
 tools/**/__pycache__/
+!tools/build/
+!tools/build/**
+generated/firmware_image.h
+tools/build/__pycache__/

@@ -240,9 +240,14 @@ TLA+ changes.
 
 RCA is authoritative only for its existing HMAC authentication and key
 derivation contract. Synchronize and verify cross-language crypto vectors
-before dependent production changes. Firmware anti-rollback and high-water
-are outside scope; remove existing policy and do not reintroduce it.
-Preserve session replay protection and journal generation counters.
+before dependent production changes. Firmware-version anti-rollback is
+`[fota.policy] anti_rollback` in config.toml: a normal install is fresh only
+when its firmware_version exceeds the active image's, read from the journal's
+active HEADER. High-water counters and any new persistent security state remain
+out of scope. Golden recovery makes the active version 0, so older images are
+accepted again after a recovery; closing that gap needs new persistent state
+and must be reported, not built silently. Version never replaces HMAC
+verification. Preserve session replay protection and journal generation counters.
 
 Shared FOTA values must originate in one canonical Simulation SSOT.
 Do not add manually maintained configuration copies or memory-layout headers.

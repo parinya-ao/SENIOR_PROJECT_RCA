@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from tools.config.fota_artifacts import ARTIFACTS, ROOT
+from tools.firmware.artifacts import ARTIFACTS, ROOT
 
 EVIDENCE = ARTIFACTS / "offline"
 UV = ["uv", "run", "--locked", "--no-sync"]
@@ -20,9 +20,9 @@ REQUIRED_FLAGS = {"-Werror", "-std=gnu++17"}
 SUPPRESSED_WARNINGS = "-w"
 FOTA_PATH = "fota"
 TIDY = ["mise", "exec", "conda:clang-tools@23.1.6", "--", "clang-tidy-23"]
-APP = "receiver_fota"
-BOOT = "receiver_fota_boot"
-GATEWAY = "sender_fota"
+APP = "receiver"
+BOOT = "receiver_boot"
+GATEWAY = "sender"
 
 
 def _run(name: str, argv: list[str], *, required: bool = True) -> dict[str, Any]:
@@ -58,7 +58,7 @@ def _source_scope() -> tuple[list[str], list[str]]:
     )
     py = sorted(
         str(path.relative_to(ROOT))
-        for folder in ("tools", "tools/config", "tests")
+        for folder in ("tools", "tests")
         for path in (ROOT / folder).glob("*fota*.py")
     )
     return cpp, py
@@ -130,7 +130,7 @@ def _checks() -> dict[str, dict[str, Any]]:
         str(path.relative_to(ROOT)) for path in sorted((ROOT / "src/shared/fota").glob("*.cpp"))
     ] + [
         "src/receiver/bootloader/fota_boot.cpp",
-        "src/receiver/fota_receiver.cpp",
+        "src/receiver/app/fota_receiver.cpp",
         "src/sender/fota_sender.cpp",
     ]
     resource_dir = subprocess.check_output(
@@ -151,9 +151,7 @@ def _checks() -> dict[str, dict[str, Any]]:
         "-Istable_lib/sha256",
     ]
     required = {
-        "generated_fota": [PYTHON, "tools/config/fota_config.py", "--check"],
-        "generated_lora": [PYTHON, "tools/config/generate_lora_config.py", "--check"],
-        "ssot": [PYTHON, "-m", "tools.config.fota_ssot"],
+        "generated": [PYTHON, "-m", "tools", "generate", "--check"],
         "architecture": [PYTHON, "tools/validate_repo_isolation.py"],
         "sanitizers_and_real_bins": ["bash", "scripts/quality/fota_tests.sh", "--artifacts"],
         "pytest": [*UV, "pytest", "-q"],
@@ -181,7 +179,7 @@ def _checks() -> dict[str, dict[str, Any]]:
 
 def main() -> int:
     """Build all campaign images and produce the acceptance record used by HIL."""
-    build = _run("strict_avr_builds", ["bash", "scripts/quality/fota_build.sh", "--campaigns"])
+    build = _run("strict_avr_builds", [PYTHON, "-m", "tools", "build", "--campaign", "11"])
     manifest = ARTIFACTS / "manifest.json"
     results = {"strict_avr_builds": build}
     stack_ok = False
