@@ -76,4 +76,4 @@ Seven non-canonical sources in `config/`: `application.toml`, `arq_test.toml`,
 
 ## Deletions
 
-(none yet)
+- `tools/sender/main.py` (2026-11-28): zero references in Python, mise, scripts, PlatformIO, tests or docs (grep over repo excluding vendored/.pio); it hardcoded an absolute path and was the only `intelhex` user. Replaced by `python -m tools firmware inspect`. `intelhex` dropped from `pyproject.toml`.
