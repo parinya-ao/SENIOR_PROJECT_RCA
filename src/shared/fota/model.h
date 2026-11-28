@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fota_memory_layout.h"
 #include "protocol_constants.h"
 
 namespace fota {

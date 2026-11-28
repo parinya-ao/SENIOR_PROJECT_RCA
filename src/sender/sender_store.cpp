@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "byte_codec.h"
+#include "shared/fota/packet.h"
 
 namespace fota {
 namespace {

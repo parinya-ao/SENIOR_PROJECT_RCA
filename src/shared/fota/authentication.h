@@ -1,7 +1,11 @@
 #ifndef FOTA_SHARED_FOTA_AUTHENTICATION_H_
 #define FOTA_SHARED_FOTA_AUTHENTICATION_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "SHA256.h"
+#include "protocol_constants.h"
 #include "shared/fota/model.h"
 
 namespace fota {

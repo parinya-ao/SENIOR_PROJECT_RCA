@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "artifacts/quality"
 UV = ["uv", "run", "--locked", "--no-sync"]
 PY = [*UV, "python", "-m", "tools"]
+PY_MODULE = [*UV, "python", "-m", "tools.quality.analysis"]
 PYTHON_PATHS = ["tools", "tests"]
 FIRST_PARTY_CPP = (
     "src",
@@ -22,6 +23,7 @@ FIRST_PARTY_CPP = (
     "stable_lib/core",
 )
 # The gate never touches the published artifact set or its write-once Golden.
+STATIC_ANALYSIS = ("tidy", "analyzer", "iwyu", "lizard", "duplication", "docs")
 SCRATCH = {"FOTA_ARTIFACTS_DIR": str(REPORT / "fota")}
 CPP_SUFFIXES = (".h", ".cpp")
 GENERATED_CPP = "avr128da28_generated_layout.h"
@@ -74,6 +76,8 @@ def lint_steps() -> list[Step]:
         Step("ruff-format", [*UV, "ruff", "format", "--check", *PYTHON_PATHS]),
         Step("mypy", [*UV, "mypy"]),
         Step("clang-format", ["clang-format", "--dry-run", "--Werror", *cpp_files()]),
+        Step("tach", [*UV, "tach", "check"]),
+        *(Step(name, [*PY_MODULE, name]) for name in STATIC_ANALYSIS),
     ]
 
 
@@ -92,6 +96,7 @@ def check_steps() -> list[Step]:
         Step("generate", [*PY, "generate", "--check"]),
         Step("architecture", [*UV, "python", "tools/validate_repo_isolation.py"]),
         Step("build", [*PY, "build"], SCRATCH),
+        Step("images", [*PY_MODULE, "images"], SCRATCH),
         *lint_steps(),
         Step("host-tests", [*PY, "test", "--host-only", "--artifacts"], SCRATCH),
         Step("pytest", [*UV, "pytest", "-q"]),

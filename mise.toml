@@ -4,6 +4,12 @@ python = "3.14.10"
 uv = "0.13.10"
 clang = "23.1.6"
 d2 = "0.9.0"
+"conda:clang-tools" = "23.1.6"
+"conda:include-what-you-use" = "0.27"
+"npm:jscpd" = "5.4.3"
+"github:doxygen/doxygen" = "Release_1_18_0"
+"github:tlaplus/tlaplus" = "1.7.4"
+java = "27.0.1.1+4"
 
 [tasks.generate]
 description = "Write generated/ from the exported contract (add --check to verify only)"

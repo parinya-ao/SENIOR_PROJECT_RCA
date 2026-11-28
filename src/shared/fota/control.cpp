@@ -4,6 +4,7 @@
 
 #include "byte_codec.h"
 #include "crc16.h"
+#include "shared/fota/packet.h"
 
 namespace fota {
 namespace {

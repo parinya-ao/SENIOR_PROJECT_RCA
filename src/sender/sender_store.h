@@ -1,8 +1,12 @@
 #ifndef FOTA_SENDER_SENDER_STORE_H_
 #define FOTA_SENDER_SENDER_STORE_H_
 
+#include <stdint.h>
+
+#include "protocol_constants.h"
 #include "shared/fota/control.h"
 #include "shared/fota/journal.h"
+#include "shared/fota/model.h"
 
 namespace fota {
 

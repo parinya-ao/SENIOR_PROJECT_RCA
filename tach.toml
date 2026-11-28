@@ -1,0 +1,76 @@
+source_roots = ["."]
+exclude = ["tests", "third_party", ".venv", ".pio", "artifacts", "generated", "tools/build/pio_*.py"]
+forbid_circular_dependencies = true
+exact = true
+
+# Dependencies point down this list: core <- contract <- generation <- firmware <- build; device_detection sits on firmware.
+[[modules]]
+path = "tools.core"
+depends_on = []
+
+[[modules]]
+path = "tools.contract"
+depends_on = ["tools.core"]
+
+[[modules]]
+path = "tools.generation"
+depends_on = ["tools.core", "tools.contract"]
+
+[[modules]]
+path = "tools.device_detection"
+depends_on = ["tools.firmware"]
+
+[[modules]]
+path = "tools.firmware"
+depends_on = ["tools.core", "tools.contract", "tools.generation"]
+
+[[modules]]
+path = "tools.build"
+depends_on = ["tools.core", "tools.contract", "tools.generation", "tools.firmware"]
+
+[[modules]]
+path = "tools.adapters"
+depends_on = ["tools.device_detection"]
+
+[[modules]]
+path = "tools.fota_media"
+depends_on = []
+
+[[modules]]
+path = "tools.fota_metrics"
+depends_on = []
+
+[[modules]]
+path = "tools.fota_hil"
+depends_on = [
+    "tools.adapters", "tools.device_detection", "tools.firmware", "tools.generation",
+    "tools.fota_media", "tools.fota_metrics",
+]
+
+[[modules]]
+path = "tools.quality"
+depends_on = ["tools.fota_media", "tools.core"]
+
+[[modules]]
+path = "tools.detect_devices"
+depends_on = ["tools.device_detection"]
+
+[[modules]]
+path = "tools.validate_repo_isolation"
+depends_on = []
+
+# Composition root: the only module allowed to see everything.
+[[modules]]
+path = "tools.bootstrap"
+depends_on = ["tools.contract"]
+
+[[modules]]
+path = "tools.cli"
+depends_on = [
+    "tools.bootstrap", "tools.core", "tools.firmware", "tools.generation", "tools.quality",
+    "tools.device_detection", "tools.fota_hil",
+]
+
+[[modules]]
+path = "tools.__main__"
+depends_on = ["tools.cli"]

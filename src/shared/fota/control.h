@@ -1,7 +1,12 @@
 #ifndef FOTA_SHARED_FOTA_CONTROL_H_
 #define FOTA_SHARED_FOTA_CONTROL_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include "protocol_constants.h"
 #include "shared/fota/authentication.h"
+#include "shared/fota/model.h"
 #include "shared/fota/packet.h"
 
 namespace fota {

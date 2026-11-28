@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <limits.h>
 
+#include "crc16.h"
+
 namespace iw::crc {
 
 namespace {

@@ -1,6 +1,10 @@
 #ifndef FOTA_RECEIVER_FOTA_RECEIVER_H_
 #define FOTA_RECEIVER_FOTA_RECEIVER_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include "protocol_constants.h"
 #include "shared/fota/model.h"
 
 namespace fota {

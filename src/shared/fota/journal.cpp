@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "avr128da28_device.h"
 #include "avr128da28_eeprom.h"
 #include "byte_codec.h"
 #include "crc16.h"

@@ -1,0 +1,5 @@
+# function name | reason. Everything else must stay at or below the CCN limit.
+Dispatch | flat switch over event kinds; every case is one line
+WaitingAck | mirrors the TLA+ WaitingAck action one-to-one; splitting breaks traceability
+Retry | mirrors the TLA+ Retry action one-to-one; splitting breaks traceability
+Install | mirrors the TLA+ Install action one-to-one; splitting breaks traceability

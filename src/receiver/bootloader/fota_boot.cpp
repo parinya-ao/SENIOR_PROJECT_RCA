@@ -1,5 +1,8 @@
 #include "receiver/bootloader/fota_boot.h"
 
+#include "fota_memory_layout.h"
+#include "protocol_constants.h"
+
 namespace fota {
 namespace {
 

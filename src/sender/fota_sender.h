@@ -1,6 +1,8 @@
 #ifndef FOTA_SENDER_FOTA_SENDER_H_
 #define FOTA_SENDER_FOTA_SENDER_H_
 
+#include <stdint.h>
+
 #include "shared/fota/model.h"
 
 namespace fota {

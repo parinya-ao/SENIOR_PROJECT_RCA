@@ -14,8 +14,8 @@ from typing import Any
 from tools.contract.loader import load_contract
 from tools.contract.schema import Contract
 from tools.core.errors import FirmwareError
-from tools.device_detection.firmware_identity import parse_ihex_image
 from tools.firmware.adapters.avr_elf import image_bytes
+from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.firmware.linked import IMAGE_SECTION, Target, inspect_elf
 from tools.generation import application, image, service
 
@@ -62,7 +62,7 @@ def _publish(
     elf = Path(shutil.copyfile(source / "firmware.elf", folder / f"{name}.elf"))
     hex_ = Path(shutil.copyfile(source / "firmware.hex", folder / f"{name}.hex"))
     linked = inspect_elf(elf, objdump, target, contract)
-    if linked.memory != parse_ihex_image(hex_.read_text()):
+    if linked.memory != parse_intel_hex(hex_.read_text()):
         msg = f"{name} ELF/HEX load bytes differ"
         raise FirmwareError(msg)
     binary, padded = image_bytes(linked.memory, linked.start, contract.geometry.page_bytes)

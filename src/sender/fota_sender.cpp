@@ -1,5 +1,7 @@
 #include "sender/fota_sender.h"
 
+#include "protocol_constants.h"
+
 namespace fota {
 namespace {
 

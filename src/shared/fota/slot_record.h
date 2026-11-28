@@ -1,7 +1,11 @@
 #ifndef FOTA_SHARED_FOTA_SLOT_RECORD_H_
 #define FOTA_SHARED_FOTA_SLOT_RECORD_H_
 
+#include <stdint.h>
+
+#include "protocol_constants.h"
 #include "shared/fota/journal.h"
+#include "shared/fota/model.h"
 #include "shared/fota/packet.h"
 
 namespace fota {
