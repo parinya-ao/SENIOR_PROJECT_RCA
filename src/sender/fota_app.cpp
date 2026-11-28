@@ -40,7 +40,7 @@ class GatewayHw {
   uint32_t FirmwareVersion() const { return kFotaImageVersion; }
 
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
-    return ((offset + length) <= kFotaImageSize) &&
+    return offset <= kFotaImageSize && length <= kFotaImageSize - offset &&
            (iw::avr128da28::ReadFlash(fota::config::kImageFlashAddress + offset,
                                       out, length) ==
             iw::avr128da28::NvmResult::kOk);

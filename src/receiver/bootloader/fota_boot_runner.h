@@ -116,16 +116,8 @@ class BootRunner {
 
   void Inspect(uint32_t ticket) {
     BootChoice choice{};
-    HeaderImage factory{};
     const bool readable = slots_.Inspect(choice) == FotaStatus::kOk;
-    factory_ = readable && choice.empty;
-    if (factory_) {
-      hw_.FactoryHeader(factory);
-      choice.image = BootImageChoice::kActive;
-      choice.header = factory;
-    }
-    const bool ok = readable && Decode(choice.header) &&
-                    (!factory_ || header_.firmware_version == 1U);
+    const bool ok = readable && !choice.empty && Decode(choice.header);
     image_ = (choice.image == BootImageChoice::kTarget) ? BootImage::kTarget
                                                         : BootImage::kActive;
     golden_active_ = choice.active_golden;
@@ -146,7 +138,7 @@ class BootRunner {
     bool present = false;
     uint32_t crc = 0U;
     return (slots_.Load(slot, present) == FotaStatus::kOk) && present &&
-           slot.candidate.present &&
+           hw_.OpenStorage(slot.raw_layout) && slot.candidate.present &&
            (memcmp(slot.candidate.bytes, image_header_.bytes,
                    config::kHeaderSize) == 0) &&
            (slot.pages_done == PageCount(header_.firmware_size)) &&
@@ -156,27 +148,27 @@ class BootRunner {
   }
 
   bool AuthenticateGolden(uint32_t ticket) {
-    HeaderImage golden{};
+    Slot slot{};
+    bool present = false;
     uint32_t crc = 0U;
-    hw_.GoldenHeader(golden);
     const bool ok =
-        Decode(golden) &&
-        (golden_.Authenticate(header_, golden_key_, crc) == FotaStatus::kOk);
+        slots_.Load(slot, present) == FotaStatus::kOk && present &&
+        Decode(slot.raw_layout.golden_header) &&
+        hw_.OpenStorage(slot.raw_layout) &&
+        golden_.Authenticate(header_, golden_key_, crc) == FotaStatus::kOk;
     image_ = BootImage::kGolden;
     golden_active_ = true;
-    factory_ = false;
     Done(ticket, ok, false);
     return ok;
   }
 
-  bool CheckActiveFlash() {
+  bool CheckGoldenFlash() {
     Slot slot{};
     bool present = false;
-    if (slots_.Load(slot, present) != FotaStatus::kOk || !present) return false;
-    image_ = BootImage::kActive;
-    golden_active_ = slot.active_golden;
-    failed_ = true;
-    return Decode(slot.active) && AuthenticateFlash();
+    image_ = BootImage::kGolden;
+    golden_active_ = true;
+    return slots_.Load(slot, present) == FotaStatus::kOk && present &&
+           Decode(slot.raw_layout.golden_header) && AuthenticateFlash();
   }
 
   bool PageSource(uint32_t address, uint8_t* page) {
@@ -230,14 +222,9 @@ class BootRunner {
       Done(action.ticket, AuthenticateStaged(), false);
     } else if (kind == ActionKind::kAuthenticateGolden) {
       (void)AuthenticateGolden(action.ticket);
-    } else if (kind == ActionKind::kCheckActiveFlash) {
-      Done(action.ticket, CheckActiveFlash(), false);
+
     } else if (kind == ActionKind::kCheckGoldenFlash) {
-      HeaderImage golden{};
-      hw_.GoldenHeader(golden);
-      image_ = BootImage::kGolden;
-      golden_active_ = true;
-      Done(action.ticket, Decode(golden) && AuthenticateFlash(), false);
+      Done(action.ticket, CheckGoldenFlash(), false);
     } else if (kind == ActionKind::kClaimWrite) {
       Done(action.ticket, slots_.Claim() == FotaStatus::kOk, false);
     } else if (kind == ActionKind::kClaimReadback) {
@@ -258,8 +245,7 @@ class BootRunner {
     const ActionKind kind = action.kind;
     if (kind == ActionKind::kFinalizeWrite) {
       Done(action.ticket,
-           slots_.Finalize(image_header_, golden_active_, failed_) ==
-               FotaStatus::kOk,
+           slots_.Finalize(image_header_, golden_active_) == FotaStatus::kOk,
            true);
     } else if (kind == ActionKind::kFinalizeReadback) {
       BootChoice choice{};
@@ -271,9 +257,13 @@ class BootRunner {
                        config::kHeaderSize) == 0),
            true);
     } else if (kind == ActionKind::kPrepareHandoff) {
-      if (AuthenticateFlash() &&
-          (!factory_ ||
-           slots_.Finalize(image_header_, false) == FotaStatus::kOk)) {
+      BootChoice choice{};
+      if (slots_.Inspect(choice) == FotaStatus::kOk &&
+          choice.image == BootImageChoice::kActive && choice.header.present &&
+          image_header_.present &&
+          memcmp(choice.header.bytes, image_header_.bytes,
+                 config::kHeaderSize) == 0 &&
+          AuthenticateFlash()) {
         BootEvent event{};
         event.kind = BootEventKind::kHandoffReady;
         event.ticket = action.ticket;
@@ -299,9 +289,7 @@ class BootRunner {
   HeaderImage image_header_{};
   BootImage image_ = BootImage::kNone;
   bool claimed_ = false;
-  bool factory_ = false;
   bool golden_active_ = false;
-  bool failed_ = false;
   uint8_t device_key_[kKeyBytes] = {};
   uint8_t golden_key_[kKeyBytes] = {};
   BootEvent queue_[kBootQueueDepth] = {};

@@ -27,20 +27,32 @@ class BootHw {
            iw::avr128da28::NvmResult::kOk;
   }
 
-  bool FlashErase(uint32_t) { return true; }
+  bool FlashErase(uint32_t address) {
+    return iw::avr128da28::EraseApplicationPage(address) ==
+           iw::avr128da28::NvmResult::kOk;
+  }
 
   bool FlashWrite(uint32_t address, const uint8_t* page) {
     const iw::avr128da28::NvmResult result =
-        iw::avr128da28::ProgramPageIfChanged(address, page);
+        iw::avr128da28::ProgramApplicationPage(address, page);
     return (result == iw::avr128da28::NvmResult::kOk) ||
            (result == iw::avr128da28::NvmResult::kUnchanged);
   }
 
-  void FactoryHeader(fota::HeaderImage& out) const {
-    storage.ReadHeader(false, out);
-  }
-  void GoldenHeader(fota::HeaderImage& out) const {
-    storage.ReadHeader(true, out);
+  bool OpenStorage(const fota::RawLayout& layout) {
+    if (storage_ready_) return true;
+    digitalWriteFast(LORA_PIN_CS, HIGH);
+    pinModeFast(LORA_PIN_CS, OUTPUT);
+    digitalWriteFast(LORA_PIN_SD_CS, HIGH);
+    pinModeFast(LORA_PIN_SD_CS, OUTPUT);
+    digitalWriteFast(LORA_PIN_SD_ENABLE, HIGH);
+    pinModeFast(LORA_PIN_SD_ENABLE, OUTPUT);
+    digitalWriteFast(LORA_PIN_SD_ENABLE, LOW);
+    delay(50);
+    storage_ready_ = SPI.swap(LORA_SPI_ROUTE) &&
+                     card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
+                     storage.OpenRaw(layout, card.cardSize());
+    return storage_ready_;
   }
 
   void JumpToApplication(uint32_t address) {
@@ -58,6 +70,9 @@ class BootHw {
   }
 
   void Log(const char*, uint32_t, uint32_t) {}
+
+ private:
+  bool storage_ready_ = false;
 };
 
 BootHw hardware;
@@ -70,20 +85,9 @@ namespace fota_boot_app {
 
 void Initialize() {
   uint8_t key[iw::avr128da28::kHmacKeyBytes];
-  digitalWriteFast(LORA_PIN_CS, HIGH);
-  pinModeFast(LORA_PIN_CS, OUTPUT);
-  digitalWriteFast(LORA_PIN_SD_CS, HIGH);
-  pinModeFast(LORA_PIN_SD_CS, OUTPUT);
-  digitalWriteFast(LORA_PIN_SD_ENABLE, HIGH);
-  pinModeFast(LORA_PIN_SD_ENABLE, OUTPUT);
-  digitalWriteFast(LORA_PIN_SD_ENABLE, LOW);
-  delay(50);
-  const bool ready = SPI.swap(LORA_SPI_ROUTE) &&
-                     card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
-                     storage.Open(card.cardSize()) &&
-                     (iw::avr128da28::ReadHmacKey(key) ==
-                      iw::avr128da28::ProvisioningResult::kOk) &&
-                     (runner.Begin(key) == fota::FotaStatus::kOk);
+  const bool ready = iw::avr128da28::ReadHmacKey(key) ==
+                         iw::avr128da28::ProvisioningResult::kOk &&
+                     runner.Begin(key) == fota::FotaStatus::kOk;
   memset(key, 0, sizeof key);
   if (!ready) {
     hardware.HoldForUpdi();

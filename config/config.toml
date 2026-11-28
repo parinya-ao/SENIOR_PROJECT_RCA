@@ -1,6 +1,6 @@
 # GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/config.toml
 # Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
-# Source SHA256: 9ab6e68a1ba7482b5fe03040f508645c9957e0dc863ec8679602426db8059e3e
+# Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
 [protocol]
 # Version encoded in HEADER packets and accepted by the schema validators.
 version = 1
@@ -113,7 +113,7 @@ device = 1
 key_version = 1
 
 [fota.image]
-flash_address = 0x10000
+flash_address = 0xC800
 
 [fota.storage]
 sector_bytes = 512
@@ -127,6 +127,18 @@ fast_interval_ms = 200
 flash_bytes = 131072
 flash_page_bytes = 512
 eeprom_bytes = 512
+
+[radio]
+frequency_hz = 915000000
+spreading_factor = 7
+bandwidth_hz = 125000
+coding_rate = "4/5"
+preamble_symbols = 8
+sync_word = 0x12
+crc_enabled = true
+implicit_header = false
+invert_iq = false
+tx_power_dbm = 2
 
 [eeprom]
 journal_slots = 2

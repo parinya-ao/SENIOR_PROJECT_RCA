@@ -45,8 +45,7 @@ static_assert(kBootloaderBootPages == 0x30U);
 static_assert(kBootloaderCodePages == 0U);
 static_assert(kStorageStageBaseOffset == 0U);
 static_assert(kStorageGoldenBaseOffset == 0x1A000U);
-static_assert(kStorageMetadataOffset == 0x34000U);
-static_assert(kStorageExtent == 0x34200U);
+static_assert(kStorageExtent == 0x34000U);
 static_assert(kSenderStartRetries == 1U);
 static_assert(kReceiverWriteTimeMs == 3000U);
 }  // namespace

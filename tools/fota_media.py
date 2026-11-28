@@ -12,9 +12,86 @@ FAT32_MAX_CLUSTERS = 0x0FFFFFF4
 FAT32_MAX_CLUSTER_SECTORS = 128
 FAT32_FIRST_CLUSTER = 2
 SECTOR_SIGNATURE = b"\x55\xaa"
-METADATA_MARKER = b"IWFOTA\x01\x00"
 GOLDEN_LABEL = b"IWING-FOTA-GOLDEN-IMAGE-v1"
 KEY_BYTES = 32
+HEADER_BYTES = struct.calcsize("<BBIIII32sH")
+GOLDEN_SHORT_NAME = b"GOLDEN  HDR"
+FAT32_END = 0x0FFFFFF8
+FAT_ENTRY_BYTES = 4
+
+
+def receiver_eeprom(active: bytes, golden: bytes, config: dict[str, Any]) -> bytes:
+    """Encode the canonical initial Receiver v3 A/B journal image."""
+    if len(active) != HEADER_BYTES or len(golden) != HEADER_BYTES:
+        raise ValueError("Receiver provisioning requires two complete HEADERs")
+    control = config["fota"]["control"]
+    storage = config["fota"]["storage"]
+    body = struct.pack("<BI", config["eeprom"]["format_version"], 1)
+    body += struct.pack("<BIHIIIBB", 0x0B, 0, 0, 0, 0, control["device"], control["key_version"], 0)
+    body += bytes(HEADER_BYTES) + active + bytes(HEADER_BYTES)
+    body += struct.pack("<III", 0, storage["golden_lba"], storage["raw_lba"]) + golden
+    record = body + struct.pack("<H", binascii.crc_hqx(body, 0xFFFF))
+    record += bytes([config["eeprom"]["commit_marker"]])
+    return record.ljust(config["hardware"]["eeprom_bytes"], b"\xff")
+
+
+def _fat_link(stream: BinaryIO, start: int, cluster: int) -> int:
+    stream.seek(start * SECTOR_BYTES + cluster * FAT_ENTRY_BYTES)
+    link = stream.read(FAT_ENTRY_BYTES)
+    if len(link) != FAT_ENTRY_BYTES:
+        raise ValueError("short FAT chain")
+    return int(struct.unpack("<I", link)[0] & 0x0FFFFFFF)
+
+
+def golden_header_offset(stream: BinaryIO, capacity: int, config: dict[str, Any]) -> int:
+    """Locate an existing single-cluster GOLDEN.HDR without changing the FAT."""
+    inspect_sd(stream, capacity, config)
+    fat, *_ = _partition_entries(_sector(stream, 0), capacity)
+    bpb = _sector(stream, fat[1])
+    cluster_sectors = bpb[13]
+    reserved = struct.unpack_from("<H", bpb, 14)[0]
+    fat_sectors = struct.unpack_from("<I", bpb, 36)[0]
+    first_data = fat[1] + reserved + bpb[16] * fat_sectors
+    clusters = (
+        struct.unpack_from("<I", bpb, 32)[0] - reserved - bpb[16] * fat_sectors
+    ) // cluster_sectors
+    cluster = struct.unpack_from("<I", bpb, 44)[0]
+    visited = set()
+    found: int | None = None
+    while (
+        FAT32_FIRST_CLUSTER <= cluster < clusters + FAT32_FIRST_CLUSTER and cluster not in visited
+    ):
+        visited.add(cluster)
+        stream.seek((first_data + (cluster - 2) * cluster_sectors) * SECTOR_BYTES)
+        directory = stream.read(cluster_sectors * SECTOR_BYTES)
+        if len(directory) != cluster_sectors * SECTOR_BYTES:
+            raise ValueError("short FAT root directory")
+        for offset in range(0, len(directory), 32):
+            entry = directory[offset : offset + 32]
+            if entry[0] == 0:
+                if found is None:
+                    raise ValueError("missing GOLDEN.HDR; prepare canonical media first")
+                return found
+            if entry[:11] == GOLDEN_SHORT_NAME and not entry[11] & 0x18:
+                file_cluster = (struct.unpack_from("<H", entry, 20)[0] << 16) | struct.unpack_from(
+                    "<H", entry, 26
+                )[0]
+                if (
+                    found is not None
+                    or not FAT32_FIRST_CLUSTER <= file_cluster < clusters + FAT32_FIRST_CLUSTER
+                    or struct.unpack_from("<I", entry, 28)[0] != HEADER_BYTES
+                ):
+                    raise ValueError("invalid GOLDEN.HDR extent")
+                if (
+                    file_cluster in visited
+                    or _fat_link(stream, fat[1] + reserved, file_cluster) < FAT32_END
+                ):
+                    raise ValueError("GOLDEN.HDR must occupy one allocated cluster")
+                found = (first_data + (file_cluster - 2) * cluster_sectors) * SECTOR_BYTES
+        cluster = _fat_link(stream, fat[1] + reserved, cluster)
+        if cluster >= FAT32_END and found is not None:
+            return found
+    raise ValueError("invalid FAT root chain or missing GOLDEN.HDR")
 
 
 def image_header(image: bytes, key: bytes, version: int, session: int = 1) -> bytes:
@@ -99,8 +176,8 @@ def inspect_sd(stream: BinaryIO, capacity: int, config: dict[str, Any]) -> int:
     if fat[0] not in FAT32_TYPES or raw[0] != storage["raw_partition_type"]:
         msg = "partition 1 must be FAT32 and partition 2 must be the reserved raw type"
         raise ValueError(msg)
-    if raw[2] * SECTOR_BYTES < storage["extent"]:
-        msg = "raw partition is too small for both slots and metadata"
+    if raw[1] != storage["raw_lba"] or raw[2] * SECTOR_BYTES != storage["extent"]:
+        msg = "raw partition differs from the canonical staging and Golden layout"
         raise ValueError(msg)
     _fat32_extent(_sector(stream, fat[1]), fat[2])
     return raw[1] * SECTOR_BYTES

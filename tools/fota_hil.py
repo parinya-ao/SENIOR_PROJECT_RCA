@@ -23,7 +23,8 @@ from tools.device_detection.firmware_identity import normalize_ihex_region, pars
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 from tools.fota_media import (
     KEY_BYTES,
-    METADATA_MARKER,
+    golden_header_offset,
+    receiver_eeprom,
     SECTOR_BYTES,
     golden_key,
     image_header,
@@ -265,14 +266,10 @@ def _verify_keys(proof: rf_proof.ProofRun, key: bytes) -> None:
 
 def _receipt_rows(manifest: dict[str, Any], config: dict[str, Any], key: bytes) -> list[bytes]:
     apps = manifest["applications"]
-    factory = (ARTIFACTS / apps["1"]["files"]["bin"]["file"]).read_bytes()
     golden = (ARTIFACTS / apps["0"]["files"]["bin"]["file"]).read_bytes()
     control = config["fota"]["control"]
     recovery_key = golden_key(key, control["device"], control["key_version"])
-    metadata = (
-        METADATA_MARKER + image_header(factory, key, 1) + image_header(golden, recovery_key, 0)
-    )
-    return [golden + b"\xff" * (-len(golden) % SECTOR_BYTES), metadata.ljust(SECTOR_BYTES, b"\xff")]
+    return [golden + b"\xff" * (-len(golden) % SECTOR_BYTES), image_header(golden, recovery_key, 0)]
 
 
 def _provision_sd(
@@ -291,12 +288,15 @@ def _provision_sd(
         rows = []
         for index, (offset, data) in enumerate(
             zip(
-                (storage["golden_base_offset"], storage["metadata_offset"]),
+                (
+                    base + storage["golden_base_offset"],
+                    golden_header_offset(stream, capacity, config),
+                ),
                 desired,
                 strict=True,
             )
         ):
-            start = base + offset
+            start = offset
             before = _read_at(stream, start, len(data))
             backup_name = f"sd-backup-{index}.bin"
             (proof.run_dir / backup_name).write_bytes(before)
@@ -318,10 +318,13 @@ def _write_sd(
     with stream:
         base = inspect_sd(stream, capacity, config)
         storage = config["fota"]["storage"]
-        offsets = (storage["golden_base_offset"], storage["metadata_offset"])
+        offsets = (
+            base + storage["golden_base_offset"],
+            golden_header_offset(stream, capacity, config),
+        )
         for row, offset, data in zip(rows, offsets, desired, strict=True):
             if (
-                row["start"] != base + offset
+                row["start"] != offset
                 or row["end"] - row["start"] != len(data)
                 or sha(_read_at(stream, row["start"], len(data))) != row["sha256_before"]
             ):
@@ -373,6 +376,10 @@ def _provision(
     app_span = tuple(app["write_range"])
     boot_hex, boot_bytes = _exact_hex(boot, boot_span)
     app_hex, app_bytes = _exact_hex(app, app_span)
+    factory = (ARTIFACTS / app["files"]["bin"]["file"]).read_bytes()
+    journal = receiver_eeprom(image_header(factory, key, 1), desired[1], config)
+    journal_path = proof.run_dir / "receiver-eeprom-v3.bin"
+    journal_path.write_bytes(journal)
     fuses = _target_fuses(before["fuses"], config)
     changes = {
         str(index): value for index, value in enumerate(fuses) if before["fuses"][index] != value
@@ -389,6 +396,7 @@ def _provision(
         "fuse_writes": changes,
         "sd_device": str(sd_device),
         "sd_writes": rows,
+        "eeprom_write": {"range": [0, len(journal)], "sha256": sha(journal)},
     }
     proof.note("provision-plan.json", json.dumps(plan, indent=2) + "\n")
     if args.mode == PREPARE_PROVISION:
@@ -404,13 +412,14 @@ def _provision(
     ):
         if before["flash"][start:end] != data:
             argv += _page_args(path, start, end)
+    argv += ["-U", f"eeprom:w:{journal_path}:r"]
     for index, value in changes.items():
         argv += ["-U", f"fuse{index}:w:{value:#04x}:m"]
     if proof.command("tracker-provision", argv, 120)[0]:
         msg = "Tracker provisioning failed"
         raise OSError(msg)
     after = read_snapshot(proof, "tracker-after", current_target=True, reviewed_fuses=fuses)
-    require_preserved(before | {"fuses": fuses}, after, 0, app_span[1])
+    require_preserved(before | {"fuses": fuses, "eeprom": journal}, after, 0, app_span[1])
     if after["flash"][: app_span[1]] != boot_bytes + app_bytes:
         msg = "Tracker BOOT or APPCODE disagrees with the approved readback"
         raise ValueError(msg)

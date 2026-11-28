@@ -4,9 +4,6 @@ schema_version = 2
 
 [device_profiles.AVR128DA28]
 signature_hex = "1e970a"
-flash_bytes = 131072
-flash_page_bytes = 512
-eeprom_bytes = 512
 
 [device_profiles.AVR128DA28.fuse_offsets]
 bodcfg = 1

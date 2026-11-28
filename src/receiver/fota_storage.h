@@ -8,17 +8,25 @@
 
 namespace fota {
 
-inline constexpr uint8_t kStorageMarker[] = {'I', 'W', 'F', 'O',
-                                             'T', 'A', 1U,  0U};
-static_assert(sizeof kStorageMarker + 2U * config::kHeaderSize <=
-              config::kStorageSectorBytes);
-
 /// Bounded byte access to a validated FOTA partition on a shared SD card.
 template <typename Raw>
 class FotaStorage {
  public:
   /// Borrow the raw card adapter for the lifetime of the view.
   explicit FotaStorage(Raw& raw) : raw_(raw) {}
+
+  bool OpenRaw(const RawLayout& layout, uint32_t capacity_sectors) {
+    base_ = 0U;
+    if (layout.data_start != config::kStorageRawLba ||
+        layout.golden != config::kStorageGoldenLba ||
+        (layout.staged != 0U && layout.staged != layout.data_start) ||
+        capacity_sectors < config::kStorageRawLba ||
+        capacity_sectors - config::kStorageRawLba <
+            config::kStorageExtent / config::kStorageSectorBytes)
+      return false;
+    base_ = ByteOffset(layout.data_start);
+    return true;
+  }
 
   /// Keep both slots inaccessible until MBR and FAT32 geometry agree.
   bool Open(uint32_t capacity_sectors) {
@@ -33,7 +41,8 @@ class FotaStorage {
     const Partition& fota = entries[1];
     if ((fat.type != 0x0BU && fat.type != 0x0CU) ||
         fota.type != config::kStorageRawPartitionType ||
-        fota.count < config::kStorageExtent / config::kStorageSectorBytes ||
+        fota.start != config::kStorageRawLba ||
+        fota.count != config::kStorageExtent / config::kStorageSectorBytes ||
         !raw_.read(ByteOffset(fat.start), sector, sizeof sector) ||
         !Fat32Fits(sector, fat.count)) {
       return false;
@@ -52,19 +61,6 @@ class FotaStorage {
   bool write(uint64_t offset, const uint8_t* data, uint16_t length) {
     return base_ != 0U && Fits(offset, length, config::kStorageSlotBytes) &&
            raw_.write(base_ + offset, data, length);
-  }
-
-  /// Read the selected encoded header after checking the format marker.
-  void ReadHeader(bool golden, HeaderImage& out) {
-    out = {};
-    uint8_t marker[sizeof kStorageMarker];
-    const uint64_t offset = config::kStorageMetadataOffset;
-    if (read(offset, marker, sizeof marker) &&
-        memcmp(marker, kStorageMarker, sizeof marker) == 0) {
-      const uint64_t header_offset =
-          offset + sizeof marker + (golden ? config::kHeaderSize : 0U);
-      out.present = read(header_offset, out.bytes, config::kHeaderSize);
-    }
   }
 
  private:

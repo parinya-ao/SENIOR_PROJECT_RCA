@@ -19,11 +19,15 @@ static void CheckRawStorage() {
   uint8_t output[3] = {};
   assert(raw.read(511, output, sizeof output));
   assert(memcmp(output, data, sizeof output) == 0);
+  card.sectors[1][0] = 0x55;
+  assert(raw.sync());
+  assert(raw.read(512, output, 1) && output[0] == 0x55);
 
   card.fail_write = 1;
   const uint8_t changed = 0xa5;
   assert(!raw.write(512, &changed, 1));
-  assert(raw.read(512, output, 1) && output[0] == 2);
+  assert(!raw.sync());
+  assert(raw.read(512, output, 1) && output[0] == 0x55);
 
   card.fail_read = 2;
   assert(!raw.read(1024, output, 1));

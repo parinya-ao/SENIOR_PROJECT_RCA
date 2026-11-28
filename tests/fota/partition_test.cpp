@@ -8,9 +8,9 @@ namespace {
 
 using namespace fota::config;
 constexpr uint32_t kFatStart = 2048U;
-constexpr uint32_t kFatSectors = 70000U;
+constexpr uint32_t kFatSectors = 126976U;
 constexpr uint32_t kRawStart = kFatStart + kFatSectors;
-constexpr uint32_t kRawSectors = 417U;
+constexpr uint32_t kRawSectors = 416U;
 constexpr uint64_t kRawBase = static_cast<uint64_t>(kRawStart) * 512U;
 
 struct Card {
@@ -50,7 +50,7 @@ Card ValidCard() {
   iw::core::StoreLittleEndian16(card.fat + 14, 32U);
   card.fat[16] = 2U;
   iw::core::StoreLittleEndian32(card.fat + 32, kFatSectors);
-  iw::core::StoreLittleEndian32(card.fat + 36, 550U);
+  iw::core::StoreLittleEndian32(card.fat + 36, 1000U);
   iw::core::StoreLittleEndian32(card.fat + 44, 2U);
   return card;
 }
@@ -69,8 +69,9 @@ void BoundsAndWriteProtection() {
   assert(card.writes == 2U);
   assert(storage.read(0x1A000U, data, 1U) &&
          card.last_offset == kRawBase + 0x1A000U);
-  assert(storage.read(0x341FFU, data, 1U));
-  assert(!storage.read(0x341FFU, data, 2U));
+  assert(storage.read(0x33FFFU, data, 1U));
+  assert(!storage.read(0x33FFFU, data, 2U));
+  assert(!storage.read(0x34000U, data, 1U));
   assert(!storage.read(UINT64_MAX, data, 1U));
 }
 
@@ -79,6 +80,8 @@ void InvalidGeometry() {
   fota::FotaStorage<Card> storage(card);
   constexpr uint32_t capacity = kRawStart + kRawSectors;
   assert(!storage.Open(capacity - 1U));
+  Partition(card.mbr + 462, 0xDAU, kRawStart + 1U, kRawSectors);
+  assert(!storage.Open(capacity + 1U));
   Partition(card.mbr + 462, 0xDAU, kRawStart - 1U, kRawSectors);
   assert(!storage.Open(capacity));
   Partition(card.mbr + 462, 0xDAU, kRawStart, kRawSectors - 1U);

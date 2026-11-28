@@ -7,9 +7,11 @@
 namespace fota {
 
 inline constexpr uint16_t kSlotFieldBytes = 21U;
-inline constexpr uint16_t kLegacySlotPayloadBytes =
+inline constexpr uint16_t kSlotHeaderPayloadBytes =
     kSlotFieldBytes + (3U * config::kHeaderSize);
-inline constexpr uint16_t kSlotPayloadBytes = kLegacySlotPayloadBytes + 4U;
+inline constexpr uint16_t kRawLayoutBytes = 12U + config::kHeaderSize;
+inline constexpr uint16_t kSlotPayloadBytes =
+    kSlotHeaderPayloadBytes + kRawLayoutBytes;
 
 static_assert(kSlotPayloadBytes <= kJournalMaxPayload);
 
@@ -21,6 +23,13 @@ struct HeaderImage {
   uint8_t bytes[config::kHeaderSize];
 };
 
+struct RawLayout {
+  uint32_t staged;
+  uint32_t golden;
+  uint32_t data_start;
+  HeaderImage golden_header;
+};
+
 struct Slot {
   SlotKind kind;
   HeaderImage candidate;
@@ -30,7 +39,7 @@ struct Slot {
   uint32_t extent;
   uint32_t consumed;
   uint32_t staged_crc;
-  uint32_t high_water;
+  RawLayout raw_layout;
   bool active_golden;
   bool report;
   bool claimed;
@@ -53,7 +62,8 @@ struct BootChoice {
 
 class SlotStore {
  public:
-  [[nodiscard]] FotaStatus Open(uint32_t device, uint8_t key_version);
+  [[nodiscard]] FotaStatus Open(uint32_t device, uint8_t key_version,
+                                const RawLayout* factory_layout = nullptr);
   [[nodiscard]] FotaStatus Load(Slot& slot, bool& present) const;
   [[nodiscard]] FotaStatus SaveProgress(SlotKind kind,
                                         const HeaderImage& candidate,
@@ -72,6 +82,7 @@ class SlotStore {
   Journal journal_;
   uint32_t device_ = 0U;
   uint8_t key_version_ = 0U;
+  RawLayout factory_layout_{};
 };
 
 }  // namespace fota

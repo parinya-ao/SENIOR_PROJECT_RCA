@@ -1,10 +1,10 @@
 # FOTA architecture and alignment status
 
-This document describes the implemented checkpoint, not completion of the full
-alignment. Simulation is authoritative for behavior and storage. RCA's active
-storage still uses EEPROM v2 and a 417-sector RAW extent; its Sender still embeds
-an image, and its boot adapter requires SD initialization. Those incompatibilities
-remain open in [the audit](audit/FOTA_DUPLICATION_AUDIT.md).
+Simulation is authoritative for configuration, behavior and storage. RCA consumes
+its fingerprinted configuration export, Receiver EEPROM v3 and 416-sector raw
+layout. The Bootloader authenticates active Flash before accessing optional SD.
+Gateway firmware remains embedded by design. Hardware acceptance is pending;
+see [the audit](audit/FOTA_DUPLICATION_AUDIT.md).
 
 ## Repository authority
 
@@ -40,9 +40,10 @@ Verify with the same export command plus `--check`, Simulation's
 `mise run generate_check`, and RCA's `python3 tools/config/fota_config.py --check`.
 Export twice to confirm identical bytes. The pytest export test does this.
 Diagnostic radio board configuration remains in `config/lora_system.toml`;
-Receiver FOTA geometry overrides only FOTA role outputs. Test timing profiles and
-formal abstraction constants are still separate; full configuration consolidation
-is not claimed at this checkpoint.
+Receiver FOTA geometry overrides only FOTA role outputs. FOTA radio values, retries, timing and control identity consume the canonical
+export. Receiver operation tolerance remains distinct from radio launch tolerance.
+Explicit demo timing and loss-campaign retry inputs are fixtures. Formal models
+remain exclusively in Simulation.
 
 ## Receiver Flash
 
@@ -73,8 +74,9 @@ flowchart TB
 ```
 
 The 64 MiB media size is a Simulation fixture. It is distinct from physical SD
-capacity. RCA currently adds a raw metadata sector and cannot yet consume this
-reference layout unchanged.
+capacity. Receiver applications read FAT32 GOLDEN.HDR and compare it with the
+persisted RawLayout. Boot uses the cached layout and raw reads without mounting
+FAT. No extra metadata sector or marker format is accepted.
 
 ## Simulation Receiver EEPROM v3
 
@@ -94,7 +96,9 @@ flowchart TB
 
 RawLayout contains three LE32 LBAs and the 52-byte Golden header. The existing
 valid slot survives until the alternate slot commits. Generation exhaustion and
-inconsistent committed records fail closed. RCA v2 is still incompatible.
+inconsistent committed records fail closed. RCA serializes the same bytes;
+legacy records are rejected without migration or erasure. Golden identity is
+inferred from its persisted header, not an extra on-wire flag.
 
 ## Sender firmware loading
 
@@ -107,8 +111,11 @@ flowchart LR
 ```
 
 The Gateway daughterboard SSOT does not establish an SD interface. No SD pins or
-hardware support have been invented. Replacing the active embedded source remains
-required; it is not reported as implemented.
+hardware support have been invented. The embedded source is EXPECTED_DIFFERENCE_BY_DESIGN. Bounds, exact linked
+payload bytes, metadata and authentication remain checked. Its canonical
+placement is 0xC800, below the old 0x10000 origin, so the current Receiver image
+fits without changing the Gateway's protected tail. ELF checks reject overlapping
+loads or out-of-range bytes.
 
 ## Simulation Sender FSM overview
 
@@ -157,8 +164,10 @@ stateDiagram-v2
   RUN_APP --> WAIT_UPDI: unsafe finalization or handoff
 ```
 
-RCA's adapter and pending-install transitions still require differential alignment;
-matching state names does not establish equivalence.
+Live differential tests replay the existing native event corpora against the
+current Python reference, comparing contexts and ordered actions. A claimed target
+that fails Flash authentication checks installed Golden before recovery; it does
+not reinstall the claimed staged target.
 
 ## Authentication and key derivation
 
@@ -227,7 +236,9 @@ flowchart TD
 
 Pending intent has additional claim and recovery rules in `fsm/bootloader.py`.
 This diagram does not authorize booting an arbitrary old image over pending intent.
-RCA's unconditional SD initialization remains an open incompatibility.
+RCA initializes keys and metadata before optional SD access. Authenticated active
+Flash can hand off with SD absent. Unprovisioned or incompatible journals fail
+closed; provisioning requires an explicit, reviewed v3 EEPROM image.
 
 ## Differential verification at this checkpoint
 
@@ -237,14 +248,18 @@ flowchart LR
   V --> N[Native executable linked to actual RCA sources]
   P --> B[Compare complete bytes]
   N --> B
-  B --> R[84 comparisons: 3 keys, 2 tags, INSTALL, STATUS per context]
+  B --> R[92 comparisons: keys, tags, packets, control and CRC]
 ```
 
 Run Simulation `uv run pytest -q tests/test_rca_crypto.py`. The test finds RCA as a
 sibling checkout or through `RCA_REPOSITORY`; unavailable source produces an
-explicit skip. Native EEPROM, SD-image and full FSM trace differential comparisons
-remain open. Python traces against TLC are a separate existing check.
+explicit skip. `tests/test_rca_storage.py` compares complete Sender and Receiver EEPROM images,
+Receiver transactions reopened at each durable boundary, corruption rejection,
+and POC-formatted SD media. `tests/test_rca_fsm.py` compares 2,769 Sender, 4,342
+Receiver and 2,605 Bootloader events with the actual RCA implementations. Python
+traces against TLC remain a separate check; this is bounded trace conformance,
+not a claim of universal equivalence.
 
-Firmware anti-rollback removal is still pending in RCA. The accepted project
-decision permits older authenticated firmware and may reintroduce vulnerabilities
-fixed in newer versions; session replay protection must remain.
+Firmware floor/high-water rejection has been removed. Older authenticated
+firmware is permitted and can restore vulnerabilities fixed in newer versions.
+Consumed-session replay protection and journal generation checks remain active.

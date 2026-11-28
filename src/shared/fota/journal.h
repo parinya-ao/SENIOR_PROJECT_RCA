@@ -5,13 +5,14 @@
 
 namespace fota {
 
-inline constexpr uint16_t kJournalEepromBytes = 512U;
-inline constexpr uint16_t kJournalSlotBytes = kJournalEepromBytes / 2U;
+inline constexpr uint16_t kJournalEepromBytes = FOTA_EEPROM_BYTES;
+inline constexpr uint16_t kJournalSlotBytes =
+    kJournalEepromBytes / config::kEepromJournalSlots;
 inline constexpr uint16_t kJournalHeaderBytes = 5U;
 inline constexpr uint16_t kJournalTrailerBytes = 3U;
 inline constexpr uint16_t kJournalMaxPayload =
     kJournalSlotBytes - kJournalHeaderBytes - kJournalTrailerBytes;
-inline constexpr uint8_t kJournalCommitted = 0xA5U;
+inline constexpr uint8_t kJournalCommitted = config::kEepromCommitMarker;
 inline constexpr uint8_t kJournalErased = 0xFFU;
 
 struct JournalEntry {
@@ -23,8 +24,7 @@ struct JournalEntry {
 
 class Journal {
  public:
-  [[nodiscard]] FotaStatus Configure(uint16_t payload_size, uint8_t version,
-                                     uint16_t legacy_size = 0U);
+  [[nodiscard]] FotaStatus Configure(uint16_t payload_size, uint8_t version);
   [[nodiscard]] FotaStatus Read(JournalEntry* entries, uint8_t& count) const;
   [[nodiscard]] FotaStatus Save(const uint8_t* payload);
   /// Distinguish a factory journal from an interrupted first write.
@@ -37,7 +37,6 @@ class Journal {
                                        const uint8_t* payload);
 
   uint16_t payload_size_ = 0U;
-  uint16_t prefix_size_ = 0U;
   uint8_t version_ = 0U;
   bool configured_ = false;
 };

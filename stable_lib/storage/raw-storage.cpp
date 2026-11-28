@@ -30,7 +30,8 @@ bool RawStorage::_cache_read(uint32_t sector) {
 
 bool RawStorage::_cache_write(uint32_t sector) {
   _cached_pos = RAW_INVALID_VALUE;
-  if (!_card.writeBlock(sector, _cached_block)) return false;
+  _write_ok = _card.writeBlock(sector, _cached_block);
+  if (!_write_ok) return false;
   _cached_pos = sector;
   return true;
 }

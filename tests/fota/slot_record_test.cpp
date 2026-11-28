@@ -30,10 +30,16 @@ bool SameHeader(const HeaderImage& a, const HeaderImage& b) {
          (!a.present || memcmp(a.bytes, b.bytes, sizeof a.bytes) == 0);
 }
 
+RawLayout Layout() {
+  return {0U, config::kStorageGoldenLba, config::kStorageRawLba,
+          MakeHeader(1U, 400U, 7U)};
+}
+
 SlotStore Open() {
   fake_eeprom::Reset();
   SlotStore store;
-  assert(store.Open(kDevice, kKeyVersion) == FotaStatus::kOk);
+  const RawLayout layout = Layout();
+  assert(store.Open(kDevice, kKeyVersion, &layout) == FotaStatus::kOk);
   return store;
 }
 
@@ -47,7 +53,9 @@ Slot Staged(SlotKind kind, const HeaderImage& candidate,
   slot.extent = 1024U;
   slot.consumed = consumed;
   slot.staged_crc = 0xA1B2C3D4U;
-  slot.high_water = 4U;
+  slot.raw_layout = Layout();
+  slot.raw_layout.staged =
+      kind == SlotKind::kInstall ? config::kStorageRawLba : 0U;
   return slot;
 }
 
@@ -99,7 +107,7 @@ void ValidityRules() {
   Slot idle{};
   idle.kind = SlotKind::kActive;
   idle.active = active;
-  idle.high_water = 4U;
+  idle.raw_layout = Layout();
   assert(SlotValid(idle));
   idle.pages_done = 1U;
   assert(!SlotValid(idle));
@@ -178,7 +186,7 @@ void InstallClaimFinalizeCloseSequence() {
          SameHeader(slot.active, candidate));
   assert(SameHeader(slot.outcome, candidate) && slot.reason == 0U &&
          slot.report);
-  assert(slot.high_water == 9U && !slot.active_golden);
+  assert(!slot.active_golden);
   assert(store.Inspect(choice) == FotaStatus::kOk &&
          choice.image == BootImageChoice::kActive);
   assert(SameHeader(choice.header, candidate));
@@ -206,9 +214,10 @@ void GoldenRecoveryReportsFailure() {
   assert(store.Load(slot, present) == FotaStatus::kOk);
   assert(slot.reason == 2U && !slot.report && SameHeader(slot.active, golden) &&
          SameHeader(slot.outcome, candidate));
-  assert(slot.kind == SlotKind::kActive && slot.high_water == 4U &&
-         slot.active_golden && slot.consumed == 9U);
+  assert(slot.kind == SlotKind::kInstall && slot.active_golden &&
+         slot.consumed == 9U);
   const HeaderImage authorized = MakeHeader(10U, 600U, 1U);
+  assert(store.CloseIntent(true) == FotaStatus::kOk);
   HeaderImage rollback = authorized;
   HeaderPacket old{};
   assert(DecodeHeader(rollback.bytes, sizeof rollback.bytes, old) ==
@@ -217,12 +226,15 @@ void GoldenRecoveryReportsFailure() {
   assert(EncodeHeader(old, rollback.bytes, sizeof rollback.bytes) ==
          FotaStatus::kOk);
   assert(store.SaveProgress(SlotKind::kCheckpoint, rollback, 2U, 0x22U,
-                            nullptr) == FotaStatus::kInvalidState);
-  assert(store.SaveProgress(SlotKind::kCheckpoint, authorized, 2U, 0x22U,
                             nullptr) == FotaStatus::kOk);
+  assert(store.SaveProgress(SlotKind::kCheckpoint, authorized, 2U, 0x22U,
+                            nullptr) == FotaStatus::kInvalidState);
+  const HeaderImage next = MakeHeader(11U, 600U, 1U);
+  assert(store.SaveProgress(SlotKind::kCheckpoint, next, 2U, 0x22U, nullptr) ==
+         FotaStatus::kOk);
 }
 
-void LegacyMigrationKeepsCommittedCopyAcrossPowerLoss() {
+void RejectsLegacyWithoutMigration() {
   for (size_t cut = 0U; cut <= 195U; ++cut) {
     SlotStore store = Open();
     const HeaderImage active = MakeHeader(4U, 500U, 2U);
@@ -236,17 +248,12 @@ void LegacyMigrationKeepsCommittedCopyAcrossPowerLoss() {
     assert(legacy.Save(payload) == FotaStatus::kOk);
     uint8_t saved[256];
     memcpy(saved, fake_eeprom::bytes, sizeof saved);
-    fake_eeprom::write_budget = cut;
-    const FotaStatus result =
-        store.SaveProgress(SlotKind::kInstall, target, 2U, 0x22U, nullptr);
-    fake_eeprom::write_budget = SIZE_MAX;
-    assert(memcmp(saved, fake_eeprom::bytes, sizeof saved) == 0);
     Slot loaded{};
     bool present = false;
-    assert(store.Load(loaded, present) == FotaStatus::kOk && present &&
-           loaded.high_water == 4U);
-    assert(loaded.kind == (result == FotaStatus::kOk ? SlotKind::kInstall
-                                                     : SlotKind::kVerified));
+    assert(store.Load(loaded, present) == FotaStatus::kStorageFailure);
+    assert(store.SaveProgress(SlotKind::kInstall, target, 2U, 0x22U, nullptr) ==
+           FotaStatus::kStorageFailure);
+    assert(memcmp(saved, fake_eeprom::bytes, sizeof saved) == 0);
   }
 }
 
@@ -279,7 +286,7 @@ int main() {
   ProgressIsMonotonicAndGuardsInstall();
   InstallClaimFinalizeCloseSequence();
   GoldenRecoveryReportsFailure();
-  LegacyMigrationKeepsCommittedCopyAcrossPowerLoss();
+  RejectsLegacyWithoutMigration();
   PowerLossDuringClaimKeepsEitherStateNeverBoth();
   return 0;
 }

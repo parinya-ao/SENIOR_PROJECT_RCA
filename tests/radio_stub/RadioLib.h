@@ -145,6 +145,10 @@ class SX1276 {
     fake_radio::state.explicit_header = true;
     return fake_radio::state.config_status;
   }
+  int16_t implicitHeader(uint8_t) {
+    fake_radio::state.explicit_header = false;
+    return fake_radio::state.config_status;
+  }
   int16_t setSpreadingFactor(uint8_t value) {
     fake_radio::state.spreading_factor = value;
     return fake_radio::state.config_status;

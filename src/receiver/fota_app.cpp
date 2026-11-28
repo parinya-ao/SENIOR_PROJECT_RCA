@@ -3,6 +3,7 @@
 #include <avr/wdt.h>
 #include <string.h>
 
+#include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
 #include "generated/lora_receiver_board.h"
 #include "generated/lora_shared_config.h"
@@ -20,6 +21,31 @@ Sd2Card card;
 RawStorage raw(card);
 fota::FotaStorage<RawStorage> storage(raw);
 
+bool CheckLayout() {
+  SdVolume volume;
+  SdFile root;
+  SdFile file;
+  fota::HeaderImage golden{};
+  if (!volume.init(card, 1U) || !root.openRoot(volume) ||
+      !file.open(&root, "GOLDEN.HDR", O_READ))
+    return false;
+  const bool read = file.fileSize() == sizeof golden.bytes &&
+                    file.read(golden.bytes, sizeof golden.bytes) ==
+                        static_cast<int16_t>(sizeof golden.bytes);
+  file.close();
+  root.close();
+  fota::SlotStore slots;
+  fota::Slot slot{};
+  bool present = false;
+  return read &&
+         slots.Open(fota::config::kControlDevice,
+                    static_cast<uint8_t>(fota::config::kControlKeyVersion)) ==
+             fota::FotaStatus::kOk &&
+         slots.Load(slot, present) == fota::FotaStatus::kOk && present &&
+         memcmp(slot.raw_layout.golden_header.bytes, golden.bytes,
+                sizeof golden.bytes) == 0;
+}
+
 void CheckGolden() {
   uint8_t device_key[iw::avr128da28::kHmacKeyBytes];
   uint8_t key[fota::kKeyBytes];
@@ -28,7 +54,14 @@ void CheckGolden() {
   fota::Staging<decltype(storage)> golden(
       storage, fota::config::kStorageGoldenBaseOffset);
   uint32_t crc = 0U;
-  storage.ReadHeader(true, image);
+  fota::SlotStore slots;
+  fota::Slot slot{};
+  bool present = false;
+  if (slots.Open(fota::config::kControlDevice,
+                 static_cast<uint8_t>(fota::config::kControlKeyVersion)) ==
+          fota::FotaStatus::kOk &&
+      slots.Load(slot, present) == fota::FotaStatus::kOk && present)
+    image = slot.raw_layout.golden_header;
   const bool verified =
       image.present &&
       fota::DecodeHeader(image.bytes, sizeof image.bytes, header) ==
@@ -54,6 +87,10 @@ void CheckGolden() {
 
 class TrackerHw {
  public:
+  bool FlashRead(uint32_t address, uint8_t* out, uint16_t length) {
+    return iw::avr128da28::ReadFlash(address, out, length) ==
+           iw::avr128da28::NvmResult::kOk;
+  }
   uint32_t NowMs() const { return millis(); }
 
   bool RadioSend(const uint8_t* packet, uint8_t length) {
@@ -78,7 +115,7 @@ class TrackerHw {
   }
 
   bool RestoreRx() { return rearm_ok_; }
-  bool SyncStorage() { return true; }
+  bool SyncStorage() { return raw.sync(); }
   void SoftwareReset() { _PROTECTED_WRITE(RSTCTRL.SWRR, 1); }
 
   void WatchdogReset() {
@@ -159,7 +196,7 @@ void Initialize() {
   updi_role_log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
   uint8_t key[iw::avr128da28::kHmacKeyBytes];
   ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
-          storage.Open(card.cardSize()) &&
+          storage.Open(card.cardSize()) && CheckLayout() &&
           (iw::avr128da28::ReadHmacKey(key) ==
            iw::avr128da28::ProvisioningResult::kOk) &&
           (runner.Begin(key) == fota::FotaStatus::kOk);

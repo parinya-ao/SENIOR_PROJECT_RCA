@@ -15,6 +15,7 @@ FUSE_MAX = 0xFF
 BOOTLOADER = "bootloader"
 SD_SECTOR_BYTES = 512
 MAX_VERSION = 0xFFFFFFFF
+CODING_RATE = "coding_rate"
 WIDTHS = {"uint8": 1, "uint16": 2, "uint32": 4}
 CPP_TYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t"}
 
@@ -124,6 +125,14 @@ def _policy(lines: list[str], config: dict[str, Any]) -> None:
             _emit(lines, name, value, kind)
 
 
+def _airtime_ms(length: int, radio: dict[str, Any]) -> int:
+    sf = radio["spreading_factor"]
+    numerator = 8 * length - 4 * sf + 28 + 16 * radio["crc_enabled"] - 20 * radio["implicit_header"]
+    blocks = max(0, -(-numerator // (4 * sf)))
+    symbols = 4 * (radio["preamble_symbols"] + 8 + blocks * int(radio["coding_rate"][-1])) + 17
+    return int(-(-(symbols * (1 << sf) * 1000) // (4 * radio["bandwidth_hz"])))
+
+
 def render(config: dict[str, Any]) -> str:
     """Return the C++ constants header."""
     sizes = _geometry(config)
@@ -131,9 +140,18 @@ def render(config: dict[str, Any]) -> str:
     _scalars(lines, config, sizes)
     layouts = config["protocol"]["layouts"]
     for layout, fields in layouts.items():
-        _layout(lines, layout, fields, sizes)
+        length = _layout(lines, layout, fields, sizes)
+        if layout in ("data", "feedback"):
+            airtime_ms = _airtime_ms(length + 4, config["radio"])
+            if airtime_ms > config["fota"]["timing"][f"{layout}_airtime_ms"]:
+                raise ValueError(f"{layout} airtime budget excludes complete radio frame")
     _auth(lines, config, layouts["header"])
     _policy(lines, config)
+    for name, value in config["eeprom"].items():
+        _emit(lines, f"Eeprom{_name(name)}", value, "uint16_t")
+    for name, value in config["radio"].items():
+        encoded = int(value.split("/")[1]) if name == CODING_RATE else value
+        _emit(lines, f"Radio{_name(name)}", encoded, "uint32_t")
     body = "\n".join(lines)
     return (
         provenance(config)
@@ -188,10 +206,11 @@ def load(path: Path) -> dict[str, Any]:
     storage.update(
         stage_base_offset=0,
         golden_base_offset=slot,
-        metadata_offset=2 * slot,
-        extent=2 * slot + sector,
+        extent=2 * slot,
         slot_bytes=slot,
         max_firmware_bytes=capacity,
+        raw_lba=config["sd"]["fat_start_lba"] + config["sd"]["fat_sectors"],
+        golden_lba=config["sd"]["fat_start_lba"] + config["sd"]["fat_sectors"] + slot // sector,
     )
     return config
 

@@ -105,7 +105,7 @@ class ReceiverRunner {
       }
       event.saved_result = (slot.kind == SlotKind::kInstall) &&
                            SameBytes(slot.outcome, slot.candidate) &&
-                           SameBytes(slot.active, slot.candidate);
+                           AuthenticateActive(slot);
     }
     Enqueue(event);
     Drain();
@@ -115,6 +115,32 @@ class ReceiverRunner {
   static bool SameBytes(const HeaderImage& a, const HeaderImage& b) {
     return (a.present == b.present) &&
            (!a.present || (memcmp(a.bytes, b.bytes, config::kHeaderSize) == 0));
+  }
+
+  bool AuthenticateActive(const Slot& slot) {
+    struct Flash {
+      Hw& hw;
+      bool read(uint64_t offset, uint8_t* out, uint16_t length) {
+        return offset <= UINT32_MAX &&
+               hw.FlashRead(static_cast<uint32_t>(offset), out, length);
+      }
+    } flash{hw_};
+    Staging<Flash> active(flash, config::kAppStart);
+    HeaderPacket header{};
+    uint32_t crc = 0U;
+    uint8_t golden_key[kKeyBytes];
+    if (!slot.active.present ||
+        DecodeHeader(slot.active.bytes, config::kHeaderSize, header) !=
+            FotaStatus::kOk ||
+        DeriveGoldenKey(device_key_, control_.device, control_.key_version,
+                        golden_key) != FotaStatus::kOk)
+      return false;
+    const bool verified =
+        active.Authenticate(header,
+                            slot.active_golden ? golden_key : device_key_,
+                            crc) == FotaStatus::kOk;
+    memset(golden_key, 0, sizeof golden_key);
+    return verified;
   }
 
   void Drain() {
@@ -138,8 +164,7 @@ class ReceiverRunner {
     Slot slot{};
     bool present = false;
     if (slots_.Load(slot, present) != FotaStatus::kOk || !present ||
-        slot.kind == SlotKind::kInstall || header.session_id <= slot.consumed ||
-        header.firmware_version <= slot.high_water) {
+        slot.kind == SlotKind::kInstall || header.session_id <= slot.consumed) {
       return false;
     }
     HeaderPacket saved{};
@@ -274,8 +299,9 @@ class ReceiverRunner {
       event.has_session = true;
       event.session = outcome.session_id;
       memcpy(event.image.bytes, slot.outcome.bytes, config::kHeaderSize);
-      event.has_result_reason = true;
-      event.result_reason = slot.reason;
+      event.has_result_reason = AuthenticateActive(slot);
+      event.result_reason =
+          SameBytes(slot.active, slot.outcome) ? slot.reason : kStatusError;
       replay_header_ = outcome;
       Enqueue(event);
       return;

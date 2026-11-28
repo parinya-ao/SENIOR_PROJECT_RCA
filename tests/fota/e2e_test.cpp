@@ -176,6 +176,12 @@ class SenderHw {
 
 class ReceiverHw {
  public:
+  bool FlashRead(uint32_t address, uint8_t* out, uint16_t length) {
+    if (address > sizeof gFlash || length > sizeof gFlash - address)
+      return false;
+    memcpy(out, &gFlash[address], length);
+    return true;
+  }
   explicit ReceiverHw(World& world) : world_(world) {}
   uint32_t NowMs() const { return world_.now; }
   bool RadioSend(const uint8_t* packet, uint8_t length) {
@@ -236,8 +242,10 @@ class BootHw {
     if (interrupt_after_first_page) throw 1;
     return true;
   }
-  void FactoryHeader(HeaderImage& out) const { out = gFactory; }
-  void GoldenHeader(HeaderImage& out) const { out = gGolden; }
+  bool OpenStorage(const RawLayout&) {
+    ++storage_opens;
+    return storage_available;
+  }
   void JumpToApplication(uint32_t address) {
     jumped = true;
     jump_address = address;
@@ -245,6 +253,8 @@ class BootHw {
   void HoldForUpdi() { held = true; }
   void Log(const char*, uint32_t, uint32_t) {}
   bool jumped = false;
+  bool storage_available = true;
+  unsigned storage_opens = 0U;
   bool held = false;
   bool interrupt_after_first_page = false;
   uint32_t erases = 0U;
@@ -280,6 +290,11 @@ void Provision(SdCard& sd) {
   memcpy(page, golden, sizeof golden);
   assert(sd.write(kGoldenBase, page, sizeof page));
   e2e_eeprom::Select(kReceiverBank);
+  SlotStore initial;
+  const RawLayout layout{0U, config::kStorageGoldenLba, config::kStorageRawLba,
+                         gGolden};
+  assert(initial.Open(1U, 1U, &layout) == FotaStatus::kOk);
+  assert(initial.Finalize(gFactory, false) == FotaStatus::kOk);
   BootHw hw;
   BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
@@ -371,13 +386,16 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
   assert(boot_hw.jumped && boot_hw.jump_address == config::kAppStart &&
          !boot_hw.held);
   assert(boot.context().state == BootState::kStopped);
-  assert(AppliedUpdateMatches());
+  assert(AppliedUpdateMatches() != interrupt_install);
   ReceiverHw receiver_v2_hw(world);
   ReceiverRunner<ReceiverHw, SdCard> receiver_v2(receiver_v2_hw, sd,
                                                  kStageBase);
   e2e_eeprom::Select(kReceiverBank);
   assert(receiver_v2.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
-  for (unsigned long step = 0UL; (step < 200000UL) && !sender.confirmed();
+  for (unsigned long step = 0UL;
+       (step < 200000UL) && !sender.confirmed() &&
+       (sender.context().state != SenderState::kError ||
+        sender.context().request_present);
        ++step) {
     world.now += 5U;
     e2e_eeprom::Select(kSenderBank);
@@ -385,8 +403,9 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
     e2e_eeprom::Select(kReceiverBank);
     receiver_v2.Poll();
   }
-  assert(sender.confirmed());
-  assert(sender.context().state == SenderState::kIdle);
+  assert(sender.confirmed() != interrupt_install);
+  assert(sender.context().state ==
+         (interrupt_install ? SenderState::kError : SenderState::kIdle));
   SlotStore slots;
   Slot slot{};
   bool present = false;
@@ -395,7 +414,9 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
                     static_cast<uint8_t>(config::kControlKeyVersion)) ==
          FotaStatus::kOk);
   assert(slots.Load(slot, present) == FotaStatus::kOk && present);
-  assert(slot.kind == SlotKind::kActive && slot.reason == 0U && slot.report);
+  assert(slot.kind == SlotKind::kActive &&
+         slot.reason == (interrupt_install ? kStatusError : 0U) &&
+         slot.report != interrupt_install);
 }
 
 void TamperedStageHasSafeFallback(bool corrupt_active) {
@@ -421,18 +442,16 @@ void TamperedStageHasSafeFallback(bool corrupt_active) {
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
   assert(boot_hw.jumped);
-  assert((boot_hw.erases != 0U) == corrupt_active);
+  assert(boot_hw.erases != 0U);
   assert(memcmp(&gFlash[config::kAppStart], gImage, 64U) != 0);
-  assert(gFlash[config::kAppStart] == (corrupt_active ? 0x00U : 0x5AU));
+  assert(gFlash[config::kAppStart] == 0x00U);
   SlotStore store;
   Slot slot{};
   bool present = false;
   assert(store.Open(1U, 1U) == FotaStatus::kOk);
   assert(store.Load(slot, present) == FotaStatus::kOk && present);
-  assert(slot.kind == SlotKind::kActive &&
-         slot.active_golden == corrupt_active);
-  assert(slot.high_water == 1U && slot.consumed == 1U &&
-         slot.reason == kStatusError);
+  assert(slot.kind == SlotKind::kInstall && slot.active_golden);
+  assert(slot.consumed == 1U && slot.reason == kStatusError);
   if (corrupt_active) {
     ReceiverHw recovered_hw(world);
     ReceiverRunner<ReceiverHw, SdCard> recovered(recovered_hw, sd, kStageBase);
@@ -462,7 +481,7 @@ void TamperedStageHasSafeFallback(bool corrupt_active) {
     assert(next_hw.jumped && AppliedUpdateMatches());
     assert(store.Load(slot, present) == FotaStatus::kOk && present &&
            !slot.active_golden);
-    assert(slot.high_water == 2U && slot.consumed == 2U);
+    assert(slot.consumed == 2U);
   }
 }
 
@@ -522,12 +541,41 @@ void GoldenSignedWithNormalKeyCannotErase() {
   SdCard sd;
   Provision(sd);
   gGolden = MakeHeader(&gSd[kGoldenBase], 400U, 1U, 0U);
+  SlotStore slots;
+  assert(slots.Open(1U, 1U) == FotaStatus::kOk);
+  Slot slot{};
+  bool present = false;
+  assert(slots.Load(slot, present) == FotaStatus::kOk && present);
+  slot.raw_layout.golden_header = gGolden;
+  uint8_t payload[kSlotPayloadBytes];
+  assert(EncodeSlot(slot, 1U, 1U, payload) == FotaStatus::kOk);
+  Journal journal;
+  assert(journal.Configure(kSlotPayloadBytes, 3U) == FotaStatus::kOk);
+  assert(journal.Save(payload) == FotaStatus::kOk);
   gFlash[config::kAppStart] ^= 1U;
   BootHw hw;
   BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
   assert(hw.held && !hw.jumped && hw.erases == 0U);
+}
+
+void ActiveFlashBootsWithoutSd() {
+  SdCard sd;
+  Provision(sd);
+  BootHw hw;
+  hw.storage_available = false;
+  BootRunner<BootHw, SdCard> boot(hw, sd, kStageBase, kGoldenBase);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(hw.jumped && !hw.held && hw.storage_opens == 0U && hw.erases == 0U);
+  gFlash[config::kAppStart] ^= 1U;
+  BootHw damaged;
+  damaged.storage_available = false;
+  BootRunner<BootHw, SdCard> recovery(damaged, sd, kStageBase, kGoldenBase);
+  assert(recovery.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  recovery.Poll();
+  assert(!damaged.jumped && damaged.held && damaged.erases == 0U);
 }
 }  // namespace
 
@@ -540,6 +588,7 @@ int main(int argc, char** argv) {
   TamperedStageHasSafeFallback(true);
   PowerCutDuringSecondStagedPageResumesCheckpoint();
   GoldenSignedWithNormalKeyCannotErase();
+  ActiveFlashBootsWithoutSd();
   if (argc == 4) {
     gFactoryBytes = ReadImageFile(argv[1], gFactoryBin, sizeof gFactoryBin);
     gImageBytes = ReadImageFile(argv[2], gImage, sizeof gImage);

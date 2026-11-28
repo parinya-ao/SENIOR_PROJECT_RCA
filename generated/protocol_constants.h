@@ -1,6 +1,6 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/config/fota_config.py
-// Source SHA256: 9ab6e68a1ba7482b5fe03040f508645c9957e0dc863ec8679602426db8059e3e
+// Source SHA256: 9af10eb6222bc3d8c0bdc785174e7d8d0eae31fdb935c720a52dcf6755d6777a
 #ifndef FOTA_PROTOCOL_CONSTANTS_H_
 #define FOTA_PROTOCOL_CONSTANTS_H_
 
@@ -87,17 +87,31 @@ inline constexpr uint32_t kTimingPollMs = 1000U;
 inline constexpr uint32_t kTimingResultMs = 4600000U;
 inline constexpr uint32_t kControlDevice = 1U;
 inline constexpr uint32_t kControlKeyVersion = 1U;
-inline constexpr uint32_t kImageFlashAddress = 65536U;
+inline constexpr uint32_t kImageFlashAddress = 51200U;
 inline constexpr uint32_t kStorageSectorBytes = 512U;
 inline constexpr uint32_t kStorageRawPartitionType = 218U;
 inline constexpr uint32_t kStorageStageBaseOffset = 0U;
 inline constexpr uint32_t kStorageGoldenBaseOffset = 106496U;
-inline constexpr uint32_t kStorageMetadataOffset = 212992U;
-inline constexpr uint32_t kStorageExtent = 213504U;
+inline constexpr uint32_t kStorageExtent = 212992U;
 inline constexpr uint32_t kStorageSlotBytes = 106496U;
 inline constexpr uint32_t kStorageMaxFirmwareBytes = 106496U;
+inline constexpr uint32_t kStorageRawLba = 129024U;
+inline constexpr uint32_t kStorageGoldenLba = 129232U;
 inline constexpr uint32_t kApplicationSlowIntervalMs = 2000U;
 inline constexpr uint32_t kApplicationFastIntervalMs = 200U;
+inline constexpr uint16_t kEepromJournalSlots = 2U;
+inline constexpr uint16_t kEepromFormatVersion = 3U;
+inline constexpr uint16_t kEepromCommitMarker = 165U;
+inline constexpr uint32_t kRadioFrequencyHz = 915000000U;
+inline constexpr uint32_t kRadioSpreadingFactor = 7U;
+inline constexpr uint32_t kRadioBandwidthHz = 125000U;
+inline constexpr uint32_t kRadioCodingRate = 5U;
+inline constexpr uint32_t kRadioPreambleSymbols = 8U;
+inline constexpr uint32_t kRadioSyncWord = 18U;
+inline constexpr bool kRadioCrcEnabled = true;
+inline constexpr bool kRadioImplicitHeader = false;
+inline constexpr bool kRadioInvertIq = false;
+inline constexpr uint32_t kRadioTxPowerDbm = 2U;
 
 }  // namespace fota::config
 

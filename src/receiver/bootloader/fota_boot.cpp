@@ -78,7 +78,10 @@ void ImageChecked(BootContext& c, const BootEvent& e, ActionList& actions) {
     }
   } else if ((c.state == BootState::kCheck) &&
              (c.image == BootImage::kTarget)) {
-    Issue(c, actions, ActionKind::kAuthenticateStaged, 0U);
+    Issue(c, actions,
+          c.claimed ? ActionKind::kCheckGoldenFlash
+                    : ActionKind::kAuthenticateStaged,
+          0U);
   } else {
     Unsafe(c, actions);
   }
@@ -165,21 +168,9 @@ bool Inspection(BootContext& c, const BootEvent& e, ActionList& actions) {
   } else if (op == ActionKind::kAuthenticateStaged) {
     if (e.ok) {
       c.state = BootState::kInstall;
-      if (c.claimed) {
-        c.retries_left = kInstallRetries;
-        PageOperation(c, actions, ActionKind::kFlashErase);
-      } else {
-        Issue(c, actions, ActionKind::kClaimWrite, 0U);
-      }
+      Issue(c, actions, ActionKind::kClaimWrite, 0U);
     } else {
-      Issue(c, actions, ActionKind::kCheckActiveFlash, 0U);
-    }
-  } else if (op == ActionKind::kCheckActiveFlash) {
-    if (e.ok && Geometry(e)) {
-      c.image = e.image;
-      Finalize(c, actions);
-    } else {
-      Issue(c, actions, ActionKind::kCheckGoldenFlash, 0U);
+      Unsafe(c, actions);
     }
   } else if (op == ActionKind::kCheckGoldenFlash) {
     if (e.ok) {

@@ -74,7 +74,6 @@ void ReplayReferenceTrace() {
   BootContext context = MakeBootContext();
   unsigned long steps = 0UL;
   unsigned long number = 0UL;
-  bool recovery_changed = false;
   while (fgets(line, sizeof line, file) != nullptr) {
     ++number;
     char* terminator = strpbrk(line, "\r\n");
@@ -83,45 +82,12 @@ void ReplayReferenceTrace() {
     }
     if (strncmp(line, "TRACE", 5) == 0) {
       context = MakeBootContext();
-      recovery_changed = false;
       continue;
     }
     Row row{};
     assert(ParseRow(line, row));
-    if (recovery_changed) {
-      if (row.event.kind != BootEventKind::kReset) continue;
-      context.ticket = row.expected.ticket - 1U;
-      recovery_changed = false;
-    }
-    // The reference traces were recorded with a 16 KiB BOOT region.
-    if (row.event.start >= 0x4000U) row.event.start += 0x2000U;
-    if (row.event.size >= 0x1C000U) row.event.size -= 0x2000U;
-    if (row.expected.start >= 0x4000U) row.expected.start += 0x2000U;
-    if (row.expected.pages == 224U) row.expected.pages = 208U;
-    for (uint8_t index = 0U; index < row.actions.count; ++index) {
-      Action& action = row.actions.items[index];
-      if (action.kind == ActionKind::kFlashErase ||
-          action.kind == ActionKind::kFlashWrite ||
-          action.kind == ActionKind::kFlashReadback ||
-          action.kind == ActionKind::kJumpApp) {
-        action.arg0 += 0x2000U;
-      }
-    }
     ActionList actions{};
-    const bool new_recovery =
-        row.event.kind == BootEventKind::kOpDone &&
-        row.event.ticket == context.ticket && !row.event.ok &&
-        context.state == BootState::kCheck &&
-        (context.operation == ActionKind::kAuthenticateStaged ||
-         (context.operation == ActionKind::kAuthenticateFlash &&
-          context.image == BootImage::kTarget && context.claimed));
     assert(StepBoot(context, row.event, actions) == FotaStatus::kOk);
-    if (new_recovery) {
-      // Follow the new paths independently in RecoveryChecksActiveBeforeGolden
-      // and the runner tests.
-      recovery_changed = true;
-      continue;
-    }
     if (!SameContext(context, row.expected) ||
         !fota_test::SameActions(actions, row.actions)) {
       fprintf(stderr, "divergence at trace line %lu\n", number);
@@ -133,7 +99,7 @@ void ReplayReferenceTrace() {
   assert(steps > 2000UL);
 }
 
-void RecoveryChecksActiveBeforeGolden() {
+void ClaimedTargetChecksGoldenBeforeRecovery() {
   BootContext context = MakeBootContext();
   ActionList actions{};
   BootEvent event{};
@@ -154,10 +120,10 @@ void RecoveryChecksActiveBeforeGolden() {
   };
   assert(reply(true, BootImage::kTarget, true) ==
          ActionKind::kAuthenticateFlash);
-  assert(reply(false, BootImage::kTarget) == ActionKind::kAuthenticateStaged);
-  assert(reply(false, BootImage::kTarget) == ActionKind::kCheckActiveFlash);
-  assert(reply(true, BootImage::kActive) == ActionKind::kFinalizeWrite);
-  assert(context.image == BootImage::kActive);
+  assert(reply(false, BootImage::kTarget) == ActionKind::kCheckGoldenFlash);
+  assert(reply(false, BootImage::kTarget) == ActionKind::kAuthenticateGolden);
+  assert(reply(true, BootImage::kGolden) == ActionKind::kFlashErase);
+  assert(context.image == BootImage::kGolden);
 }
 
 void NeverWritesOutsideApplicationRange() {
@@ -193,7 +159,7 @@ void TicketExhaustionHoldsForUpdi() {
 
 int main() {
   ReplayReferenceTrace();
-  RecoveryChecksActiveBeforeGolden();
+  ClaimedTargetChecksGoldenBeforeRecovery();
   NeverWritesOutsideApplicationRange();
   TicketExhaustionHoldsForUpdi();
   return 0;
