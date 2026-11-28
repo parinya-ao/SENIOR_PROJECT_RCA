@@ -6,6 +6,7 @@
 #include "receiver/app/fota_receiver.h"
 #include "receiver/app/staging.h"
 #include "shared/fota/control.h"
+#include "shared/fota/policy.h"
 #include "shared/fota/slot_record.h"
 
 namespace fota {
@@ -165,6 +166,16 @@ class ReceiverRunner {
     bool present = false;
     if (slots_.Load(slot, present) != FotaStatus::kOk || !present ||
         slot.kind == SlotKind::kInstall || header.session_id <= slot.consumed) {
+      return false;
+    }
+    HeaderPacket active{};
+    if (slot.active.present &&
+        DecodeHeader(slot.active.bytes, config::kHeaderSize, active) !=
+            FotaStatus::kOk) {
+      return false;  // An unreadable active header cannot prove a newer image.
+    }
+    if (RollsBack(config::kPolicyAntiRollback, slot.active.present,
+                  active.firmware_version, header.firmware_version)) {
       return false;
     }
     HeaderPacket saved{};

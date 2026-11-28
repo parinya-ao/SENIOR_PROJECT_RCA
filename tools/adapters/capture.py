@@ -22,9 +22,7 @@ Incoming = queue.Queue[tuple[str, str, bytes | None]]
 TERMINATE_WAIT_S = 2
 
 
-def _pump(
-    proof: ProofRun, label: str, name: str, source: Any, output: Incoming
-) -> None:
+def _pump(proof: ProofRun, label: str, name: str, source: Any, output: Incoming) -> None:
     """Copy one stream to its log and to the shared queue; ``None`` marks end of stream."""
     with (proof.run_dir / f"rf-monitor-{label}.{name}.log").open("wb") as log:
         for line in iter(source.readline, b""):

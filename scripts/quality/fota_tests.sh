@@ -13,6 +13,7 @@ declare -A sources=(
   [partition]="stable_lib/core/byte_codec.cpp"
   [led]=""
   [model]="src/shared/fota/model.cpp"
+  [policy]=""
   [packet]="$shared $libs"
   [authentication]="$shared $libs"
   [control]="$shared $libs"
@@ -26,9 +27,9 @@ declare -A sources=(
   [e2e]="tests/fota/e2e_eeprom.cpp src/shared/fota/journal.cpp src/shared/fota/slot_record.cpp src/sender/fota_sender.cpp src/sender/sender_store.cpp src/receiver/app/fota_receiver.cpp src/receiver/bootloader/fota_boot.cpp $shared $libs"
 )
 passed=0
-names=(config partition model packet authentication control journal sender receiver boot sender_store slot_record staging led e2e)
+names=(config partition model policy packet authentication control journal sender receiver boot sender_store slot_record staging led e2e)
 if [[ ${1:-} == --negative ]]; then
-  names=(partition model packet authentication control journal sender receiver boot sender_store slot_record staging e2e)
+  names=(partition model policy packet authentication control journal sender receiver boot sender_store slot_record staging e2e)
 fi
 for name in "${names[@]}"; do
   objects=()

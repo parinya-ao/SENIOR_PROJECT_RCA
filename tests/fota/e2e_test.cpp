@@ -73,6 +73,8 @@ uint32_t gImageBytes = kSyntheticBytes;
 uint8_t gFactoryBin[config::kStorageSlotBytes];
 uint32_t gFactoryBytes = 0U;
 uint8_t gExpectedHeader[config::kHeaderSize];
+uint32_t gSenderVersion = 2U;
+uint32_t gFactoryVersion = 1U;
 uint8_t gFlash[kFlashBytes];
 uint8_t gSd[256U * 1024U];
 
@@ -158,7 +160,7 @@ class SenderHw {
     return Take(world_.to_sender, packet, capacity, length, world_.now);
   }
   uint32_t ImageSize() const { return gImageBytes; }
-  uint32_t FirmwareVersion() const { return 2U; }
+  uint32_t FirmwareVersion() const { return gSenderVersion; }
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
     if (offset + length > gImageBytes) {
       return false;
@@ -274,7 +276,7 @@ void Provision(SdCard& sd) {
     }
   }
   const uint32_t factory_bytes = gFactoryBytes == 0U ? 600U : gFactoryBytes;
-  gFactory = MakeHeader(gFactoryBin, factory_bytes, 1U, 1U);
+  gFactory = MakeHeader(gFactoryBin, factory_bytes, 1U, gFactoryVersion);
   memcpy(&gFlash[config::kAppStart], gFactoryBin, factory_bytes);
   uint8_t golden[400];
   for (uint32_t index = 0U; index < sizeof golden; ++index) {
@@ -577,6 +579,32 @@ void ActiveFlashBootsWithoutSd() {
   recovery.Poll();
   assert(!damaged.jumped && damaged.held && damaged.erases == 0U);
 }
+
+// An authenticated image that does not raise the active version never starts.
+void RollbackIsRejected(uint32_t factory_version, uint32_t sender_version) {
+  gFactoryVersion = factory_version;
+  gSenderVersion = sender_version;
+  SdCard sd;
+  Provision(sd);
+  World world;
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 20000UL);
+  assert(!receiver_hw.reset_requested);
+  assert(receiver.context().state != ReceiverState::kRebooting);
+  assert(receiver.context().pages_done == 0U);
+  assert(!sender.confirmed());
+  assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
+  gFactoryVersion = 1U;
+  gSenderVersion = 2U;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -589,6 +617,8 @@ int main(int argc, char** argv) {
   PowerCutDuringSecondStagedPageResumesCheckpoint();
   GoldenSignedWithNormalKeyCannotErase();
   ActiveFlashBootsWithoutSd();
+  RollbackIsRejected(2U, 2U);
+  RollbackIsRejected(5U, 2U);
   if (argc == 4) {
     gFactoryBytes = ReadImageFile(argv[1], gFactoryBin, sizeof gFactoryBin);
     gImageBytes = ReadImageFile(argv[2], gImage, sizeof gImage);
