@@ -6,6 +6,14 @@ from typing import Any
 
 from .evidence import DetectedDevice, FirmwareIdentity, ProbeEvidence, ScanResult, USBDevice
 
+MCU_AVR128DA28 = "AVR128DA28"
+STATUS_AMBIGUOUS = "AMBIGUOUS"
+STATUS_INACCESSIBLE = "INACCESSIBLE"
+STATUS_MALFORMED = "MALFORMED"
+STATUS_MISSING = "MISSING"
+STATUS_PARTIAL = "PARTIAL"
+STATUS_PROBE_FAILED = "PROBE_FAILED"
+
 
 def _probe_for(device: USBDevice, probes: Mapping[str, ProbeEvidence]) -> ProbeEvidence:
     for key in (device.device_node, device.real_device_path, device.usb_path, *device.usb_by_path):
@@ -30,7 +38,7 @@ def _registry_hint(registry: Mapping[str, Any], device: USBDevice) -> str | None
     return hint if hint in ("SENDER", "RECEIVER") else None
 
 
-def classify_devices(
+def classify_devices(  # noqa: C901, PLR0912, PLR0915 -- single evidence decision table; every branch is covered by test_role_detector
     devices: Sequence[USBDevice],
     probes: Mapping[str, ProbeEvidence] | None = None,
     *,
@@ -65,7 +73,7 @@ def classify_devices(
                 DetectedDevice(usb, "UNKNOWN", "MISSING", "none", ("USB device is not present",))
             )
             continue
-        if probe.access_status == "INACCESSIBLE":
+        if probe.access_status == STATUS_INACCESSIBLE:
             detected.append(
                 DetectedDevice(
                     usb,
@@ -77,7 +85,7 @@ def classify_devices(
                 )
             )
             continue
-        if probe.access_status == "PROBE_FAILED":
+        if probe.access_status == STATUS_PROBE_FAILED:
             detected.append(
                 DetectedDevice(
                     usb,
@@ -89,7 +97,7 @@ def classify_devices(
                 )
             )
             continue
-        if probe.parse_status == "AMBIGUOUS":
+        if probe.parse_status == STATUS_AMBIGUOUS:
             detected.append(
                 DetectedDevice(
                     usb,
@@ -116,7 +124,7 @@ def classify_devices(
             continue
         role = fw_role or flash_role or (enrolled_role if enrollment_match else None)
         if role:
-            if probe.mcu_identity and probe.mcu_identity != "AVR128DA28":
+            if probe.mcu_identity and probe.mcu_identity != MCU_AVR128DA28:
                 detected.append(
                     DetectedDevice(
                         usb,
@@ -185,18 +193,18 @@ def classify_devices(
             warnings.append(
                 f"Historical role hint: {probe.legacy_hint}; current role remains UNKNOWN"
             )
-        elif probe.parse_status == "MALFORMED":
+        elif probe.parse_status == STATUS_MALFORMED:
             details.append("firmware identity frame was malformed or failed its checksum")
             evidence_type = "firmware_identity"
         else:
             details.append("USB adapter metadata identifies no firmware role")
             evidence_type = "usb_inventory"
 
-        if probe.firmware_status == "INACCESSIBLE" or probe.fingerprint_status == "INACCESSIBLE":
+        if STATUS_INACCESSIBLE in (probe.firmware_status, probe.fingerprint_status):
             identity_status = "INACCESSIBLE"
-        elif probe.firmware_status == "PROBE_FAILED" or probe.fingerprint_status == "PROBE_FAILED":
+        elif STATUS_PROBE_FAILED in (probe.firmware_status, probe.fingerprint_status):
             identity_status = "PROBE_FAILED"
-        elif probe.parse_status == "AMBIGUOUS":
+        elif probe.parse_status == STATUS_AMBIGUOUS:
             identity_status = "AMBIGUOUS"
         else:
             identity_status = "UNKNOWN"
@@ -237,7 +245,7 @@ def classify_devices(
             for device in detected
         ]
         status = "CONFLICT"
-    elif any(device.identity_status == "AMBIGUOUS" for device in detected):
+    elif any(device.identity_status == STATUS_AMBIGUOUS for device in detected):
         status = "AMBIGUOUS"
     elif any(device.identity_status in ("INACCESSIBLE", "PROBE_FAILED") for device in detected):
         status = "ERROR"
@@ -251,9 +259,9 @@ def classify_devices(
         status = "UNKNOWN"
 
     missing_roles: tuple[str, ...] = ()
-    if status == "MISSING":
+    if status == STATUS_MISSING:
         missing_roles = ("SENDER", "RECEIVER")
-    elif status == "PARTIAL":
+    elif status == STATUS_PARTIAL:
         missing_roles = tuple(role for role in ("SENDER", "RECEIVER") if not claims[role])
     return ScanResult(status, tuple(detected), missing_roles, tuple(issues))
 

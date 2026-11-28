@@ -10,8 +10,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+ENV_KEY = "env"
+SYMLINK_MODE = b"120000"
+VARIABLE_PREFIX = "$"
 
 LIBRARY_MANIFESTS = {"library.json", "library.properties", "module.json"}
 SOURCE_DIRS = ("src", "lib", "include", "generated", "config", "third_party", "tools")
@@ -34,7 +39,7 @@ def _label(root: Path, path: Path) -> str:
         return str(path)
 
 
-def _resolved(
+def _resolved(  # noqa: PLR0913 -- explicit validation context
     root: Path,
     source: Path,
     value: str,
@@ -46,7 +51,7 @@ def _resolved(
     value = value.strip().strip("\"'")
     for variable in ("${PROJECT_DIR}", "${project_dir}", "${platformio.project_dir}"):
         value = value.replace(variable, str(root))
-    if "$" in value:
+    if VARIABLE_PREFIX in value:
         errors.append(f"{_label(root, source)}: unresolved {kind} reference {value!r}")
         return None
 
@@ -97,9 +102,9 @@ def _check_symlink(root: Path, path: Path, errors: list[str], label: str) -> Non
         errors.append(f"{label} {_label(root, path)} escapes the repository ({target})")
 
 
-def _tracked_symlinks(root: Path, errors: list[str], physical: set[Path]) -> None:
+def _tracked_symlinks(root: Path, errors: list[str], physical: set[Path]) -> None:  # noqa: C901 -- git plumbing parser
     result = subprocess.run(
-        ["git", "ls-files", "-s", "-z"],
+        ["git", "ls-files", "-s", "-z"],  # noqa: S607 -- git from PATH
         cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -113,15 +118,15 @@ def _tracked_symlinks(root: Path, errors: list[str], physical: set[Path]) -> Non
         metadata, raw_path = entry.split(b"\t", 1)
         mode, object_id, _ = metadata.split()
         relative = Path(os.fsdecode(raw_path))
-        if mode != b"120000" or not relative.parts or relative.parts[0] not in SOURCE_DIRS:
+        if mode != SYMLINK_MODE or not relative.parts or relative.parts[0] not in SOURCE_DIRS:
             continue
         path = root / relative
         if path in physical and path.is_symlink():
             continue
         try:
             target_text = (
-                subprocess.run(
-                    ["git", "cat-file", "blob", object_id.decode("ascii")],
+                subprocess.run(  # noqa: S603 -- fixed argv, no shell
+                    ["git", "cat-file", "blob", object_id.decode("ascii")],  # noqa: S607 -- git from PATH
                     cwd=root,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
@@ -167,7 +172,7 @@ def _local_dependency(value: str) -> str | None:
     return None
 
 
-def _check_config(root: Path, path: Path, errors: list[str], visited: set[Path]) -> None:
+def _check_config(root: Path, path: Path, errors: list[str], visited: set[Path]) -> None:  # noqa: C901, PLR0912 -- flat per-key config validator
     resolved = _resolved(root, path, str(path), "configuration", errors, must_exist=True)
     if resolved is None or resolved in visited:
         return
@@ -187,7 +192,7 @@ def _check_config(root: Path, path: Path, errors: list[str], visited: set[Path])
                 _check_config(root, nested, errors, visited)
 
     for section in parser.sections():
-        if not (section == "env" or section.startswith("env:")):
+        if not (section == ENV_KEY or section.startswith("env:")):
             continue
         for value in _items(parser.get(section, "extra_scripts", fallback="")):
             _, separator, script = value.partition(":")

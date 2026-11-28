@@ -6,7 +6,8 @@
 
 namespace fota {
 
-inline constexpr uint16_t kSenderPayloadBytes = 4U + 1U + config::kHeaderSize + kInstallSize + kStatusSize;
+inline constexpr uint16_t kSenderPayloadBytes =
+    4U + 1U + config::kHeaderSize + kInstallSize + kStatusSize;
 
 static_assert(kSenderPayloadBytes <= kJournalMaxPayload);
 

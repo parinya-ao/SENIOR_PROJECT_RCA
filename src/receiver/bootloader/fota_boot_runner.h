@@ -3,8 +3,8 @@
 
 #include <string.h>
 
-#include "receiver/bootloader/fota_boot.h"
 #include "receiver/app/staging.h"
+#include "receiver/bootloader/fota_boot.h"
 #include "shared/fota/slot_record.h"
 
 namespace fota {

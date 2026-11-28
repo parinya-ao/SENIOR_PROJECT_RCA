@@ -106,7 +106,9 @@ struct SenderContext {
 
 [[nodiscard]] SenderLimits DefaultSenderLimits();
 [[nodiscard]] SenderContext MakeSenderContext(const SenderLimits& limits);
-[[nodiscard]] FotaStatus StepSender(SenderContext& context, const SenderEvent& event, ActionList& actions);
+[[nodiscard]] FotaStatus StepSender(SenderContext& context,
+                                    const SenderEvent& event,
+                                    ActionList& actions);
 
 }  // namespace fota
 

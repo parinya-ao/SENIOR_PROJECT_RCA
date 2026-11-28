@@ -29,13 +29,20 @@ struct FeedbackPacket {
   uint8_t missing_bitmap;
 };
 
-[[nodiscard]] FotaStatus EncodeHeader(const HeaderPacket& header, uint8_t* output, size_t capacity);
-[[nodiscard]] FotaStatus DecodeHeader(const uint8_t* input, size_t length, HeaderPacket& header);
-[[nodiscard]] FotaStatus EncodeData(const DataPacket& data, uint8_t* output, size_t capacity);
-[[nodiscard]] FotaStatus DecodeData(const uint8_t* input, size_t length, DataPacket& data);
-[[nodiscard]] FotaStatus EncodeFeedback(const FeedbackPacket& feedback, uint8_t* output, size_t capacity);
-[[nodiscard]] FotaStatus DecodeFeedback(const uint8_t* input, size_t length, FeedbackPacket& feedback);
-[[nodiscard]] FotaStatus ValidateFeedbackWindow(const FeedbackPacket& feedback, uint32_t firmware_size);
+[[nodiscard]] FotaStatus EncodeHeader(const HeaderPacket& header,
+                                      uint8_t* output, size_t capacity);
+[[nodiscard]] FotaStatus DecodeHeader(const uint8_t* input, size_t length,
+                                      HeaderPacket& header);
+[[nodiscard]] FotaStatus EncodeData(const DataPacket& data, uint8_t* output,
+                                    size_t capacity);
+[[nodiscard]] FotaStatus DecodeData(const uint8_t* input, size_t length,
+                                    DataPacket& data);
+[[nodiscard]] FotaStatus EncodeFeedback(const FeedbackPacket& feedback,
+                                        uint8_t* output, size_t capacity);
+[[nodiscard]] FotaStatus DecodeFeedback(const uint8_t* input, size_t length,
+                                        FeedbackPacket& feedback);
+[[nodiscard]] FotaStatus ValidateFeedbackWindow(const FeedbackPacket& feedback,
+                                                uint32_t firmware_size);
 
 }  // namespace fota
 

@@ -13,10 +13,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
 from tools.device_detection.evidence import ProbeEvidence, ScanResult
 from tools.device_detection.firmware_identity import FirmwareReference
 from tools.device_detection.output import exit_code_for, format_text, result_to_json
@@ -33,13 +29,20 @@ from tools.device_detection.usb_inventory import (
     start_udev_monitor,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
+MCU_AVR128DA28 = "AVR128DA28"
+STATUS_READY = "READY"
+
 
 class SafetyArgumentParser(argparse.ArgumentParser):
+    """Parser that refuses hardware probes without explicit safety assertions."""
+
     def parse_args(
         self,
         args: Iterable[str] | None = None,
         namespace: Any = None,
     ) -> Any:
+        """Parse arguments and reject unsafe probe combinations."""
         parsed = super().parse_args(args, namespace)
         if (
             parsed.probe_updi or parsed.probe_firmware or parsed.probe_flash
@@ -59,6 +62,7 @@ class SafetyArgumentParser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser."""
     parser = SafetyArgumentParser(
         description="Discover USB/UPDI devices and verify Sender/Receiver roles."
     )
@@ -104,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load_registry(path: Path | None) -> tuple[dict[str, Any], list[FirmwareReference], list[str]]:
+def _load_registry(path: Path | None) -> tuple[dict[str, Any], list[FirmwareReference], list[str]]:  # noqa: C901 -- flat registry validation; covered by test_detection_integration
     if path is None:
         return {}, [], []
     try:
@@ -193,7 +197,11 @@ def _probe_device(
             access_status=sib.access_status,
             error=base.error or sib.error,
         )
-    if args.probe_flash and base.access_status == "READY" and base.mcu_identity == "AVR128DA28":
+    if (
+        args.probe_flash
+        and base.access_status == STATUS_READY
+        and base.mcu_identity == MCU_AVR128DA28
+    ):
         geometries = {(r.flash_size, r.app_start, r.app_end) for r in references}
         if len(geometries) != 1:
             return replace(
@@ -262,7 +270,7 @@ def _print_result(
         print(format_text(result, explain=explain))
 
 
-def _watch(
+def _watch(  # noqa: C901, PLR0912 -- one branch per udev event kind; covered by test_detection_integration
     args: argparse.Namespace,
     registry: dict[str, Any] | None,
     references: list[FirmwareReference],
@@ -340,6 +348,7 @@ def _run_self_test() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one scan, watch or self-test and return its exit code."""
     args = build_parser().parse_args(argv)
     if args.self_test:
         return _run_self_test()

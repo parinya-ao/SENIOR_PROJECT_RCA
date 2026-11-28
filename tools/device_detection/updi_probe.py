@@ -10,11 +10,14 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 from .evidence import ProbeEvidence
 from .firmware_identity import match_flash_fingerprint, parse_identity_stream
+
+STATUS_VALID = "VALID"
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDITERM = ROOT / "third_party" / "upditerm" / "upditerm.py"
@@ -84,7 +87,7 @@ def identify_mcu(sib: str) -> str | None:
     return match.group(1) if match else None
 
 
-def probe_target_sib(
+def probe_target_sib(  # noqa: PLR0913 -- keyword-only injectable collaborators
     port: str,
     *,
     hardware_safe: bool = False,
@@ -118,7 +121,7 @@ def probe_target_sib(
     return ProbeEvidence(mcu_identity=identify_mcu(sib), mcu_status="OK", sib=sib)
 
 
-def probe_firmware_identity(
+def probe_firmware_identity(  # noqa: PLR0913 -- keyword-only injectable collaborators
     port: str,
     *,
     hardware_safe: bool = False,
@@ -146,7 +149,7 @@ def probe_firmware_identity(
             captured = b""
     parsed = parse_identity_stream(captured)
     combined = f"{stdout}\n{stderr}".strip()
-    if timed_out and parsed.status == "VALID" and parsed.identity is not None:
+    if timed_out and parsed.status == STATUS_VALID and parsed.identity is not None:
         return ProbeEvidence(
             firmware_identity=parsed.identity,
             firmware_status="OK",
@@ -168,7 +171,7 @@ def probe_firmware_identity(
     )
 
 
-def read_firmware_flash(
+def read_firmware_flash(  # noqa: PLR0913 -- keyword-only injectable collaborators
     port: str,
     *,
     hardware_safe: bool = False,

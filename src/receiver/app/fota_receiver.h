@@ -148,7 +148,9 @@ struct ReceiverContext {
 
 [[nodiscard]] ReceiverLimits DefaultReceiverLimits();
 [[nodiscard]] ReceiverContext MakeReceiverContext(const ReceiverLimits& limits);
-[[nodiscard]] FotaStatus StepReceiver(ReceiverContext& context, const ReceiverEvent& event, ActionList& actions);
+[[nodiscard]] FotaStatus StepReceiver(ReceiverContext& context,
+                                      const ReceiverEvent& event,
+                                      ActionList& actions);
 
 }  // namespace fota
 

@@ -9,6 +9,13 @@ from tools.firmware.adapters.intel_hex import parse_intel_hex
 
 from .evidence import ROLES, FirmwareIdentity
 
+GATEWAY_TAG = b"GATEWAY"
+KEY_RECEIVER = "receiver"
+ROLE_RECEIVER = "RECEIVER"
+ROLE_SENDER = "SENDER"
+STATUS_FLASH_BYTES_MATCH = "FLASH_BYTES_MATCH"
+
+
 _parse_ihex = parse_intel_hex  # retained name for receiver_boot until it moves
 
 RUNTIME_IDENTITY_MATCH = "RUNTIME_IDENTITY_MATCH"
@@ -85,8 +92,8 @@ def crc8(data: bytes) -> int:
 
 
 def _valid_build(role: str, build: str) -> bool:
-    return (role == "SENDER" and build in {"sender", "sender_hello"}) or (
-        role == "RECEIVER" and build == "receiver"
+    return (role == ROLE_SENDER and build in {"sender", "sender_hello"}) or (
+        role == ROLE_RECEIVER and build == KEY_RECEIVER
     )
 
 
@@ -100,7 +107,7 @@ def _valid_timestamp(date: bytes, time: bytes) -> bool:
         return True
 
 
-def parse_identity_stream(
+def parse_identity_stream(  # noqa: C901, PLR0912, PLR0915 -- linear parser of the identity record; covered by test_firmware_identity
     data: bytes | str,
 ) -> IdentityParseResult:
     """Parse complete CRLF records; an invalid candidate invalidates the stream."""
@@ -145,7 +152,7 @@ def parse_identity_stream(
                 continue
             source_role_b, build_b, date, time = match.groups()
             build = build_b.decode()
-            role = "SENDER" if source_role_b == b"GATEWAY" else "RECEIVER"
+            role = "SENDER" if source_role_b == GATEWAY_TAG else "RECEIVER"
             if not _valid_build(role, build) or not _valid_timestamp(date, time):
                 malformed.append("legacy role/build/timestamp mismatch")
                 continue
@@ -236,7 +243,7 @@ def compare_flash_region(
     )
 
 
-def match_flash_fingerprint(
+def match_flash_fingerprint(  # noqa: C901, PLR0911 -- decision table with one return per outcome; covered by test_firmware_identity
     actual_flash: bytes | None,
     references: list[FirmwareReference] | tuple[FirmwareReference, ...],
     *,
@@ -271,10 +278,10 @@ def match_flash_fingerprint(
                 region_start=app_start,
                 region_end=app_end,
             )
-        except ValueError:
+        except ValueError:  # noqa: S112 -- an unreadable reference image cannot match
             continue
         comparisons.append(region_comparison)
-        if region_comparison.status == "FLASH_BYTES_MATCH" and reference.role in ROLES:
+        if region_comparison.status == STATUS_FLASH_BYTES_MATCH and reference.role in ROLES:
             matches.append(
                 FirmwareIdentity(reference.role, reference.build_id, 0, None, "flash-fingerprint")
             )

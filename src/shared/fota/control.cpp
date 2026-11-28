@@ -25,7 +25,8 @@ constexpr Shape kShapes[] = {
     {kStatusSize, kStatusKind, PacketKind::kStatus},
 };
 
-void BuildIdentity(const ControlContext& context, const HeaderPacket& header, uint8_t kind, uint8_t* identity) {
+void BuildIdentity(const ControlContext& context, const HeaderPacket& header,
+                   uint8_t kind, uint8_t* identity) {
   identity[0] = kind;
   identity[1] = kind;
   identity[2] = kProtocolVersion;
@@ -53,7 +54,8 @@ bool ReportValid(const StatusReport& report) {
 }
 
 void SealStartReply(uint8_t* packet) {
-  const uint16_t crc = iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
+  const uint16_t crc =
+      iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
   iw::core::StoreLittleEndian16(&packet[kStartReplySize - 2U], crc);
 }
 
@@ -71,10 +73,12 @@ PacketKind ClassifyPacket(const uint8_t* packet, size_t length) {
   return PacketKind::kUnknown;
 }
 
-FotaStatus EncodeStartReply(const uint8_t* request, size_t request_length, bool accepted, uint16_t page,
-                            uint8_t* output, size_t capacity) {
+FotaStatus EncodeStartReply(const uint8_t* request, size_t request_length,
+                            bool accepted, uint16_t page, uint8_t* output,
+                            size_t capacity) {
   HeaderPacket header{};
-  if ((output == nullptr) || (capacity < kStartReplySize) || (request_length != kHeaderSize) ||
+  if ((output == nullptr) || (capacity < kStartReplySize) ||
+      (request_length != kHeaderSize) ||
       (DecodeHeader(request, request_length, header) != FotaStatus::kOk)) {
     return FotaStatus::kInvalidArgument;
   }
@@ -90,8 +94,9 @@ FotaStatus EncodeStartReply(const uint8_t* request, size_t request_length, bool 
   return FotaStatus::kOk;
 }
 
-FotaStatus DecodeStartReply(const uint8_t* packet, size_t length, const uint8_t* request,
-                            size_t request_length, bool& accepted, uint16_t& page) {
+FotaStatus DecodeStartReply(const uint8_t* packet, size_t length,
+                            const uint8_t* request, size_t request_length,
+                            bool& accepted, uint16_t& page) {
   HeaderPacket header{};
   if ((packet == nullptr) || (request == nullptr) ||
       (DecodeHeader(request, request_length, header) != FotaStatus::kOk)) {
@@ -100,10 +105,12 @@ FotaStatus DecodeStartReply(const uint8_t* packet, size_t length, const uint8_t*
   if (length != kStartReplySize) {
     return FotaStatus::kInvalidPacket;
   }
-  const uint16_t crc = iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
-  const bool framed = (packet[0] == kStartReplyType) && (packet[1] == kStartReplyVersion) &&
-                      (crc == iw::core::LoadLittleEndian16(&packet[kStartReplySize - 2U])) &&
-                      (memcmp(&packet[kStartReplyPrefixSize], request, kHeaderSize) == 0);
+  const uint16_t crc =
+      iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
+  const bool framed =
+      (packet[0] == kStartReplyType) && (packet[1] == kStartReplyVersion) &&
+      (crc == iw::core::LoadLittleEndian16(&packet[kStartReplySize - 2U])) &&
+      (memcmp(&packet[kStartReplyPrefixSize], request, kHeaderSize) == 0);
   const uint16_t resume = iw::core::LoadLittleEndian16(&packet[3]);
   if (!framed) {
     return FotaStatus::kInvalidPacket;
@@ -121,17 +128,20 @@ FotaStatus DecodeStartReply(const uint8_t* packet, size_t length, const uint8_t*
   return FotaStatus::kInvalidPacket;
 }
 
-FotaStatus EncodeInstallRequest(const ControlContext& context, const HeaderPacket& header, uint8_t* output,
+FotaStatus EncodeInstallRequest(const ControlContext& context,
+                                const HeaderPacket& header, uint8_t* output,
                                 size_t capacity) {
   if ((output == nullptr) || (capacity < kInstallSize)) {
     return FotaStatus::kInvalidArgument;
   }
   BuildIdentity(context, header, kInstallKind, output);
-  return HmacSha256(context.keys.install, kKeyBytes, output, kIdentitySize, &output[kIdentitySize]);
+  return HmacSha256(context.keys.install, kKeyBytes, output, kIdentitySize,
+                    &output[kIdentitySize]);
 }
 
-FotaStatus VerifyInstallRequest(const ControlContext& context, const HeaderPacket& header, const uint8_t* packet,
-                                size_t length) {
+FotaStatus VerifyInstallRequest(const ControlContext& context,
+                                const HeaderPacket& header,
+                                const uint8_t* packet, size_t length) {
   if (packet == nullptr) {
     return FotaStatus::kInvalidArgument;
   }
@@ -139,14 +149,18 @@ FotaStatus VerifyInstallRequest(const ControlContext& context, const HeaderPacke
     return FotaStatus::kInvalidPacket;
   }
   uint8_t expected[kInstallSize];
-  const FotaStatus status = EncodeInstallRequest(context, header, expected, sizeof expected);
+  const FotaStatus status =
+      EncodeInstallRequest(context, header, expected, sizeof expected);
   if (status != FotaStatus::kOk) {
     return status;
   }
-  return TagsEqual(expected, packet, kInstallSize) ? FotaStatus::kOk : FotaStatus::kAuthenticationFailure;
+  return TagsEqual(expected, packet, kInstallSize)
+             ? FotaStatus::kOk
+             : FotaStatus::kAuthenticationFailure;
 }
 
-FotaStatus EncodeStatus(const ControlContext& context, const HeaderPacket& header, const StatusReport& report,
+FotaStatus EncodeStatus(const ControlContext& context,
+                        const HeaderPacket& header, const StatusReport& report,
                         uint8_t* output, size_t capacity) {
   if ((output == nullptr) || (capacity < kStatusSize) || !ReportValid(report)) {
     return FotaStatus::kInvalidArgument;
@@ -156,10 +170,12 @@ FotaStatus EncodeStatus(const ControlContext& context, const HeaderPacket& heade
   output[kIdentitySize + 1U] = report.success ? kStatusOk : kStatusError;
   output[kIdentitySize + 2U] = report.reason;
   iw::core::StoreLittleEndian16(&output[kIdentitySize + 3U], report.page);
-  return HmacSha256(context.keys.status, kKeyBytes, output, kStatusBodySize, &output[kStatusBodySize]);
+  return HmacSha256(context.keys.status, kKeyBytes, output, kStatusBodySize,
+                    &output[kStatusBodySize]);
 }
 
-FotaStatus VerifyStatus(const ControlContext& context, const HeaderPacket& header, const uint8_t* packet,
+FotaStatus VerifyStatus(const ControlContext& context,
+                        const HeaderPacket& header, const uint8_t* packet,
                         size_t length, StatusReport& report) {
   if (packet == nullptr) {
     return FotaStatus::kInvalidArgument;
@@ -170,7 +186,8 @@ FotaStatus VerifyStatus(const ControlContext& context, const HeaderPacket& heade
   uint8_t tag[kTagBytes];
   uint8_t identity[kIdentitySize];
   BuildIdentity(context, header, kStatusKind, identity);
-  const FotaStatus status = HmacSha256(context.keys.status, kKeyBytes, packet, kStatusBodySize, tag);
+  const FotaStatus status =
+      HmacSha256(context.keys.status, kKeyBytes, packet, kStatusBodySize, tag);
   if (status != FotaStatus::kOk) {
     return status;
   }
@@ -180,9 +197,10 @@ FotaStatus VerifyStatus(const ControlContext& context, const HeaderPacket& heade
     return FotaStatus::kAuthenticationFailure;
   }
   const uint8_t code = packet[kIdentitySize + 1U];
-  const StatusReport parsed{static_cast<StatusPhase>(packet[kIdentitySize]), code == kStatusOk,
-                            packet[kIdentitySize + 2U],
-                            iw::core::LoadLittleEndian16(&packet[kIdentitySize + 3U])};
+  const StatusReport parsed{
+      static_cast<StatusPhase>(packet[kIdentitySize]), code == kStatusOk,
+      packet[kIdentitySize + 2U],
+      iw::core::LoadLittleEndian16(&packet[kIdentitySize + 3U])};
   if (((code != kStatusOk) && (code != kStatusError)) || !ReportValid(parsed)) {
     return FotaStatus::kInvalidPacket;
   }
