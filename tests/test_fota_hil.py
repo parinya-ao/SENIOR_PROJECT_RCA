@@ -6,34 +6,7 @@ from pathlib import Path
 import pytest
 
 from tools import fota_hil
-from tools.fota_hil import terminal_session, tracker_ready
 from tools.fota_metrics import led_observations
-
-BUILD_ID = "a" * 64
-
-
-def test_gateway_success_must_match_the_started_session() -> None:
-    """Reject stale, failed, and ambiguous outcomes."""
-    assert terminal_session(["[GATEWAY] FOTA_SUCCESS 00000003"]) is None
-    lines = ["[GATEWAY] FOTA_START 00000003", "[GATEWAY] FOTA_SUCCESS 00000002"]
-    assert terminal_session(lines) is None
-    lines[-1] = "[GATEWAY] FOTA_SUCCESS 00000003"
-    assert terminal_session(lines) == 3
-    lines.append("[GATEWAY] FOTA_FAILED 00000003")
-    assert terminal_session(lines) is None
-
-
-def test_tracker_requires_ordered_fresh_boot_session_and_readiness() -> None:
-    """Runtime identity requires a fresh boot and matching installed session."""
-    lines = [
-        f"[RECEIVER] FOTA_BOOT {BUILD_ID}",
-        "[RECEIVER] FOTA_ACTIVE 00000009",
-        f"[RECEIVER] FOTA_READY {BUILD_ID}",
-    ]
-    assert tracker_ready(lines, BUILD_ID, 9)
-    assert not tracker_ready(lines, BUILD_ID, 10)
-    assert not tracker_ready(lines[1:], BUILD_ID, 9)
-    assert not tracker_ready(lines[::-1], BUILD_ID, 9)
 
 
 def test_independent_led_edges_capture_idle_tolerance_and_update_jitter(tmp_path: Path) -> None:

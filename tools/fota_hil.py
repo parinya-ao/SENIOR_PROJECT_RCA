@@ -5,7 +5,6 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import stat
 import struct
 import time
@@ -26,7 +25,7 @@ from tools.adapters.avrdude import (
 from tools.adapters.capture import Capture
 from tools.adapters.commands import Command, Emit
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.firmware_events import CapturedLine
+from tools.device_detection.firmware_events import CapturedLine, parse_fota
 from tools.device_detection.firmware_identity import normalize_ihex_region
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 from tools.firmware.adapters.intel_hex import parse_intel_hex
@@ -40,7 +39,8 @@ from tools.fota_media import (
     inspect_sd,
     receiver_eeprom,
 )
-from tools.fota_metrics import led_observations, radio_observations
+from tools.fota_metrics import StreamingMetrics, led_observations
+from tools.fota_oracle import BootOracle, Status, TransferOracle
 from tools.generation import protocol as fota_config
 from tools.quality import gate
 
@@ -55,8 +55,6 @@ SUCCEEDED = "PASS"
 FAIL = "FAIL"
 BLOCKED = "BLOCKED"
 INTERRUPTED = 130
-FAIL_MARKER = "FOTA_FAILED "
-SESSION_MARKER = re.compile(r"\[GATEWAY\] FOTA_(START|SUCCESS|FAILED) ([0-9A-F]{8})")
 PROGRAM_SECONDS = 120.0
 KEY_READ_SECONDS = 30.0
 
@@ -71,39 +69,9 @@ def digest(record: dict[str, Any]) -> str:
     return sha(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
 
 
-def terminal_session(lines: list[str]) -> int | None:
-    """Return the one started session with a matching authenticated terminal result."""
-    events = [match.groups() for line in lines if (match := SESSION_MARKER.fullmatch(line))]
-    if [event[0] for event in events] != ["START", "SUCCESS"]:
-        return None
-    return (int(events[0][1], 16) or None) if events[0][1] == events[1][1] else None
-
-
 def campaign(manifest: dict[str, Any]) -> range:
     """Return the installed versions the built artifact set covers, from 2 upward."""
     return range(2, max(map(int, manifest["senders"])) + 1)
-
-
-def tracker_ready(lines: list[str], build_id: str, session: int) -> bool:
-    """Require one fresh boot, its installed session and matching readiness in order."""
-    expected = [
-        f"[RECEIVER] FOTA_BOOT {build_id}",
-        f"[RECEIVER] FOTA_ACTIVE {session:08X}",
-        f"[RECEIVER] FOTA_READY {build_id}",
-    ]
-    relevant = [
-        line
-        for line in lines
-        if line.startswith(
-            (
-                "[RECEIVER] FOTA_BOOT ",
-                "[RECEIVER] FOTA_ACTIVE ",
-                "[RECEIVER] FOTA_READY ",
-                "[RECEIVER] FOTA_INIT_FAILED",
-            )
-        )
-    ]
-    return relevant == expected
 
 
 def verified_artifacts(folder: Path = ARTIFACTS) -> tuple[dict[str, Any], str]:
@@ -455,17 +423,48 @@ def _check_tracker(
     }
 
 
-def _wait_ready(capture: Capture, since: int, row: dict[str, Any], session: int) -> None:
-    if not capture.wait(
-        lambda: tracker_ready(capture.fresh_lines("receiver", since), row["build_id"], session),
-        BOOT_TIMEOUT,
-    ):
-        msg = "fresh matching Tracker boot, active session and FOTA readiness timed out"
+Oracle = TransferOracle | BootOracle
+
+
+class _Observer:
+    """Render each captured line and feed the live oracles and metrics."""
+
+    def __init__(self) -> None:
+        self.oracles: list[Oracle] = []
+        self.metrics = StreamingMetrics()
+
+    def __call__(self, line: CapturedLine) -> None:
+        _show(line)
+        event = parse_fota(line)
+        if event is None:
+            return
+        self.metrics.observe(event)
+        for oracle in self.oracles:
+            oracle.observe(event)
+
+
+def _await(capture: Capture, oracle: Oracle, timeout: float) -> None:
+    capture.wait(lambda: oracle.status is not Status.PENDING, timeout)
+    if oracle.status is Status.FAILED:
+        raise ValueError(oracle.reason or "evidence chain rejected")
+    if oracle.status is Status.PENDING:
+        msg = "the evidence chain did not complete before its deadline"
         raise TimeoutError(msg)
+
+
+def _boot_after_reset(capture: Capture, observer: _Observer, build_id: str, session: int) -> None:
+    oracle = BootOracle(build_id, session, capture.generations["receiver"] + 1)
+    observer.oracles.append(oracle)
+    try:
+        capture.connect("receiver", reset=True)
+        _await(capture, oracle, BOOT_TIMEOUT)
+    finally:
+        observer.oracles.remove(oracle)
 
 
 def _transfer(
     capture: Capture,
+    observer: _Observer,
     gateway: dict[str, Any],
     tracker: dict[str, Any],
     timeout: float,
@@ -476,27 +475,23 @@ def _transfer(
     if not capture.wait(lambda: ready in capture.fresh_lines("gateway", since), BOOT_TIMEOUT):
         msg = "Gateway is unprovisioned, already armed, or has an unresolved session"
         raise TimeoutError(msg)
+    oracle = TransferOracle(
+        tracker["build_id"], capture.generations["gateway"], capture.generations["receiver"]
+    )
+    observer.oracles.append(oracle)
     started = time.monotonic()
-    since = capture.send("gateway", CMD_START)
-
-    def finished() -> bool:
-        lines = capture.fresh_lines("gateway", since)
-        return terminal_session(lines) is not None or any(FAIL_MARKER in line for line in lines)
-
-    completed = capture.wait(finished, timeout)
-    session = terminal_session(capture.fresh_lines("gateway", since)) if completed else None
-    if session is None:
-        msg = "Gateway did not authenticate a matching terminal success"
-        raise TimeoutError(msg)
-    _wait_ready(capture, since, tracker, session)
-    return session, time.monotonic() - started
-
-
-def _tracker_preflight(capture: Capture, apps: dict[str, Any]) -> None:
-    capture.connect("receiver", reset=True)
     try:
-        _wait_ready(capture, 0, apps["1"], 1)
-    except OSError as exc:
+        capture.send("gateway", CMD_START)
+        _await(capture, oracle, timeout)
+    finally:
+        observer.oracles.remove(oracle)
+    return cast("int", oracle.session), time.monotonic() - started
+
+
+def _tracker_preflight(capture: Capture, observer: _Observer, apps: dict[str, Any]) -> None:
+    try:
+        _boot_after_reset(capture, observer, apps["1"]["build_id"], 1)
+    except (OSError, ValueError) as exc:
         msg = "Tracker V1 did not boot with a validated shared SD layout and runtime readiness"
         raise PermissionError(msg) from exc
     since = capture.send("receiver", "G")
@@ -537,16 +532,17 @@ def _run(
         raise PermissionError(f"initial Tracker readback blocked: {exc}") from exc
     timeout = _campaign_timeout(config)
     chunk = config["protocol"]["chunk_size"]
-    capture = Capture(commands.enrolled_ports(), _show)
+    observer = _Observer()
+    capture = Capture(commands.enrolled_ports(), observer)
     try:
-        _tracker_preflight(capture, apps)
+        _tracker_preflight(capture, observer, apps)
         for target in campaign(manifest):
             row = {"from": target - 1, "to": target, "status": "FAIL"}
             try:
                 gateway, tracker = gateways[str(target)], apps[str(target)]
                 _gateway_program(emit, gateway, target)
-                first_sequence = capture.sequence
-                session, elapsed = _transfer(capture, gateway, tracker, timeout)
+                observer.metrics = StreamingMetrics()
+                session, elapsed = _transfer(capture, observer, gateway, tracker, timeout)
                 capture.close("gateway")
                 capture.close("receiver")
                 page = config["flash"]["page_bytes"]
@@ -555,15 +551,9 @@ def _run(
                     session=session,
                     elapsed_seconds=elapsed,
                     readback=_check_tracker(emit, manifest, fuses, target),
-                    metrics=radio_observations(
-                        [line for line in capture.history if line.sequence > first_sequence],
-                        f"[RECEIVER] FOTA_READY {tracker['build_id']}",
-                        fragments,
-                    ),
+                    metrics=observer.metrics.snapshot(fragments).render(),
                 )
-                since = capture.sequence
-                capture.connect("receiver", reset=True)
-                _wait_ready(capture, since, tracker, session)
+                _boot_after_reset(capture, observer, tracker["build_id"], session)
                 row.update(status="PASS", persistence="PASS")
             finally:
                 _note(emit, f"campaign-v{target}", row)

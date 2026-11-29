@@ -1,56 +1,111 @@
-"""Summarize observed FOTA timing and independently captured LED edges."""
+"""Stream FOTA metrics from observed events and summarize independently captured LED edges."""
 
 import csv
-import re
-from collections.abc import Iterable
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.firmware_events import CapturedLine, StreamKind
+from tools.device_detection.firmware_events import FotaEvent, FotaName
 
-POLL_SAMPLE = re.compile(r"\[RECEIVER\] FOTA_METRICS ([\dA-F]{8}) ([\dA-F]{8}) ([\dA-F]{4})")
-ROUND_SEND = re.compile(r"\[S\] 03 [\dA-F]{4}")
-INSTALL = "[GATEWAY] FOTA_INSTALL_REQUEST"
+UNAVAILABLE = "UNAVAILABLE"
 MILLISECONDS_NS = 1_000_000
 IDLE_TOLERANCE_PERCENT = 5
 CAMPAIGN_PHASES = ("idle", "update")
+INSTALL_MARK = "install"
+PARSER_ERRORS = frozenset({FotaName.UNKNOWN_ACTION, FotaName.MALFORMED})
 
 
-def radio_observations(
-    records: Iterable[CapturedLine], first_ready: str, fragments: int
-) -> dict[str, Any]:
-    """Extract observed overhead, send count and install-to-ready latency."""
-    samples: list[tuple[int, ...]] = []
-    send_count = 0
-    install_ns = None
-    ready_ns = None
-    for row in records:
-        if row.stream is not StreamKind.STDOUT:
-            continue
-        line = row.text
-        match = POLL_SAMPLE.fullmatch(line)
-        if row.role is DeviceRole.TRACKER and match:
-            samples.append(tuple(int(field, 16) for field in match.groups()))
-        if row.role is DeviceRole.GATEWAY:
-            send_count += int(ROUND_SEND.fullmatch(line) is not None)
-            if line == INSTALL and install_ns is None:
-                install_ns = row.received_ns
-        elif line == first_ready and ready_ns is None:
-            ready_ns = row.received_ns
-    return {
-        "tracker_poll_max_us": max((sample[0] for sample in samples), default=None),
-        "tracker_log_max_us": max((sample[1] for sample in samples), default=None),
-        "tracker_log_drops_observed": max((sample[2] for sample in samples), default=None),
-        "data_send_actions_observed": send_count,
-        "excess_send_actions_observed": max(send_count - fragments, 0) if send_count else None,
-        "install_request_to_ready_ms": (
-            (ready_ns - install_ns) / MILLISECONDS_NS
-            if ready_ns is not None and install_ns is not None and ready_ns >= install_ns
-            else None
-        ),
-    }
+def _gap(marks: dict[str, int], first: str, second: str) -> int | None:
+    if first in marks and second in marks and marks[second] >= marks[first]:
+        return marks[second] - marks[first]
+    return None
+
+
+@dataclass(frozen=True)
+class MetricsReport:
+    """Observed metrics; ``None`` means the instrumentation did not produce the value."""
+
+    transfer_ns: int | None
+    install_ns: int | None
+    send_rounds: int | None
+    retransmissions: int | None
+    page_nacks: int | None
+    page_timeouts: int | None
+    retry_exhausted: int | None
+    software_resets: int | None
+    parser_errors: int
+    poll_max_us: int | None
+    log_max_us: int | None
+    log_drops: int | None
+
+    def render(self) -> dict[str, str]:
+        """Return every metric as text, with UNAVAILABLE for unobserved values."""
+        return {
+            name: UNAVAILABLE if value is None else str(value)
+            for name, value in self.__dict__.items()
+        }
+
+
+@dataclass
+class StreamingMetrics:
+    """Accumulate counters and host arrival marks without keeping any raw event."""
+
+    marks: dict[str, int] = field(default_factory=dict)
+    actions: dict[str, int] = field(default_factory=dict)
+    seen: set[DeviceRole] = field(default_factory=set)
+    parser_errors: int = 0
+    polls: list[tuple[int, ...]] = field(default_factory=list)
+
+    def _mark(self, event: FotaEvent) -> None:
+        arrived = event.line.received_ns
+        if event.name is FotaName.START:
+            self.marks.setdefault("start", arrived)
+        elif event.name is FotaName.INSTALL_REQUEST:
+            self.marks.setdefault(INSTALL_MARK, arrived)
+        elif (
+            event.name is FotaName.READY
+            and event.origin is DeviceRole.TRACKER
+            and INSTALL_MARK in self.marks
+        ):
+            self.marks.setdefault("ready", arrived)
+
+    def observe(self, event: FotaEvent) -> None:
+        """Fold one event into the counters."""
+        if event.name in PARSER_ERRORS:
+            self.parser_errors += 1
+        elif event.name is FotaName.ACTION and event.action is not None:
+            self.seen.add(event.origin)
+            self.actions[event.action] = self.actions.get(event.action, 0) + 1
+        elif event.name is FotaName.METRICS:
+            self.polls.append(event.values)
+        else:
+            self._mark(event)
+
+    def _count(self, action: str, origin: DeviceRole) -> int | None:
+        return self.actions.get(action, 0) if origin in self.seen else None
+
+    def snapshot(self, fragments: int) -> MetricsReport:
+        """Return the report for a campaign that expected ``fragments`` data rounds."""
+        rounds = self._count("kSendRound", DeviceRole.GATEWAY)
+        resets = [
+            self._count(name, DeviceRole.TRACKER) for name in ("kSoftwareReset", "kWatchdogReset")
+        ]
+        return MetricsReport(
+            _gap(self.marks, "start", INSTALL_MARK),
+            _gap(self.marks, INSTALL_MARK, "ready"),
+            rounds,
+            None if rounds is None else max(rounds - fragments, 0),
+            self._count("kPageNack", DeviceRole.TRACKER),
+            self._count("kPageTimeout", DeviceRole.TRACKER),
+            self._count("kRetryExhausted", DeviceRole.GATEWAY),
+            None if None in resets else sum(count or 0 for count in resets),
+            self.parser_errors,
+            max((poll[0] for poll in self.polls), default=None),
+            max((poll[1] for poll in self.polls), default=None),
+            max((poll[2] for poll in self.polls), default=None),
+        )
 
 
 def led_observations(path: Path, version: int, interval_ms: int) -> dict[str, Any]:
