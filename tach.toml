@@ -53,6 +53,21 @@ path = "tools.fota_render"
 depends_on = ["tools.device_detection"]
 
 [[modules]]
+path = "tools.hil_app"
+depends_on = [
+    "tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_doctor",
+    "tools.fota_hil", "tools.fota_monitor", "tools.fota_render", "tools.fota_scenarios",
+]
+
+[[modules]]
+path = "tools.fota_doctor"
+depends_on = ["tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_hil"]
+
+[[modules]]
+path = "tools.fota_monitor"
+depends_on = ["tools.adapters", "tools.device_detection", "tools.fota_render"]
+
+[[modules]]
 path = "tools.fota_hil"
 depends_on = [
     "tools.adapters", "tools.device_detection", "tools.firmware", "tools.generation",
@@ -80,7 +95,7 @@ depends_on = ["tools.contract"]
 path = "tools.cli"
 depends_on = [
     "tools.bootstrap", "tools.core", "tools.firmware", "tools.generation", "tools.quality",
-    "tools.device_detection", "tools.fota_hil",
+    "tools.device_detection", "tools.hil_app",
 ]
 
 [[modules]]

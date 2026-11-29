@@ -3,7 +3,6 @@
 import json
 import os
 import subprocess
-import sys
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -11,8 +10,8 @@ from typing import Annotated
 import typer
 
 from tools import bootstrap
+from tools.hil_app import hil_app
 from tools.core.errors import ContractError, FirmwareError
-from tools import fota_hil
 from tools.core.identity import DeviceRole
 from tools.device_detection.hardware_registry import hardware_ports
 from tools.firmware import artifacts, manifest
@@ -24,8 +23,7 @@ from tools.quality import gate, host_tests
 app = typer.Typer(no_args_is_help=True, help="FOTA toolchain.")
 contract_app = typer.Typer(no_args_is_help=True, help="Canonical contract.")
 firmware_app = typer.Typer(no_args_is_help=True, help="Firmware preparation.")
-fota_app = typer.Typer(no_args_is_help=True, help="Hardware-in-the-loop (needs approval).")
-app.add_typer(fota_app, name="fota")
+app.add_typer(hil_app, name="hil")
 app.add_typer(contract_app, name="contract")
 app.add_typer(firmware_app, name="firmware")
 
@@ -186,12 +184,3 @@ def debug(board: Annotated[Board, typer.Argument(help="Board to monitor.")]) -> 
     monitor = bootstrap.PROJECT_ROOT / "third_party/upditerm/upditerm.py"
     argv = ["uv", "run", "--locked", "--no-project", "python", str(monitor), ports[key], "38400"]
     os.execvp(argv[0], argv)  # noqa: S606 -- hand the terminal to the monitor
-
-
-@fota_app.command(
-    "hil", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
-)
-def hil(context: typer.Context) -> None:
-    """Plan or run the enrolled FOTA bench campaign; hardware needs --approval."""
-    sys.argv = ["fota_hil", *context.args]
-    raise typer.Exit(fota_hil.main())

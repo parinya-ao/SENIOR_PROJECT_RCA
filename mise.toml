@@ -34,3 +34,7 @@ run = "uv run --locked --no-sync python -m tools check"
 [tasks.debug]
 description = "Read-only serial monitor: mise run debug sender|receiver"
 run = "uv run --locked --no-sync python -m tools debug"
+
+[tasks.hil]
+description = "Hardware-in-the-loop bench: doctor, plan, monitor, list, provision"
+run = "uv run --locked --no-sync python -m tools hil"

@@ -102,7 +102,8 @@ def _require_offline(emit: Emit, manifest_hash: str) -> None:
         raise ValueError(msg)
 
 
-def _note(emit: Emit, name: str, record: dict[str, Any]) -> None:
+def note(emit: Emit, name: str, record: dict[str, Any]) -> None:
+    """Print a record as labeled indented lines."""
     for line in json.dumps(record, indent=2).splitlines():
         emit(name, "note", line)
 
@@ -120,7 +121,8 @@ def _target_fuses(legacy: bytes, config: dict[str, Any]) -> bytes:
     return bytes(fuses)
 
 
-def _exact_hex(row: dict[str, Any], limits: tuple[int, int]) -> tuple[Path, bytes]:
+def exact_hex(row: dict[str, Any], limits: tuple[int, int]) -> tuple[Path, bytes]:
+    """Return an approved HEX path and its page-rounded bytes for the approved region."""
     start, end = limits
     entry = row["files"]["hex"]
     path = ARTIFACTS / entry["file"]
@@ -162,7 +164,7 @@ def _gateway_program(emit: Emit, row: dict[str, Any], version: int) -> None:
     if start != 0 or end > row["flash_region"][1]:
         msg = "Gateway write span exceeds its approved Flash region"
         raise ValueError(msg)
-    path, expected = _exact_hex(row, (start, end))
+    path, expected = exact_hex(row, (start, end))
     fuses = enrolled_fuses("gateway")
     before = read_snapshot(
         emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-before"
@@ -333,8 +335,8 @@ def _provision(
     app = manifest["applications"]["1"]
     boot_span = (0, int(config["fota"]["bootloader"]["app_start"]))
     app_span = tuple(app["write_range"])
-    boot_hex, boot_bytes = _exact_hex(boot, boot_span)
-    app_hex, app_bytes = _exact_hex(app, app_span)
+    boot_hex, boot_bytes = exact_hex(boot, boot_span)
+    app_hex, app_bytes = exact_hex(app, app_span)
     factory = (ARTIFACTS / app["files"]["bin"]["file"]).read_bytes()
     journal = receiver_eeprom(image_header(factory, key, 1), desired[1], config)
     fuses = _target_fuses(before.fuses, config)
@@ -355,7 +357,7 @@ def _provision(
         "sd_writes": rows,
         "eeprom_write": {"range": [0, len(journal)], "sha256": sha(journal)},
     }
-    _note(emit, "provision-plan", plan)
+    note(emit, "provision-plan", plan)
     if args.mode == PREPARE_PROVISION:
         emit("hil", "stdout", f"Approval digest {digest(plan)}")
         return
@@ -442,7 +444,7 @@ def _check_tracker(
         (manifest["boot"], (0, row["flash_region"][0])),
         (row, tuple(row["write_range"])),
     ):
-        _, expected = _exact_hex(image, limits)
+        _, expected = exact_hex(image, limits)
         if snapshot.flash[limits[0] : limits[1]] != expected:
             msg = f"Tracker V{version} BOOT or APPCODE readback mismatch"
             raise ValueError(msg)
@@ -586,7 +588,7 @@ def _run(
                 _boot_after_reset(capture, observer, tracker["build_id"], session)
                 row.update(status="PASS", persistence="PASS")
             finally:
-                _note(emit, f"campaign-v{target}", row)
+                note(emit, f"campaign-v{target}", row)
     finally:
         for role in ("gateway", "receiver"):
             capture.close(role)
@@ -603,16 +605,17 @@ def _save_led_timing(emit: Emit, source: Path, apps: dict[str, Any]) -> None:
         )
         for version in range(1, len(apps))
     }
-    _note(emit, "led-timing", measurements)
+    note(emit, "led-timing", measurements)
     if any(item["idle"]["status"] == FAIL for item in measurements.values()):
         msg = "independent sensor observed idle LED timing outside tolerance"
         raise ValueError(msg)
 
 
-def _execute(emit: Emit, args: argparse.Namespace) -> tuple[str, str]:
+def execute(emit: Emit, args: argparse.Namespace) -> tuple[str, str]:
+    """Run one operator mode and return its status and reason."""
     manifest, manifest_hash = verified_artifacts()
     plan = _hil_plan(manifest, manifest_hash)
-    _note(emit, "hil-plan", plan)
+    note(emit, "hil-plan", plan)
     missing = [role for role, port in hardware_ports().items() if not Path(port).exists()]
     if args.mode == DRY_RUN:
         emit("hil", "stdout", f"Approval digest {digest(plan)}")
@@ -652,7 +655,7 @@ def main() -> int:
     parser.add_argument("--led-capture", type=Path)
     args = parser.parse_args()
     try:
-        status, reason = _execute(commands.terminal_emit, args)
+        status, reason = execute(commands.terminal_emit, args)
     except KeyboardInterrupt:
         print("INTERRUPTED operator run; check any active session", flush=True)
         return INTERRUPTED

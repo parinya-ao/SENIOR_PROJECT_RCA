@@ -45,7 +45,7 @@ def test_dry_run_prints_plan_and_blocks_on_missing_pair_without_probe(
     monkeypatch.setattr(fota_hil, "hardware_ports", lambda: {"gateway": str(tmp_path / "missing")})
     monkeypatch.chdir(tmp_path)
     seen: list[tuple[str, str, str]] = []
-    result = fota_hil._execute(lambda *item: seen.append(item), Namespace(mode="dry-run"))
+    result = fota_hil.execute(lambda *item: seen.append(item), Namespace(mode="dry-run"))
     assert result == ("BLOCKED", "missing enrolled adapters: gateway")
     assert any(source == "hil-plan" and "test-manifest" in line for source, _, line in seen)
     assert any(line.startswith("Approval digest ") for _, _, line in seen)

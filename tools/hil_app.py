@@ -1,0 +1,214 @@
+"""Typer commands of the hardware-in-the-loop bench; every result streams to the terminal."""
+
+import os
+from argparse import Namespace
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+
+from tools import fota_doctor, fota_hil
+from tools.adapters import commands
+from tools.adapters.capture import Capture
+from tools.contract.loader import load_contract
+from tools.device_detection.hardware_registry import load_hardware_registry
+from tools.fota_monitor import sink_for, watch
+from tools.fota_render import Level, Renderer
+from tools.fota_scenarios import (
+    Capability,
+    Scenario,
+    blocked_reason,
+    default_capabilities,
+    select,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+EXIT_BLOCKED = 2
+WRITE_RANGE = "write_range"
+ROLE_KEYS = {"sender": "gateway", "receiver": "receiver"}
+Approval = Annotated[str | None, typer.Option("--approval", help="Approved plan digest.")]
+Suite = Annotated[str | None, typer.Option("--suite", help="smoke|e2e|rf|recovery|security|all")]
+Case = Annotated[str | None, typer.Option("--case", help="One named scenario case.")]
+Verbosity = Annotated[Level, typer.Option("--verbosity", help="INFO, DEBUG or TRACE.")]
+
+hil_app = typer.Typer(no_args_is_help=True, help="FOTA hardware-in-the-loop (needs approval).")
+
+
+def _renderer(scenario: str, level: Level = Level.INFO) -> Renderer:
+    return Renderer(Console(highlight=False, soft_wrap=True), level, scenario)
+
+
+def _accessible(path: str) -> bool:
+    return os.access(path, os.R_OK | os.W_OK)
+
+
+def _capabilities() -> frozenset[Capability]:
+    registry = load_hardware_registry()
+    return default_capabilities(
+        uart_access=all(_accessible(e.port_path) for e in registry.values())
+    )
+
+
+def _report(out: Renderer, checks: list[fota_doctor.Check]) -> None:
+    for check in checks:
+        out.status(check.status, check.name, check.detail)
+
+
+def _static_checks() -> list[fota_doctor.Check]:
+    registry = load_hardware_registry()
+    checks = fota_doctor.tool_checks()
+    try:
+        _, manifest_hash = fota_hil.verified_artifacts()
+        checks.append(fota_doctor.Check("PASS", "IMAGE", f"artifact manifest {manifest_hash[:12]}"))
+    except (OSError, ValueError, KeyError) as exc:
+        checks.append(fota_doctor.Check("FAIL", "IMAGE", str(exc)))
+    contract = load_contract(ROOT)
+    checks.append(
+        fota_doctor.Check(
+            "PASS",
+            "CONTRACT",
+            f"flash {contract.geometry.flash_bytes} page {contract.geometry.page_bytes}",
+        )
+    )
+    held = commands.check_port_owners(commands.terminal_emit)
+    by_path = {
+        entry.port_path: fota_doctor.PROGRAMMER_ROLE[role] for role, entry in registry.items()
+    }
+    checks.extend(
+        fota_doctor.adapter_checks(registry, _accessible, lambda path: by_path[path] not in held)
+    )
+    return checks
+
+
+@hil_app.command("doctor")
+def doctor(probe: bool = False, approval: Approval = None) -> None:
+    """Check the bench; --probe reads identity, fuses, layout and firmware after approval."""
+    out = _renderer("doctor")
+    checks = _static_checks()
+    _report(out, checks)
+    registry = load_hardware_registry()
+    if probe and not any(check.status == fota_doctor.Verdict.BLOCKED for check in checks):
+        digest = fota_hil.digest(fota_doctor.probe_plan(registry))
+        if approval is None:
+            out.status("INFO", "HIL", f"Approval digest {digest}")
+            raise typer.Exit(EXIT_BLOCKED)
+        manifest, _ = fota_hil.verified_artifacts()
+        images = {
+            int(version): fota_hil.exact_hex(row, tuple(row[WRITE_RANGE]))[1]
+            for version, row in manifest["applications"].items()
+            if WRITE_RANGE in row
+        }
+        bench = fota_doctor.Bench(registry, load_contract(ROOT), images)
+        probed = fota_doctor.probe(commands.terminal_emit, bench, approval)
+        _report(out, probed)
+        checks += probed
+    raise typer.Exit(fota_doctor.exit_code(checks))
+
+
+def _scenario_line(item: Scenario, reason: str | None) -> str:
+    verdict = f"BLOCKED {reason}" if reason else "RUNNABLE"
+    return f"{item.id} {item.case} {verdict}"
+
+
+@hil_app.command("list")
+def list_scenarios(suite: Suite = None) -> None:
+    """List scenarios with what the current bench can run."""
+    out = _renderer("list")
+    available = _capabilities()
+    for item in select(suite or "all", None):
+        reason = blocked_reason(item, available)
+        out.status("BLOCK" if reason else "INFO", item.suite.upper(), _scenario_line(item, reason))
+
+
+@hil_app.command("plan")
+def plan(suite: Suite = None, case: Case = None) -> None:
+    """Show the selected scenarios and the digest an approval must carry."""
+    out = _renderer("plan")
+    try:
+        chosen = select(suite, case)
+    except ValueError as exc:
+        out.status("BLOCK", "HIL", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    available = _capabilities()
+    for item in chosen:
+        reason = blocked_reason(item, available)
+        out.status("BLOCK" if reason else "INFO", item.suite.upper(), _scenario_line(item, reason))
+    manifest, manifest_hash = fota_hil.verified_artifacts()
+    serials = {
+        role.value: entry.serial_number.hex() for role, entry in load_hardware_registry().items()
+    }
+    content = fota_hil.build_plan(
+        manifest, manifest_hash, serials, fota_hil.RunRequest(tuple(item.id for item in chosen))
+    )
+    fota_hil.note(commands.terminal_emit, "plan", content)
+    out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+
+
+def monitor_plan() -> dict[str, object]:
+    """Describe the receive-only attach an approval covers."""
+    return {
+        "serials": {
+            role.value: entry.serial_number.hex()
+            for role, entry in load_hardware_registry().items()
+        },
+        "operations": ["UPDI terminal attach per selected board, no reset, receive only"],
+        "writes": [],
+    }
+
+
+@hil_app.command("monitor")
+def monitor(
+    role: Annotated[
+        str | None, typer.Option("--role", help="sender or receiver; default both.")
+    ] = None,
+    seconds: Annotated[
+        float | None, typer.Option("--seconds", help="Stop after this long.")
+    ] = None,
+    verbosity: Verbosity = Level.DEBUG,
+    approval: Approval = None,
+) -> None:
+    """Stream both boards live; Ctrl+C stops with exit 130."""
+    out = _renderer("monitor", verbosity)
+    content = monitor_plan()
+    if approval is None:
+        out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    fota_hil.authorize(approval, content)
+    roles = tuple(ROLE_KEYS.values()) if role is None else (ROLE_KEYS[role],)
+    held = commands.check_port_owners(commands.terminal_emit)
+    if held:
+        out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    capture = Capture(commands.enrolled_ports(), sink_for(out))
+    try:
+        code = watch(capture, roles, seconds)
+    except OSError as exc:
+        out.status("FAIL", "HIL", str(exc))
+        raise typer.Exit(1) from exc
+    latency = out.p95_latency_ns()
+    out.status(
+        "INFO", "HIL", f"p95 display latency ns {latency if latency is not None else 'UNAVAILABLE'}"
+    )
+    raise typer.Exit(code)
+
+
+@hil_app.command("provision")
+def provision(
+    sd_device: Annotated[Path | None, typer.Option("--sd-device")] = None,
+    key_file: Annotated[Path | None, typer.Option("--key-file")] = None,
+    apply: Annotated[bool, typer.Option("--apply", help="Write after approval.")] = False,
+    approval: Approval = None,
+) -> None:
+    """Prepare (default) or apply the approved Receiver provisioning."""
+    args = Namespace(
+        mode="provision" if apply else "prepare-provision",
+        bench_ready=True,
+        approval=approval,
+        sd_device=sd_device,
+        key_file=key_file,
+        led_capture=None,
+    )
+    status, reason = fota_hil.execute(commands.terminal_emit, args)
+    typer.echo(f"{status} {reason}")
+    raise typer.Exit(0 if status == fota_doctor.Verdict.PASSED else EXIT_BLOCKED)
