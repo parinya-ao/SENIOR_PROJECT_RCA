@@ -185,14 +185,17 @@ def _images() -> dict[int, bytes]:
     }
 
 
-def monitor_plan() -> dict[str, object]:
-    """Describe the receive-only attach an approval covers."""
+def monitor_plan(*, reset: bool = False) -> dict[str, object]:
+    """Describe the attach an approval covers; a reset is part of the plan only when asked."""
+    operation = "UPDI terminal attach per selected board, no reset, receive only"
+    if reset:
+        operation = "UPDI terminal attach per selected board with one target reset, receive only"
     return {
         "serials": {
             role.value: entry.serial_number.hex()
             for role, entry in load_hardware_registry().items()
         },
-        "operations": ["UPDI terminal attach per selected board, no reset, receive only"],
+        "operations": [operation],
         "writes": [],
     }
 
@@ -205,12 +208,13 @@ def monitor(
     seconds: Annotated[
         float | None, typer.Option("--seconds", help="Stop after this long.")
     ] = None,
+    reset: Annotated[bool, typer.Option("--reset", help="Reset each board once.")] = False,
     verbosity: Verbosity = "DEBUG",
     approval: Approval = None,
 ) -> None:
     """Stream both boards live; Ctrl+C stops with exit 130."""
     out = _renderer("monitor", _level(verbosity))
-    content = monitor_plan()
+    content = monitor_plan(reset=reset)
     if approval is None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
@@ -222,7 +226,7 @@ def monitor(
         raise typer.Exit(EXIT_BLOCKED)
     capture = Capture(commands.enrolled_ports(), sink_for(out))
     try:
-        code = watch(capture, roles, seconds)
+        code = watch(capture, roles, seconds, reset=reset)
     except OSError as exc:
         out.status("FAIL", "HIL", str(exc))
         raise typer.Exit(1) from exc

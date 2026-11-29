@@ -11,6 +11,7 @@ from tools.contract.loader import load_contract
 from tools.firmware.domain import FirmwareFormat, FirmwareMetadata
 from tools.firmware.service import validate
 from tools.fota_hil import RunRequest
+from tools.hil_app import monitor_plan
 
 MANIFEST: dict[str, Any] = {
     "schema_version": 2,
@@ -152,3 +153,8 @@ def test_userrow_actions_write_only_erased_keys_and_reject_foreign_ones() -> Non
     assert fota_hil.userrow_actions({"gateway": KEY, "receiver": KEY}, KEY) == []
     with pytest.raises(ValueError, match="receiver USERROW"):
         fota_hil.userrow_actions({"gateway": erased, "receiver": bytes(32)}, KEY)
+
+
+def test_monitor_reset_changes_the_approval_digest() -> None:
+    """Approving a receive-only attach never authorizes a reset."""
+    assert fota_hil.digest(monitor_plan(reset=True)) != fota_hil.digest(monitor_plan())

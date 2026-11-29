@@ -23,11 +23,13 @@ def sink_for(renderer: Renderer) -> Callable[[CapturedLine], None]:
     return deliver
 
 
-def watch(capture: Capture, roles: tuple[str, ...], seconds: float | None) -> int:
+def watch(
+    capture: Capture, roles: tuple[str, ...], seconds: float | None, *, reset: bool = False
+) -> int:
     """Stream ``roles`` until the deadline or Ctrl+C; a lost board raises OSError."""
     try:
         for role in roles:
-            capture.connect(role)
+            capture.connect(role, reset=reset)
         capture.wait(lambda: False, FOREVER if seconds is None else seconds)
     except KeyboardInterrupt:
         return INTERRUPTED

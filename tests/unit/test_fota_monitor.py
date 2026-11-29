@@ -68,3 +68,18 @@ def test_children_are_released_after_the_run() -> None:
     )
     watch(capture, ("gateway",), 0.5)
     assert capture.monitors == {}
+
+
+def test_reset_is_requested_from_the_launcher_only_when_asked() -> None:
+    """A plain watch never resets; a reset watch passes reset to every launch."""
+    seen: list[bool] = []
+
+    def spy(_port: str, reset: bool) -> list[str]:
+        seen.append(reset)
+        return [sys.executable, "-u", "-c", "import time; time.sleep(30)"]
+
+    out, _ = renderer()
+    capture = Capture({"gateway": "g"}, sink_for(out), launcher=spy)
+    watch(capture, ("gateway",), 0.3)
+    watch(capture, ("gateway",), 0.3, reset=True)
+    assert seen == [False, True]
