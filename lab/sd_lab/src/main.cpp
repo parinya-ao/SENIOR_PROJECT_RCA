@@ -234,6 +234,8 @@ void Blink(uint32_t now) {
 
 }  // namespace
 
+void onPreMain() { _PROTECTED_WRITE(CPUINT.CTRLA, CPUINT_IVSEL_bm); }
+
 void setup() {
   digitalWriteFast(LORA_PIN_LED1, HIGH);
   pinModeFast(LORA_PIN_LED1, OUTPUT);

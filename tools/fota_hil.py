@@ -178,10 +178,20 @@ def _program(emit: Emit, name: str, argv: list[str], stdin: bytes | None = None)
         raise OSError(msg)
 
 
-def require_baseline(snapshot: Snapshot, baseline: Mapping[str, str]) -> None:
-    """Halt unless the board equals the backed-up state the write plan was bound to."""
-    for name in ("flash", "eeprom", "fuses", "lock", "sernum", "signature"):
-        if hashlib.sha256(getattr(snapshot, name)).hexdigest() != baseline[name]:
+def require_baseline(
+    snapshot: Snapshot, baseline: Mapping[str, str], span: tuple[int, int]
+) -> None:
+    """Halt unless the board equals the backed-up state everywhere except the pages to write."""
+    first, end = span
+    observed = {
+        OUTSIDE: hashlib.sha256(snapshot.flash[:first] + snapshot.flash[end:]).hexdigest(),
+        **{
+            name: hashlib.sha256(getattr(snapshot, name)).hexdigest()
+            for name in ("eeprom", "fuses", "lock", "sernum", "signature")
+        },
+    }
+    for name, value in observed.items():
+        if value != baseline[name]:
             msg = f"{name} differs from the approved baseline; no write permitted"
             raise ValueError(msg)
 
@@ -198,7 +208,7 @@ def program_range(
     fuses = enrolled_fuses(role)
     before = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-before")
     if BASELINE in row:
-        require_baseline(before, row[BASELINE])
+        require_baseline(before, row[BASELINE], (start, end))
     if before.flash[start:end] == expected:
         return
     argv = programmer_args(role) + same_target_args(before) + _page_args(path, start, end)
@@ -377,6 +387,7 @@ def authorize(approval: str | None, plan: dict[str, Any]) -> None:
 
 
 BASELINE = "baseline"
+OUTSIDE = "flash_outside"
 SESSION_SCOPE = ("read-only diagnostics", "target reset", "UPDI monitoring")
 
 

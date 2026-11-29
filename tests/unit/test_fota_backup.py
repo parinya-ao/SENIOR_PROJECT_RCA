@@ -77,17 +77,39 @@ def test_baseline_reads_hashes_back_from_the_stored_files(tmp_path: Path) -> Non
         fota_backup.baseline(tmp_path, "00" * 16)
 
 
+def _snapshot(flash: bytes) -> Snapshot:
+    return Snapshot(
+        MEMORY["signature"], SERIAL, flash, MEMORY["eeprom"], MEMORY["fuses"], MEMORY["lock"]
+    )
+
+
+def _baseline(span: tuple[int, int]) -> dict[str, str]:
+    flash = MEMORY["flash"]
+    state = {name: hashlib.sha256(MEMORY[name]).hexdigest() for name in MEMORY}
+    state[fota_hil.OUTSIDE] = hashlib.sha256(flash[: span[0]] + flash[span[1] :]).hexdigest()
+    return state
+
+
 def test_a_changed_board_fails_the_baseline_check() -> None:
     """The write halts when the board no longer equals the backed-up state."""
-    snapshot = Snapshot(
-        MEMORY["signature"],
-        SERIAL,
-        MEMORY["flash"],
-        MEMORY["eeprom"],
-        MEMORY["fuses"],
-        MEMORY["lock"],
-    )
-    good = {name: hashlib.sha256(MEMORY[name]).hexdigest() for name in MEMORY}
-    fota_hil.require_baseline(snapshot, good)
+    span = (0, 1024)
+    fota_hil.require_baseline(_snapshot(MEMORY["flash"]), _baseline(span), span)
     with pytest.raises(ValueError, match="differs from the approved baseline"):
-        fota_hil.require_baseline(snapshot, good | {"eeprom": "0" * 64})
+        fota_hil.require_baseline(
+            _snapshot(MEMORY["flash"]), _baseline(span) | {"eeprom": "0" * 64}, span
+        )
+
+
+def test_pages_inside_the_write_range_may_differ_from_the_backup() -> None:
+    """A board that already carries a lab image is still the backed-up board."""
+    span = (0, 1024)
+    lab_image = b"\xaa" * 1024 + MEMORY["flash"][1024:]
+    fota_hil.require_baseline(_snapshot(lab_image), _baseline(span), span)
+
+
+def test_pages_outside_the_write_range_may_not_differ() -> None:
+    """Any other Flash change halts the write."""
+    span = (0, 1024)
+    other = MEMORY["flash"][:2048] + b"\x01" + MEMORY["flash"][2049:]
+    with pytest.raises(ValueError, match="flash_outside differs"):
+        fota_hil.require_baseline(_snapshot(other), _baseline(span), span)
