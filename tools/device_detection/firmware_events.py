@@ -62,6 +62,40 @@ class ParsedFirmwareEvent:
     raw: str
 
 
+class StreamKind(StrEnum):
+    """Where a captured line came from."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+    HOST = "host"
+    LIFECYCLE = "lifecycle"
+
+
+@dataclass(frozen=True, slots=True)
+class CapturedLine:
+    """One framed line with the connection that produced it and its host arrival time."""
+
+    role: DeviceRole
+    generation: int
+    sequence: int
+    received_ns: int
+    stream: StreamKind
+    text: str
+    truncated: bool = False
+    partial: bool = False
+    decode_errors: int = 0
+
+
+def frame_lines(buffer: bytes, chunk: bytes, limit: int) -> tuple[list[tuple[bytes, bool]], bytes]:
+    """Split buffered bytes into lines of at most ``limit`` bytes; keep a bounded remainder."""
+    *complete, rest = (buffer + chunk).split(b"\n")
+    lines = []
+    for raw in complete:
+        line = raw.removesuffix(b"\r")
+        lines.append((line[:limit], len(line) > limit))
+    return lines, rest[: limit + 2]
+
+
 @cache
 def action_kinds() -> tuple[str, ...]:
     """Return the firmware action names in ordinal order, read from the C++ enum."""

@@ -2,23 +2,24 @@
 
 import csv
 import re
+from collections.abc import Iterable
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+
+from tools.device_detection.evidence import DeviceRole
+from tools.device_detection.firmware_events import CapturedLine, StreamKind
 
 POLL_SAMPLE = re.compile(r"\[RECEIVER\] FOTA_METRICS ([\dA-F]{8}) ([\dA-F]{8}) ([\dA-F]{4})")
 ROUND_SEND = re.compile(r"\[S\] 03 [\dA-F]{4}")
 INSTALL = "[GATEWAY] FOTA_INSTALL_REQUEST"
 MILLISECONDS_NS = 1_000_000
 IDLE_TOLERANCE_PERCENT = 5
-STDOUT = "stdout"
-RECEIVER = "receiver"
-GATEWAY = "gateway"
 CAMPAIGN_PHASES = ("idle", "update")
 
 
 def radio_observations(
-    records: list[dict[str, Any]], first_ready: str, fragments: int
+    records: Iterable[CapturedLine], first_ready: str, fragments: int
 ) -> dict[str, Any]:
     """Extract observed overhead, send count and install-to-ready latency."""
     samples: list[tuple[int, ...]] = []
@@ -26,18 +27,18 @@ def radio_observations(
     install_ns = None
     ready_ns = None
     for row in records:
-        if row["stream"] != STDOUT:
+        if row.stream is not StreamKind.STDOUT:
             continue
-        line = row["line"]
+        line = row.text
         match = POLL_SAMPLE.fullmatch(line)
-        if row["role"] == RECEIVER and match:
+        if row.role is DeviceRole.TRACKER and match:
             samples.append(tuple(int(field, 16) for field in match.groups()))
-        if row["role"] == GATEWAY:
+        if row.role is DeviceRole.GATEWAY:
             send_count += int(ROUND_SEND.fullmatch(line) is not None)
             if line == INSTALL and install_ns is None:
-                install_ns = row["received_monotonic_ns"]
+                install_ns = row.received_ns
         elif line == first_ready and ready_ns is None:
-            ready_ns = row["received_monotonic_ns"]
+            ready_ns = row.received_ns
     return {
         "tracker_poll_max_us": max((sample[0] for sample in samples), default=None),
         "tracker_log_max_us": max((sample[1] for sample in samples), default=None),

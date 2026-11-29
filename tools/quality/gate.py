@@ -1,16 +1,20 @@
-"""Ordered offline gate: every step runs, every result is recorded, any failure fails the gate."""
+"""Ordered offline gate: every step runs, every result is shown, any failure fails the gate."""
 
-import json
 import os
 import shutil
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
+from tools.adapters.commands import Command, Emit, run_command, terminal_emit
+
 ROOT = Path(__file__).resolve().parents[2]
-REPORT = ROOT / "artifacts/quality"
+SCRATCH_DIR = ROOT / "artifacts/quality/fota"
+TAIL_LINES = 400
 UV = ["uv", "run", "--locked", "--no-sync"]
 PY = [*UV, "python", "-m", "tools"]
 PY_MODULE = [*UV, "python", "-m", "tools.quality.analysis"]
@@ -26,7 +30,7 @@ FIRST_PARTY_CPP = (
 # The formal model lives in the upstream reference; POC_ROOT overrides the sibling checkout.
 POC_ROOT = Path(os.environ.get("POC_ROOT", ROOT.parent / "POC_protocol_FOTA"))
 STATIC_ANALYSIS = ("tidy", "analyzer", "iwyu", "lizard", "duplication", "docs")
-SCRATCH = {"FOTA_ARTIFACTS_DIR": str(REPORT / "fota")}
+SCRATCH = {"FOTA_ARTIFACTS_DIR": str(SCRATCH_DIR)}
 CPP_SUFFIXES = (".h", ".cpp")
 GENERATED_CPP = "avr128da28_generated_layout.h"
 VENDORED = "/pt/"
@@ -43,13 +47,12 @@ class Step:
 
 @dataclass(frozen=True)
 class Result:
-    """Outcome of one step; ``log`` is relative to the report directory."""
+    """Outcome of one step."""
 
     name: str
     argv: list[str]
     exit_code: int
     seconds: float
-    log: str
 
     @property
     def passed(self) -> bool:
@@ -106,34 +109,45 @@ def check_steps() -> list[Step]:
     ]
 
 
-def run(steps: list[Step]) -> list[Result]:
-    """Run every step sequentially, logging output; never stop at the first failure."""
-    REPORT.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(REPORT / "fota", ignore_errors=True)
-    results = []
-    for step in steps:
-        log = f"{step.name}.log"
-        started = time.monotonic()
-        with (REPORT / log).open("w") as stream:
-            try:
-                code = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-                    step.argv,
-                    cwd=ROOT,
-                    env={**os.environ, **(step.env or {})},
-                    stdout=stream,
-                    stderr=subprocess.STDOUT,
-                    check=False,
-                ).returncode
-            except OSError as error:
-                stream.write(f"{error}\n")
-                code = 127
-        result = Result(step.name, step.argv, code, round(time.monotonic() - started, 1), log)
-        print(f"{'PASS' if result.passed else 'FAIL'} {step.name} ({result.seconds}s)", flush=True)
-        results.append(result)
-    (REPORT / "report.json").write_text(
-        json.dumps({"results": [asdict(result) for result in results]}, indent=2) + "\n"
-    )
-    return results
+def _run_step(step: Step, emit: Emit) -> Result:
+    tail: deque[tuple[str, str]] = deque(maxlen=TAIL_LINES)
+
+    def remember(_: str, stream: str, line: str) -> None:
+        tail.append((stream, line))
+
+    started = time.monotonic()
+    command = Command(step.name, step.argv, None, env=step.env or {}, cwd=ROOT)
+    outcome = run_command(command, remember)
+    result = Result(step.name, step.argv, outcome.code, round(time.monotonic() - started, 1))
+    verdict = "PASS" if result.passed else "FAIL"
+    emit("gate", "stdout", f"{verdict} {step.name} ({result.seconds}s)")
+    for stream, line in () if result.passed else tail:
+        emit(step.name, stream, line)
+    return result
+
+
+def run(steps: list[Step], emit: Emit = terminal_emit) -> list[Result]:
+    """Run every step sequentially; show one line per pass and the output of each failure."""
+    shutil.rmtree(SCRATCH_DIR, ignore_errors=True)
+    return [_run_step(step, emit) for step in steps]
+
+
+@dataclass(frozen=True)
+class OfflineResult:
+    """A fresh in-memory gate verdict bound to the artifact digest it ran against."""
+
+    passed: bool
+    manifest_sha256: str
+    failed: tuple[str, ...]
+
+
+def offline_result(digest: Callable[[], str], emit: Emit = terminal_emit) -> OfflineResult:
+    """Run the whole offline gate and bind its verdict to the artifact digest."""
+    before = digest()
+    failed = tuple(result.name for result in run(check_steps(), emit) if not result.passed)
+    if digest() != before:
+        failed = (*failed, "artifacts-changed-during-gate")
+    return OfflineResult(not failed, before, failed)
 
 
 def exit_code(results: list[Result]) -> int:

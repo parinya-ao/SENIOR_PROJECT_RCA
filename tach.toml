@@ -38,18 +38,18 @@ depends_on = []
 
 [[modules]]
 path = "tools.fota_metrics"
-depends_on = []
+depends_on = ["tools.device_detection"]
 
 [[modules]]
 path = "tools.fota_hil"
 depends_on = [
     "tools.adapters", "tools.device_detection", "tools.firmware", "tools.generation",
-    "tools.fota_media", "tools.fota_metrics",
+    "tools.fota_media", "tools.fota_metrics", "tools.quality",
 ]
 
 [[modules]]
 path = "tools.quality"
-depends_on = ["tools.fota_media", "tools.core"]
+depends_on = ["tools.fota_media", "tools.core", "tools.adapters"]
 
 [[modules]]
 path = "tools.detect_devices"

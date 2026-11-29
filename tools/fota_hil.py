@@ -8,31 +8,41 @@ import os
 import re
 import stat
 import struct
-import subprocess
-import tempfile
 import time
-from datetime import UTC, datetime
+from collections.abc import Mapping
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from tools.adapters import proof as rf_proof
-from tools.adapters.avrdude import AVRDUDE, AVRDUDE_CONF, read_snapshot, require_preserved
+from tools.adapters import avrdude, commands
+from tools.adapters.avrdude import (
+    Snapshot,
+    enrolled_fuses,
+    programmer_args,
+    read_snapshot,
+    require_preserved,
+    same_target_args,
+)
 from tools.adapters.capture import Capture
-from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
-from tools.generation import protocol as fota_config
+from tools.adapters.commands import Command, Emit
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.firmware_identity import normalize_ihex_region, parse_ihex_image
+from tools.device_detection.firmware_events import CapturedLine
+from tools.device_detection.firmware_identity import normalize_ihex_region
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
+from tools.firmware.adapters.intel_hex import parse_intel_hex
+from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
 from tools.fota_media import (
     KEY_BYTES,
-    golden_header_offset,
-    receiver_eeprom,
     SECTOR_BYTES,
+    golden_header_offset,
     golden_key,
     image_header,
     inspect_sd,
+    receiver_eeprom,
 )
 from tools.fota_metrics import led_observations, radio_observations
+from tools.generation import protocol as fota_config
+from tools.quality import gate
 
 BLKGETSIZE64 = 0x80081272
 BLKSSZGET = 0x1268
@@ -44,8 +54,11 @@ RUN = "run"
 SUCCEEDED = "PASS"
 FAIL = "FAIL"
 BLOCKED = "BLOCKED"
+INTERRUPTED = 130
 FAIL_MARKER = "FOTA_FAILED "
 SESSION_MARKER = re.compile(r"\[GATEWAY\] FOTA_(START|SUCCESS|FAILED) ([0-9A-F]{8})")
+PROGRAM_SECONDS = 120.0
+KEY_READ_SECONDS = 30.0
 
 
 def sha(data: bytes) -> str:
@@ -113,11 +126,21 @@ def verified_artifacts(folder: Path = ARTIFACTS) -> tuple[dict[str, Any], str]:
     return manifest, sha(manifest_bytes)
 
 
-def _offline_verified(manifest_hash: str) -> None:
-    report = json.loads((ARTIFACTS / "offline.json").read_text())
-    if report.get("status") != SUCCEEDED or report.get("manifest_sha256") != manifest_hash:
-        msg = "offline validation must pass against this artifact manifest"
+def _require_offline(emit: Emit, manifest_hash: str) -> None:
+    result = gate.offline_result(lambda: verified_artifacts()[1], emit)
+    if not result.passed or result.manifest_sha256 != manifest_hash:
+        reasons = ", ".join(result.failed) or "artifact digest differs from the approved plan"
+        msg = f"offline validation must pass against this artifact manifest: {reasons}"
         raise ValueError(msg)
+
+
+def _note(emit: Emit, name: str, record: dict[str, Any]) -> None:
+    for line in json.dumps(record, indent=2).splitlines():
+        emit(name, "note", line)
+
+
+def _show(line: CapturedLine) -> None:
+    commands.terminal_emit(line.role.value.lower(), line.stream.value, line.text)
 
 
 def _target_fuses(legacy: bytes, config: dict[str, Any]) -> bytes:
@@ -134,7 +157,7 @@ def _exact_hex(row: dict[str, Any], limits: tuple[int, int]) -> tuple[Path, byte
     entry = row["files"]["hex"]
     path = ARTIFACTS / entry["file"]
     data = path.read_bytes()
-    payload = parse_ihex_image(data.decode("ascii"))
+    payload = parse_intel_hex(data.decode("ascii"))
     if (
         sha(data) != entry["sha256"]
         or not payload
@@ -148,24 +171,6 @@ def _exact_hex(row: dict[str, Any], limits: tuple[int, int]) -> tuple[Path, byte
     return path, normalize_ihex_region(data.decode("ascii"), start, end)
 
 
-def _base_programmer(role: str) -> list[str]:
-    return [
-        str(AVRDUDE),
-        "-N",
-        "-C",
-        str(AVRDUDE_CONF),
-        "-p",
-        "avr128da28",
-        "-c",
-        "serialupdi",
-        "-P",
-        hardware_ports()[role],
-        "-b",
-        "115200",
-        "-D",
-    ]
-
-
 def _page_args(path: Path, start: int, end: int) -> list[str]:
     return [
         "-T",
@@ -177,33 +182,30 @@ def _page_args(path: Path, start: int, end: int) -> list[str]:
     ]
 
 
-def _same_target_args(proof: rf_proof.ProofRun, snapshot: str) -> list[str]:
-    return [
-        item
-        for memory in ("sernum", "fuses")
-        for item in ("-U", f"{memory}:v:{proof.run_dir / (snapshot + '-' + memory + '.bin')}:r")
-    ]
+def _program(emit: Emit, name: str, argv: list[str], stdin: bytes | None = None) -> None:
+    result = commands.run_command(Command(name, argv, PROGRAM_SECONDS, stdin=stdin), emit)
+    if avrdude.failed(result):
+        msg = f"{name} failed"
+        raise OSError(msg)
 
 
-def _gateway_program(proof: rf_proof.ProofRun, row: dict[str, Any], version: int) -> None:
+def _gateway_program(emit: Emit, row: dict[str, Any], version: int) -> None:
     start, end = row["write_range"]
     if start != 0 or end > row["flash_region"][1]:
         msg = "Gateway write span exceeds its approved Flash region"
         raise ValueError(msg)
     path, expected = _exact_hex(row, (start, end))
-    name = f"gateway-v{version}-before"
-    before = read_snapshot(proof, name, "gateway")
-    if before["flash"][start:end] == expected:
-        return
-    argv = (
-        _base_programmer("gateway") + _same_target_args(proof, name) + _page_args(path, start, end)
+    fuses = enrolled_fuses("gateway")
+    before = read_snapshot(
+        emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-before"
     )
-    if proof.command(f"gateway-v{version}-program", argv, 120)[0]:
-        msg = "Gateway page programming failed"
-        raise OSError(msg)
-    after = read_snapshot(proof, f"gateway-v{version}-after", "gateway")
+    if before.flash[start:end] == expected:
+        return
+    argv = programmer_args("gateway") + same_target_args(before) + _page_args(path, start, end)
+    _program(emit, f"gateway-v{version}-program", argv)
+    after = read_snapshot(emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-after")
     require_preserved(before, after, start, end)
-    if after["flash"][start:end] != expected:
+    if after.flash[start:end] != expected:
         msg = "Gateway page readback differs from the verified artifact"
         raise ValueError(msg)
 
@@ -252,20 +254,14 @@ def _key_file(path: Path) -> bytes:
     return key
 
 
-def _verify_keys(proof: rf_proof.ProofRun, key: bytes) -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        private = rf_proof.ProofRun(Path(temporary) / "key-check")
-        for role, snapshot in (("receiver", "tracker-before"), ("gateway", "gateway-before")):
-            path = private.run_dir / f"{role}-userrow.bin"
-            command = [
-                *_base_programmer(role),
-                *_same_target_args(proof, snapshot),
-                "-U",
-                f"usersig:r:{path}:r",
-            ]
-            if private.command(role, command, 30)[0] or path.read_bytes() != key:
-                msg = f"{role} USERROW does not match the provisioning key"
-                raise ValueError(msg)
+def _verify_keys(emit: Emit, key: bytes, snapshots: Mapping[str, Snapshot]) -> None:
+    for role, snapshot in snapshots.items():
+        argv = [*programmer_args(role), *same_target_args(snapshot), "-U", "usersig:r:-:r"]
+        command = Command(f"{role}-userrow", argv, KEY_READ_SECONDS, binary_stdout=True)
+        result = commands.run_command(command, emit)
+        if avrdude.failed(result) or result.stdout != key:
+            msg = f"{role} USERROW does not match the provisioning key"
+            raise ValueError(msg)
 
 
 def _receipt_rows(manifest: dict[str, Any], config: dict[str, Any], key: bytes) -> list[bytes]:
@@ -276,12 +272,7 @@ def _receipt_rows(manifest: dict[str, Any], config: dict[str, Any], key: bytes) 
     return [golden + b"\xff" * (-len(golden) % SECTOR_BYTES), image_header(golden, recovery_key, 0)]
 
 
-def _provision_sd(
-    proof: rf_proof.ProofRun,
-    path: Path,
-    config: dict[str, Any],
-    desired: list[bytes],
-) -> list[dict[str, Any]]:
+def _provision_sd(path: Path, config: dict[str, Any], desired: list[bytes]) -> list[dict[str, Any]]:
     stream, capacity = _sd_open(path, write=False)
     with stream:
         try:
@@ -290,24 +281,16 @@ def _provision_sd(
             raise PermissionError(f"SD preflight blocked: {exc}") from exc
         storage = config["fota"]["storage"]
         rows = []
-        for index, (offset, data) in enumerate(
-            zip(
-                (
-                    base + storage["golden_base_offset"],
-                    golden_header_offset(stream, capacity, config),
-                ),
-                desired,
-                strict=True,
-            )
+        for offset, data in zip(
+            (base + storage["golden_base_offset"], golden_header_offset(stream, capacity, config)),
+            desired,
+            strict=True,
         ):
-            start = offset
-            before = _read_at(stream, start, len(data))
-            backup_name = f"sd-backup-{index}.bin"
-            (proof.run_dir / backup_name).write_bytes(before)
+            before = _read_at(stream, offset, len(data))
             rows.append(
                 {
-                    "start": start,
-                    "end": start + len(data),
+                    "start": offset,
+                    "end": offset + len(data),
                     "sha256_before": sha(before),
                     "sha256": sha(data),
                 }
@@ -357,10 +340,9 @@ def _approve(approval: str | None, plan: dict[str, Any]) -> None:
 
 
 def _provision(
-    proof: rf_proof.ProofRun,
+    emit: Emit,
     args: argparse.Namespace,
     manifest: dict[str, Any],
-    manifest_hash: str,
     config: dict[str, Any],
 ) -> None:
     if args.sd_device is None or args.key_file is None:
@@ -368,10 +350,14 @@ def _provision(
         raise ValueError(msg)
     key = _key_file(args.key_file)
     desired = _receipt_rows(manifest, config, key)
-    before = read_snapshot(proof, "tracker-before")
-    read_snapshot(proof, "gateway-before", "gateway")
-    _verify_keys(proof, key)
-    if before["eeprom"] != b"\xff" * len(before["eeprom"]):
+    before = read_snapshot(
+        emit, "receiver", expected_fuses=enrolled_fuses("receiver"), label="tracker-before"
+    )
+    gateway = read_snapshot(
+        emit, "gateway", expected_fuses=enrolled_fuses("gateway"), label="gateway-before"
+    )
+    _verify_keys(emit, key, {"receiver": before, "gateway": gateway})
+    if before.eeprom != b"\xff" * len(before.eeprom):
         msg = "initial V1 provisioning requires an erased Tracker journal"
         raise ValueError(msg)
     boot = manifest["boot"]
@@ -382,18 +368,16 @@ def _provision(
     app_hex, app_bytes = _exact_hex(app, app_span)
     factory = (ARTIFACTS / app["files"]["bin"]["file"]).read_bytes()
     journal = receiver_eeprom(image_header(factory, key, 1), desired[1], config)
-    journal_path = proof.run_dir / "receiver-eeprom-v3.bin"
-    journal_path.write_bytes(journal)
-    fuses = _target_fuses(before["fuses"], config)
+    fuses = _target_fuses(before.fuses, config)
     changes = {
-        str(index): value for index, value in enumerate(fuses) if before["fuses"][index] != value
+        str(index): value for index, value in enumerate(fuses) if before.fuses[index] != value
     }
     sd_device = args.sd_device.resolve(strict=True)
-    rows = _provision_sd(proof, sd_device, config, desired)
+    rows = _provision_sd(sd_device, config, desired)
     plan = {
-        "manifest_sha256": manifest_hash,
-        "tracker_serial": before["sernum"].hex(),
-        "mcu_before_sha256": {name: sha(data) for name, data in before.items()},
+        "manifest_sha256": digest(manifest),
+        "tracker_serial": before.sernum.hex(),
+        "mcu_before_sha256": {name: sha(data) for name, data in asdict(before).items()},
         "boot": list(boot_span),
         "appcode": list(app_span),
         "expected_fuses": fuses.hex(),
@@ -402,37 +386,29 @@ def _provision(
         "sd_writes": rows,
         "eeprom_write": {"range": [0, len(journal)], "sha256": sha(journal)},
     }
-    proof.note("provision-plan.json", json.dumps(plan, indent=2) + "\n")
+    _note(emit, "provision-plan", plan)
     if args.mode == PREPARE_PROVISION:
-        print(f"Provisioning plan {proof.run_dir / 'provision-plan.json'}")
-        print(f"Approval digest {digest(plan)}")
+        emit("hil", "stdout", f"Approval digest {digest(plan)}")
         return
     _approve(args.approval, plan)
     _write_sd(sd_device, config, rows, desired)
-    argv = _base_programmer("receiver") + _same_target_args(proof, "tracker-before")
+    argv = programmer_args("receiver") + same_target_args(before)
     for path, data, (start, end) in (
         (boot_hex, boot_bytes, boot_span),
         (app_hex, app_bytes, app_span),
     ):
-        if before["flash"][start:end] != data:
+        if before.flash[start:end] != data:
             argv += _page_args(path, start, end)
-    argv += ["-U", f"eeprom:w:{journal_path}:r"]
+    argv += ["-U", "eeprom:w:-:r"]
     for index, value in changes.items():
         argv += ["-U", f"fuse{index}:w:{value:#04x}:m"]
-    if proof.command("tracker-provision", argv, 120)[0]:
-        msg = "Tracker provisioning failed"
-        raise OSError(msg)
-    after = read_snapshot(proof, "tracker-after", reviewed_fuses=fuses)
-    require_preserved(before | {"fuses": fuses, "eeprom": journal}, after, 0, app_span[1])
-    if after["flash"][: app_span[1]] != boot_bytes + app_bytes:
+    _program(emit, "tracker-provision", argv, stdin=journal)
+    after = read_snapshot(emit, "receiver", expected_fuses=fuses, label="tracker-after")
+    require_preserved(replace(before, fuses=fuses, eeprom=journal), after, 0, app_span[1])
+    if after.flash[: app_span[1]] != boot_bytes + app_bytes:
         msg = "Tracker BOOT or APPCODE disagrees with the approved readback"
         raise ValueError(msg)
-    receipt = plan | {
-        "status": "PASS",
-        "approval": digest(plan),
-        "mcu_after_sha256": {name: sha(data) for name, data in after.items()},
-    }
-    proof.note("provision-receipt.json", json.dumps(receipt, indent=2) + "\n")
+    emit("hil", "stdout", "PASS provisioning verified by readback")
 
 
 def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
@@ -455,25 +431,27 @@ def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
 
 
 def _check_tracker(
-    proof: rf_proof.ProofRun,
+    emit: Emit,
     manifest: dict[str, Any],
     fuses: bytes,
     version: int,
 ) -> dict[str, Any]:
     row = manifest["applications"][str(version)]
-    snapshot = read_snapshot(proof, f"tracker-v{version}-readback", reviewed_fuses=fuses)
+    snapshot = read_snapshot(
+        emit, "receiver", expected_fuses=fuses, label=f"tracker-v{version}-readback"
+    )
     for image, limits in (
         (manifest["boot"], (0, row["flash_region"][0])),
         (row, tuple(row["write_range"])),
     ):
         _, expected = _exact_hex(image, limits)
-        if snapshot["flash"][limits[0] : limits[1]] != expected:
+        if snapshot.flash[limits[0] : limits[1]] != expected:
             msg = f"Tracker V{version} BOOT or APPCODE readback mismatch"
             raise ValueError(msg)
     return {
         "status": "PASS",
         "appcode_sha256": sha(expected),
-        "flash_sha256": sha(snapshot["flash"]),
+        "flash_sha256": sha(snapshot.flash),
     }
 
 
@@ -494,12 +472,8 @@ def _transfer(
 ) -> tuple[int, float]:
     capture.connect("gateway")
     since = capture.send("gateway", "?")
-    if not capture.wait(
-        lambda: (
-            f"[GATEWAY] FOTA_READY {gateway['build_id']}" in capture.fresh_lines("gateway", since)
-        ),
-        BOOT_TIMEOUT,
-    ):
+    ready = f"[GATEWAY] FOTA_READY {gateway['build_id']}"
+    if not capture.wait(lambda: ready in capture.fresh_lines("gateway", since), BOOT_TIMEOUT):
         msg = "Gateway is unprovisioned, already armed, or has an unresolved session"
         raise TimeoutError(msg)
     started = time.monotonic()
@@ -518,19 +492,6 @@ def _transfer(
     return session, time.monotonic() - started
 
 
-def _verify_receipt(path: Path, manifest_hash: str, fuses: bytes) -> None:
-    receipt = json.loads(path.read_text())
-    serial = load_hardware_registry()[DeviceRole.TRACKER].serial_number.hex()
-    if (
-        receipt.get("status") != SUCCEEDED
-        or receipt.get("manifest_sha256") != manifest_hash
-        or receipt.get("tracker_serial") != serial
-        or receipt.get("expected_fuses") != fuses.hex()
-    ):
-        msg = "Tracker provisioning receipt does not match enrolled serial, fuses and artifacts"
-        raise ValueError(msg)
-
-
 def _tracker_preflight(capture: Capture, apps: dict[str, Any]) -> None:
     capture.connect("receiver", reset=True)
     try:
@@ -540,25 +501,29 @@ def _tracker_preflight(capture: Capture, apps: dict[str, Any]) -> None:
         raise PermissionError(msg) from exc
     since = capture.send("receiver", "G")
     golden_crc = apps["0"]["files"]["bin"]["crc32"].upper()
-    if not capture.wait(
-        lambda: f"[RECEIVER] FOTA_GOLDEN_OK {golden_crc}" in capture.fresh_lines("receiver", since),
-        BOOT_TIMEOUT,
-    ):
+    golden = f"[RECEIVER] FOTA_GOLDEN_OK {golden_crc}"
+    if not capture.wait(lambda: golden in capture.fresh_lines("receiver", since), BOOT_TIMEOUT):
         msg = "Tracker could not authenticate the provisioned Golden image on its shared card"
         raise PermissionError(msg)
 
 
+def _campaign_timeout(config: dict[str, Any]) -> float:
+    timing = config["fota"]["timing"]
+    chunk = config["protocol"]["chunk_size"]
+    fragments = config["fota"]["storage"]["max_firmware_bytes"] // chunk
+    budget_ms = timing["result_ms"] + timing["start_timeout_ms"]
+    budget_ms += fragments * (timing["slot_ms"] + timing["ack_window_ms"]) * 3
+    return float(budget_ms) / 1000
+
+
 def _run(
-    proof: rf_proof.ProofRun,
+    emit: Emit,
     args: argparse.Namespace,
     manifest: dict[str, Any],
     manifest_hash: str,
     config: dict[str, Any],
 ) -> None:
     _approve(args.approval, _hil_plan(manifest, manifest_hash))
-    if args.provision_receipt is None:
-        msg = "validated Tracker provisioning receipt is required"
-        raise ValueError(msg)
     apps = manifest["applications"]
     gateways = manifest["senders"]
     if any(str(target) not in apps or str(target) not in gateways for target in campaign(manifest)):
@@ -566,30 +531,21 @@ def _run(
         raise ValueError(msg)
     enrolled = load_hardware_registry()[DeviceRole.TRACKER]
     fuses = _target_fuses(enrolled.fuses, config)
-    _verify_receipt(args.provision_receipt, manifest_hash, fuses)
     try:
-        _check_tracker(proof, manifest, fuses, 1)
+        _check_tracker(emit, manifest, fuses, 1)
     except (OSError, ValueError) as exc:
         raise PermissionError(f"initial Tracker readback blocked: {exc}") from exc
-    timing = config["fota"]["timing"]
+    timeout = _campaign_timeout(config)
     chunk = config["protocol"]["chunk_size"]
-    timeout = (
-        timing["result_ms"]
-        + timing["start_timeout_ms"]
-        + config["fota"]["storage"]["max_firmware_bytes"]
-        // chunk
-        * (timing["slot_ms"] + timing["ack_window_ms"])
-        * 3
-    ) / 1000
-    capture = Capture(proof)
+    capture = Capture(commands.enrolled_ports(), _show)
     try:
         _tracker_preflight(capture, apps)
         for target in campaign(manifest):
             row = {"from": target - 1, "to": target, "status": "FAIL"}
             try:
                 gateway, tracker = gateways[str(target)], apps[str(target)]
-                _gateway_program(proof, gateway, target)
-                first_record = len(capture.records)
+                _gateway_program(emit, gateway, target)
+                first_sequence = capture.sequence
                 session, elapsed = _transfer(capture, gateway, tracker, timeout)
                 capture.close("gateway")
                 capture.close("receiver")
@@ -598,27 +554,27 @@ def _run(
                 row.update(
                     session=session,
                     elapsed_seconds=elapsed,
-                    readback=_check_tracker(proof, manifest, fuses, target),
+                    readback=_check_tracker(emit, manifest, fuses, target),
                     metrics=radio_observations(
-                        capture.records[first_record:],
+                        [line for line in capture.history if line.sequence > first_sequence],
                         f"[RECEIVER] FOTA_READY {tracker['build_id']}",
                         fragments,
                     ),
                 )
-                since = len(capture.lines)
+                since = capture.sequence
                 capture.connect("receiver", reset=True)
                 _wait_ready(capture, since, tracker, session)
                 row.update(status="PASS", persistence="PASS")
             finally:
-                proof.note(f"campaign-v{target}.json", json.dumps(row, indent=2) + "\n")
+                _note(emit, f"campaign-v{target}", row)
     finally:
         for role in ("gateway", "receiver"):
             capture.close(role)
     if args.led_capture is not None:
-        _save_led_timing(proof.run_dir, args.led_capture, apps)
+        _save_led_timing(emit, args.led_capture, apps)
 
 
-def _save_led_timing(folder: Path, source: Path, apps: dict[str, Any]) -> None:
+def _save_led_timing(emit: Emit, source: Path, apps: dict[str, Any]) -> None:
     measurements = {
         str(version): led_observations(
             source,
@@ -627,20 +583,19 @@ def _save_led_timing(folder: Path, source: Path, apps: dict[str, Any]) -> None:
         )
         for version in range(1, len(apps))
     }
-    (folder / "led-timing.json").write_text(json.dumps(measurements, indent=2) + "\n")
+    _note(emit, "led-timing", measurements)
     if any(item["idle"]["status"] == FAIL for item in measurements.values()):
         msg = "independent sensor observed idle LED timing outside tolerance"
         raise ValueError(msg)
 
 
-def _execute(proof: rf_proof.ProofRun, args: argparse.Namespace) -> tuple[str, str]:
+def _execute(emit: Emit, args: argparse.Namespace) -> tuple[str, str]:
     manifest, manifest_hash = verified_artifacts()
     plan = _hil_plan(manifest, manifest_hash)
-    (proof.run_dir / "hil-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    _note(emit, "hil-plan", plan)
     missing = [role for role, port in hardware_ports().items() if not Path(port).exists()]
     if args.mode == DRY_RUN:
-        print(f"HIL plan {proof.run_dir / 'hil-plan.json'}")
-        print(f"Approval digest {digest(plan)}")
+        emit("hil", "stdout", f"Approval digest {digest(plan)}")
         return (
             ("BLOCKED", f"missing enrolled adapters: {', '.join(missing)}")
             if missing
@@ -648,21 +603,21 @@ def _execute(proof: rf_proof.ProofRun, args: argparse.Namespace) -> tuple[str, s
         )
     if missing or not args.bench_ready:
         return "BLOCKED", "requires both enrolled idle adapters and the verified 915 MHz bench"
-    with (ARTIFACTS / ".hil.lock").open("a") as lock:
+    with (ARTIFACTS / "manifest.json").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if rf_proof.check_port_owners(proof, "fota-preflight"):
+        if commands.check_port_owners(emit):
             return "BLOCKED", "an enrolled adapter is already owned"
-        _offline_verified(manifest_hash)
+        _require_offline(emit, manifest_hash)
         config = fota_config.load(CONFIG)
         if args.mode == RUN:
-            _run(proof, args, manifest, manifest_hash, config)
+            _run(emit, args, manifest, manifest_hash, config)
         else:
-            _provision(proof, args, manifest, manifest_hash, config)
+            _provision(emit, args, manifest, config)
     return "PASS", args.mode
 
 
 def main() -> int:
-    """Record dry-run or live evidence, including partial runs."""
+    """Print dry-run or live evidence to the terminal, including partial runs."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
@@ -674,30 +629,18 @@ def main() -> int:
     parser.add_argument("--approval")
     parser.add_argument("--sd-device", type=Path)
     parser.add_argument("--key-file", type=Path)
-    parser.add_argument("--provision-receipt", type=Path)
     parser.add_argument("--led-capture", type=Path)
     args = parser.parse_args()
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-    proof = rf_proof.ProofRun(ARTIFACTS / "hil" / timestamp)
     try:
-        status, reason = _execute(proof, args)
+        status, reason = _execute(commands.terminal_emit, args)
     except KeyboardInterrupt:
-        status, reason = "BLOCKED", "interrupted operator run; check any active session"
+        print("INTERRUPTED operator run; check any active session", flush=True)
+        return INTERRUPTED
     except (FileNotFoundError, PermissionError, BlockingIOError) as exc:
         status, reason = "BLOCKED", str(exc)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError) as exc:
         status, reason = "FAIL", str(exc)
-    result = {
-        "status": status,
-        "reason": reason,
-        "campaigns_started": len(list(proof.run_dir.glob("campaign-v*.json"))),
-        "led_timing": "MEASURED"
-        if (proof.run_dir / "led-timing.json").exists()
-        else "NOT_MEASURED",
-        "power_loss": "NOT_RUN",
-    }
-    (proof.run_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(f"{status} {reason} ({proof.run_dir / 'result.json'})")
+    print(f"{status} {reason}", flush=True)
     if args.mode == DRY_RUN:
         return int(status == FAIL)
     return 0 if status == SUCCEEDED else (2 if status == BLOCKED else 1)

@@ -1,84 +1,143 @@
-"""Read-only protected-memory snapshots through avrdude; never writes."""
+"""Protected-memory snapshots through avrdude; reads stream over stdout and never write."""
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from tools.adapters.proof import ROOT, ProofRun
+from tools.adapters.commands import ROOT, Command, CommandResult, Emit, run_command
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 
 AVRDUDE = Path.home() / ".platformio/packages/tool-avrdude/avrdude"
 AVRDUDE_CONF = AVRDUDE.with_name("avrdude.conf")
-FLASH_SIZE = 131072
+ENROLLMENT = ROOT / "hardware/enrollment.toml"
 BAUD = 115_200
 FALLBACK_BAUD = 57_600
+SNAPSHOT_SECONDS = 60.0
+FLASH_SIZE = 131072
 EEPROM_SIZE = 512
 FUSE_SIZE = 16
-USERSIG_SIZE = 32
+SERNUM_SIZE = 16
+SIGNATURE_SIZE = 3
+LOCK_SIZE = 4
 SIGNATURE = bytes.fromhex("1e970a")
 UNLOCKED = bytes.fromhex("5cc5c55c")
-Snapshot = dict[str, bytes]
+MISMATCH_MARKER = "verification mismatch"
 
 
-def _read(proof: ProofRun, name: str, command: list[str], timeout: int) -> int:
-    """Run a snapshot command with one bounded, lower-baud retry."""
-    code = proof.command(name, command, timeout)[0]
-    if code == 0 or int(command[command.index("-b") + 1]) <= FALLBACK_BAUD:
-        return code
-    retry = command.copy()
-    retry[retry.index("-b") + 1] = str(FALLBACK_BAUD)
-    return proof.command(f"{name}-baud57600", retry, timeout)[0]
+@dataclass(frozen=True)
+class Snapshot:
+    """Protected memories of one target, in the order avrdude emits them."""
+
+    signature: bytes
+    sernum: bytes
+    flash: bytes
+    eeprom: bytes
+    fuses: bytes
+    lock: bytes
 
 
-def read_snapshot(
-    proof: ProofRun, name: str, role: str = "receiver", *, reviewed_fuses: bytes | None = None
-) -> Snapshot:
-    """Capture and validate protected memories of the enrolled target for ``role``."""
-    ports = hardware_ports(ROOT / "hardware/enrollment.toml")
+SIZES = {
+    "signature": SIGNATURE_SIZE,
+    "sernum": SERNUM_SIZE,
+    "flash": FLASH_SIZE,
+    "eeprom": EEPROM_SIZE,
+    "fuses": FUSE_SIZE,
+    "lock": LOCK_SIZE,
+}
+
+
+def programmer_args(role: str, baud: int = BAUD) -> list[str]:
+    """Return the page-scoped serialupdi programmer prefix for an enrolled role."""
+    return [
+        str(AVRDUDE), "-N", "-C", str(AVRDUDE_CONF), "-p", "avr128da28", "-c", "serialupdi",
+        "-P", hardware_ports(ENROLLMENT)[role], "-b", str(baud), "-D",
+    ]  # fmt: skip
+
+
+def enrolled_fuses(role: str) -> bytes:
+    """Return the fuse bytes recorded at enrollment; never proof of the live device."""
     canonical = DeviceRole.from_legacy(role)
-    if role not in ports or canonical is None:
+    if canonical is None:
         msg = "unknown programming target"
         raise ValueError(msg)
-    enrolled = load_hardware_registry(ROOT / "hardware/enrollment.toml")[canonical]
-    if enrolled.port_path != ports[role]:
-        msg = "current target port differs from inventory"
-        raise ValueError(msg)
-    memories = ("signature", "sernum", "flash", "eeprom", "fuses", "lock")
-    command = [
-        str(AVRDUDE), "-N", "-C", str(AVRDUDE_CONF), "-p", "avr128da28", "-c", "serialupdi",
-        "-P", ports[role], "-b", str(BAUD), "-D",
-    ]  # fmt: skip
-    for memory in memories:
-        command += ["-U", f"{memory}:r:{proof.run_dir / f'{name}-{memory}.bin'}:r"]
-    if _read(proof, name, command, 60):
-        msg = "snapshot failed; no further write permitted"
-        raise ValueError(msg)
-    result = {memory: (proof.run_dir / f"{name}-{memory}.bin").read_bytes() for memory in memories}
-    if (
-        result["signature"] != SIGNATURE
-        or result["sernum"] != enrolled.serial_number
-        or len(result["flash"]) != FLASH_SIZE
-        or len(result["fuses"]) != FUSE_SIZE
-        or len(result["eeprom"]) != EEPROM_SIZE
-        or result["lock"] != UNLOCKED
-    ):
-        msg = "identity/length/unlocked-state mismatch"
-        raise ValueError(msg)
-    if result["fuses"] != (enrolled.fuses if reviewed_fuses is None else reviewed_fuses):
-        msg = "fuses differ from the reviewed target; no fuse changes allowed"
-        raise ValueError(msg)
+    return load_hardware_registry(ENROLLMENT)[canonical].fuses
+
+
+def failed(result: CommandResult) -> bool:
+    """Treat a nonzero exit or any verification mismatch as failure; sernum only warns."""
+    return result.code != 0 or MISMATCH_MARKER in result.stderr.decode(errors="replace")
+
+
+def _immediate(data: bytes) -> str:
+    return ",".join(f"{byte:#04x}" for byte in data)
+
+
+def same_target_args(snapshot: Snapshot) -> list[str]:
+    """Verify serial number and fuses against ``snapshot`` inside the writing command."""
+    return [
+        item
+        for memory in ("sernum", "fuses")
+        for item in ("-U", f"{memory}:v:{_immediate(getattr(snapshot, memory))}:m")
+    ]
+
+
+def _read(label: str, role: str, emit: Emit) -> CommandResult:
+    reads = [item for memory in SIZES for item in ("-U", f"{memory}:r:-:r")]
+    result = CommandResult(label, 1, b"", b"")
+    for baud in (BAUD, FALLBACK_BAUD):
+        argv = [*programmer_args(role, baud), *reads]
+        result = run_command(Command(label, argv, SNAPSHOT_SECONDS, binary_stdout=True), emit)
+        if not failed(result) and len(result.stdout) == sum(SIZES.values()):
+            return result
     return result
 
 
-def require_preserved(before: Any, after: Any, first: int, end: int) -> None:
+def _split(data: bytes) -> Snapshot:
+    parts: dict[str, bytes] = {}
+    offset = 0
+    for name, size in SIZES.items():
+        parts[name] = data[offset : offset + size]
+        offset += size
+    return Snapshot(**parts)
+
+
+def read_snapshot(
+    emit: Emit, role: str, *, expected_fuses: bytes, label: str = "snapshot"
+) -> Snapshot:
+    """Capture and validate protected memories of the enrolled target for ``role``."""
+    canonical = DeviceRole.from_legacy(role)
+    ports = hardware_ports(ENROLLMENT)
+    if role not in ports or canonical is None:
+        msg = "unknown programming target"
+        raise ValueError(msg)
+    enrolled = load_hardware_registry(ENROLLMENT)[canonical]
+    if enrolled.port_path != ports[role]:
+        msg = "current target port differs from inventory"
+        raise ValueError(msg)
+    result = _read(f"{label}-{role}", role, emit)
+    if failed(result) or len(result.stdout) != sum(SIZES.values()):
+        msg = "snapshot failed; no further write permitted"
+        raise ValueError(msg)
+    snapshot = _split(result.stdout)
+    if (
+        snapshot.signature != SIGNATURE
+        or snapshot.sernum != enrolled.serial_number
+        or snapshot.lock != UNLOCKED
+    ):
+        msg = "identity/length/unlocked-state mismatch"
+        raise ValueError(msg)
+    if snapshot.fuses != expected_fuses:
+        msg = "fuses differ from the reviewed target; no fuse changes allowed"
+        raise ValueError(msg)
+    return snapshot
+
+
+def require_preserved(before: Snapshot, after: Snapshot, first: int, end: int) -> None:
     """Reject any change outside the explicitly approved Flash page range."""
     for name in ("signature", "sernum", "fuses", "eeprom", "lock"):
-        if before[name] != after[name]:
+        if getattr(before, name) != getattr(after, name):
             msg = f"unapproved {name} change; stop for recovery inspection"
             raise ValueError(msg)
-    if (
-        before["flash"][:first] != after["flash"][:first]
-        or before["flash"][end:] != after["flash"][end:]
-    ):
+    if before.flash[:first] != after.flash[:first] or before.flash[end:] != after.flash[end:]:
         msg = "Flash outside approved page range changed; stop for recovery inspection"
         raise ValueError(msg)
