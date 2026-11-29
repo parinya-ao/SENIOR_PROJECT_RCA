@@ -56,7 +56,7 @@ def test_dry_run_records_missing_enrolled_pair_without_probe(
     """Write a dry-run plan without opening serial, RF, or programming tools."""
     monkeypatch.setattr(
         fota_hil,
-        "_verified_artifacts",
+        "verified_artifacts",
         lambda: ({"applications": {}, "senders": {"2": {}}}, "test-manifest"),
     )
     monkeypatch.setattr(fota_hil, "hardware_ports", lambda: {"gateway": str(tmp_path / "missing")})

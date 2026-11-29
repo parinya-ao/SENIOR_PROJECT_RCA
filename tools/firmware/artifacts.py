@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/config.toml"
 ARTIFACTS = Path(os.environ.get("FOTA_ARTIFACTS_DIR", ROOT / "artifacts/fota"))
 MIN_CAMPAIGN = 2
+MANIFEST_SCHEMA = 2
 GOLDEN_FILE = "golden.bin"
 
 
@@ -181,7 +182,7 @@ def build_set(campaign: int) -> None:
             _build("receiver_boot", session.work / "boot"),
         )
         manifest = {
-            "schema_version": 2,
+            "schema_version": MANIFEST_SCHEMA,
             "upstream_commit": contract.upstream_commit,
             "applications": applications,
             "senders": senders,

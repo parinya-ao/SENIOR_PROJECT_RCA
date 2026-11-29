@@ -3,9 +3,14 @@
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import cache
+from pathlib import Path
 
 from tools.device_detection.evidence import DeviceRole
 
+MODEL_HEADER = Path(__file__).resolve().parents[2] / "src/shared/fota/model.h"
+_ACTION_BLOCK = re.compile(r"enum class ActionKind[^{]*\{(?P<body>[^}]*)\}")
+_ACTION_NAME = re.compile(r"\b(k[A-Za-z0-9]+)\b")
 _LINE = re.compile(r"\[(?P<role>[A-Z]+)\]\s+(?P<name>[A-Z_]+)(?:\s+(?P<fields>.*))?")
 _FIELD = re.compile(r"(?:^|\s)([A-Z][A-Z0-9_]*)=(\S*)")
 
@@ -55,6 +60,16 @@ class ParsedFirmwareEvent:
     name: FirmwareEventName
     fields: dict[str, str]
     raw: str
+
+
+@cache
+def action_kinds() -> tuple[str, ...]:
+    """Return the firmware action names in ordinal order, read from the C++ enum."""
+    block = _ACTION_BLOCK.search(MODEL_HEADER.read_text(encoding="ascii"))
+    if block is None:
+        msg = "ActionKind enum not found in the firmware model header"
+        raise ValueError(msg)
+    return tuple(_ACTION_NAME.findall(block["body"]))
 
 
 def parse_firmware_event_line(line: str) -> ParsedFirmwareEvent | None:

@@ -18,7 +18,7 @@ from typing import Any, BinaryIO, cast
 from tools.adapters import proof as rf_proof
 from tools.adapters.avrdude import AVRDUDE, AVRDUDE_CONF, read_snapshot, require_preserved
 from tools.adapters.capture import Capture
-from tools.firmware.artifacts import ARTIFACTS, CONFIG
+from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
 from tools.generation import protocol as fota_config
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_identity import normalize_ihex_region, parse_ihex_image
@@ -93,10 +93,11 @@ def tracker_ready(lines: list[str], build_id: str, session: int) -> bool:
     return relevant == expected
 
 
-def _verified_artifacts() -> tuple[dict[str, Any], str]:
-    manifest_bytes = (ARTIFACTS / "manifest.json").read_bytes()
+def verified_artifacts(folder: Path = ARTIFACTS) -> tuple[dict[str, Any], str]:
+    """Return the manifest and its digest after every listed artifact hashes correctly."""
+    manifest_bytes = (folder / "manifest.json").read_bytes()
     manifest: dict[str, Any] = json.loads(manifest_bytes)
-    if manifest["schema_version"] != 1:
+    if manifest["schema_version"] != MANIFEST_SCHEMA:
         msg = "unsupported FOTA artifact manifest"
         raise ValueError(msg)
     for row in [
@@ -106,7 +107,7 @@ def _verified_artifacts() -> tuple[dict[str, Any], str]:
     ]:
         for entry in row["files"].values():
             name = Path(entry["file"])
-            if name.name != str(name) or sha((ARTIFACTS / name).read_bytes()) != entry["sha256"]:
+            if name.name != str(name) or sha((folder / name).read_bytes()) != entry["sha256"]:
                 msg = f"artifact mismatch: {name}"
                 raise ValueError(msg)
     return manifest, sha(manifest_bytes)
@@ -633,7 +634,7 @@ def _save_led_timing(folder: Path, source: Path, apps: dict[str, Any]) -> None:
 
 
 def _execute(proof: rf_proof.ProofRun, args: argparse.Namespace) -> tuple[str, str]:
-    manifest, manifest_hash = _verified_artifacts()
+    manifest, manifest_hash = verified_artifacts()
     plan = _hil_plan(manifest, manifest_hash)
     (proof.run_dir / "hil-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     missing = [role for role, port in hardware_ports().items() if not Path(port).exists()]
