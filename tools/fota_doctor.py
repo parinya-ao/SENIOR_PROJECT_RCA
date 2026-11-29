@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from tools.adapters.avrdude import AVRDUDE, Snapshot, read_snapshot
+from tools.adapters.avrdude import AVRDUDE, Identity, Snapshot, read_snapshot
 from tools.adapters.commands import Emit
 from tools.contract.schema import Contract
 from tools.device_detection.evidence import DeviceRole
@@ -64,6 +64,48 @@ def probe_plan(registry: Mapping[DeviceRole, EnrolledDevice]) -> dict[str, objec
         ],
         "writes": [],
     }
+
+
+def identity_plan(
+    registry: Mapping[DeviceRole, EnrolledDevice], role: DeviceRole
+) -> dict[str, object]:
+    """Describe the one-board identity read an approval covers."""
+    return {
+        "role": role.value,
+        "port": registry[role].port_path,
+        "operations": [
+            "UPDI programming-mode entry and reset of one board",
+            "read signature, serial, fuses and lock",
+        ],
+        "writes": [],
+    }
+
+
+def identity_checks(identity: Identity, enrolled: EnrolledDevice) -> list[Check]:
+    """Print the live identity and compare it with the enrollment without trusting either."""
+    checks = [
+        Check(
+            "PASS",
+            "IDENTITY",
+            f"serial {identity.sernum.hex()} signature {identity.signature.hex()} "
+            f"fuses {identity.fuses.hex()} lock {identity.lock.hex()}",
+        )
+    ]
+    if identity.sernum != enrolled.serial_number:
+        checks.append(
+            Check(
+                "BLOCKED", "ENROLL", f"serial differs from enrolled {enrolled.serial_number.hex()}"
+            )
+        )
+    else:
+        checks.append(Check("PASS", "ENROLL", "serial matches enrollment"))
+    if identity.fuses != enrolled.fuses:
+        checks.append(
+            Check("BLOCKED", "ENROLL", f"fuses differ from enrolled {enrolled.fuses.hex()}")
+        )
+    else:
+        checks.append(Check("PASS", "ENROLL", "fuses match enrollment"))
+    return checks
 
 
 def adapter_checks(

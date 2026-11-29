@@ -11,6 +11,7 @@ from rich.console import Console
 
 from tools import fota_doctor, fota_hil, fota_lab
 from tools.adapters import commands
+from tools.adapters.avrdude import read_identity
 from tools.adapters.capture import Capture
 from tools.contract.loader import load_contract
 from tools.core.errors import FirmwareError
@@ -126,6 +127,33 @@ def doctor(probe: bool = False, approval: Approval = None) -> None:
         probed = fota_doctor.probe(commands.terminal_emit, bench, approval)
         _report(out, probed)
         checks += probed
+    raise typer.Exit(fota_doctor.exit_code(checks))
+
+
+@hil_app.command("identify")
+def identify(role: str, approval: Approval = None) -> None:
+    """Read signature, serial number, fuses and lock bits of one board; never writes."""
+    out = _renderer("identify")
+    registry = load_hardware_registry()
+    canonical = DeviceRole.from_legacy(ROLE_KEYS[role])
+    if canonical is None:
+        raise typer.BadParameter("role must be sender or receiver")
+    content = fota_doctor.identity_plan(registry, canonical)
+    if approval is None:
+        out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    fota_hil.authorize(approval, content)
+    held = commands.check_port_owners(commands.terminal_emit)
+    if held:
+        out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        found = read_identity(commands.terminal_emit, ROLE_KEYS[role])
+    except ValueError as exc:
+        out.status("FAIL", "HIL", str(exc))
+        raise typer.Exit(1) from exc
+    checks = fota_doctor.identity_checks(found, registry[canonical])
+    _report(out, checks)
     raise typer.Exit(fota_doctor.exit_code(checks))
 
 

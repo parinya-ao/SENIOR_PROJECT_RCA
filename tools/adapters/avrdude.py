@@ -36,6 +36,18 @@ class Snapshot:
     lock: bytes
 
 
+@dataclass(frozen=True)
+class Identity:
+    """Signature, serial number, fuses and lock bits of one target; no Flash."""
+
+    signature: bytes
+    sernum: bytes
+    fuses: bytes
+    lock: bytes
+
+
+IDENTITY_MEMORIES = ("signature", "sernum", "fuses", "lock")
+
 SIZES = {
     "signature": SIGNATURE_SIZE,
     "sernum": SERNUM_SIZE,
@@ -99,6 +111,27 @@ def _split(data: bytes) -> Snapshot:
         parts[name] = data[offset : offset + size]
         offset += size
     return Snapshot(**parts)
+
+
+def read_identity(emit: Emit, role: str) -> Identity:
+    """Read the identity memories of whatever board sits on ``role``'s adapter; never writes."""
+    reads = [item for memory in IDENTITY_MEMORIES for item in ("-U", f"{memory}:r:-:r")]
+    expected = sum(SIZES[memory] for memory in IDENTITY_MEMORIES)
+    result = CommandResult("identity", 1, b"", b"")
+    for baud in (BAUD, FALLBACK_BAUD):
+        argv = [*programmer_args(role, baud), *reads]
+        result = run_command(Command(f"identity-{role}", argv, 30.0, binary_stdout=True), emit)
+        if not failed(result) and len(result.stdout) == expected:
+            break
+    if failed(result) or len(result.stdout) != expected:
+        msg = "identity read failed"
+        raise ValueError(msg)
+    parts: dict[str, bytes] = {}
+    offset = 0
+    for memory in IDENTITY_MEMORIES:
+        parts[memory] = result.stdout[offset : offset + SIZES[memory]]
+        offset += SIZES[memory]
+    return Identity(**parts)
 
 
 def read_snapshot(

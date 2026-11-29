@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tools import fota_doctor, fota_hil
-from tools.adapters.avrdude import Snapshot
+from tools.adapters.avrdude import Identity, Snapshot
 from tools.contract.loader import load_contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
@@ -18,6 +18,7 @@ FLASH = 131072
 GOOD_FUSES = bytearray(16)
 GOOD_FUSES[CONTRACT.fuses.bootsize_offset] = CONTRACT.receiver.bootsize_fuse
 GOOD_FUSES[CONTRACT.fuses.codesize_offset] = CONTRACT.receiver.codesize_fuse
+UNLOCKED = bytes.fromhex("5cc5c55c")
 SERIALS = {DeviceRole.GATEWAY: bytes([1]) * 16, DeviceRole.TRACKER: bytes([2]) * 16}
 
 
@@ -159,3 +160,24 @@ def test_missing_tool_blocks_and_exit_code_follows_the_worst_status() -> None:
     assert fota_doctor.exit_code([ok]) == 0
     assert fota_doctor.exit_code([ok, blocked]) == 2
     assert fota_doctor.exit_code([blocked, failed]) == 1
+
+
+def test_identity_plan_binds_the_role_and_its_adapter() -> None:
+    """Approving one board's identity read never covers the other."""
+    boards = registry()
+    receiver = fota_doctor.identity_plan(boards, DeviceRole.TRACKER)
+    gateway = fota_doctor.identity_plan(boards, DeviceRole.GATEWAY)
+    assert receiver["writes"] == []
+    assert fota_hil.digest(receiver) != fota_hil.digest(gateway)
+
+
+def test_identity_checks_report_a_replacement_board_as_different() -> None:
+    """The live serial is printed and compared with, never trusted from, the enrollment."""
+    enrolled = registry()[DeviceRole.TRACKER]
+    other = Identity(bytes.fromhex("1e970a"), bytes([0xAA]) * 16, enrolled.fuses, UNLOCKED)
+    checks = fota_doctor.identity_checks(other, enrolled)
+    assert checks[0].status == "PASS"
+    assert "aa" * 16 in checks[0].detail
+    assert any(item.status == "BLOCKED" and "differs" in item.detail for item in checks)
+    same = Identity(bytes.fromhex("1e970a"), enrolled.serial_number, enrolled.fuses, UNLOCKED)
+    assert all(item.status == "PASS" for item in fota_doctor.identity_checks(same, enrolled))

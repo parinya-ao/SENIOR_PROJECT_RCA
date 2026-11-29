@@ -146,3 +146,20 @@ def test_changes_outside_the_approved_range_are_rejected() -> None:
         avrdude.require_preserved(before, outside, 512, 1024)
     with pytest.raises(ValueError, match="unapproved fuses change"):
         avrdude.require_preserved(before, dataclasses.replace(before, fuses=b"x"), 512, 1024)
+
+
+def test_identity_reads_an_unenrolled_board_without_flash(fake_avrdude: FakeFactory) -> None:
+    """A replacement board is identified from signature, serial, fuses and lock only."""
+    fake_avrdude(serial="aa" * 16, fuses="11" * 16)
+    identity = avrdude.read_identity(lambda _s, _t, _l: None, "receiver")
+    assert identity.sernum == bytes.fromhex("aa" * 16)
+    assert identity.fuses == bytes.fromhex("11" * 16)
+    assert identity.signature == bytes.fromhex("1e970a")
+    assert identity.lock == UNLOCKED
+
+
+def test_identity_fails_on_a_truncated_read(fake_avrdude: FakeFactory) -> None:
+    """A short read is never an identity."""
+    fake_avrdude(limit=2)
+    with pytest.raises(ValueError, match="identity read failed"):
+        avrdude.read_identity(lambda _s, _t, _l: None, "receiver")
