@@ -1,10 +1,15 @@
 """The approval digest binds the exact devices, artifacts, write ranges and scenarios."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tools import fota_hil
+from tools.adapters.avrdude import Snapshot
+from tools.contract.loader import load_contract
+from tools.firmware.domain import FirmwareFormat, FirmwareMetadata
+from tools.firmware.service import validate
 from tools.fota_hil import RunRequest
 
 MANIFEST: dict[str, Any] = {
@@ -100,3 +105,38 @@ def test_next_target_follows_readback_version() -> None:
     assert list(fota_hil.campaign(manifest)) == [2, 3, 4]
     assert list(fota_hil.campaign(manifest, active=2)) == [3, 4]
     assert list(fota_hil.campaign(manifest, active=4)) == []
+
+
+def _snapshot(flash: bytes, **fields: bytes) -> Any:
+    values = {
+        "signature": b"\x1e\x97\x0a",
+        "sernum": b"\x01" * 10,
+        "flash": flash,
+        "eeprom": b"\xff" * 512,
+        "fuses": b"\x00" * 10,
+        "lock": b"\xff" * 4,
+    } | fields
+    return Snapshot(**values)
+
+
+def _external() -> tuple[Any, Any, bytes]:
+    contract = load_contract(Path(__file__).resolve().parents[2])
+    payload = bytes(range(1, 200)) * 2
+    metadata = FirmwareMetadata(5, FirmwareFormat.BIN, "AVR128DA28", 0x6000, "e" * 64)
+    firmware = validate(payload, metadata, contract)
+    region = contract.receiver.app_region
+    boot = b"\x11" * region.start
+    return contract, firmware, boot + firmware.image.region_bytes(region)
+
+
+def test_external_readback_requires_exact_application_and_unchanged_boot() -> None:
+    """The installed external image and the untouched BOOT are both proven by readback."""
+    contract, firmware, flash = _external()
+    baseline = _snapshot(b"\x11" * 0x6000 + b"\xff" * (len(flash) - 0x6000))
+    fota_hil.verify_external(_snapshot(flash), baseline, firmware, contract)
+    with pytest.raises(ValueError, match="APPCODE"):
+        fota_hil.verify_external(_snapshot(flash[:-1] + b"\x00"), baseline, firmware, contract)
+    with pytest.raises(ValueError, match="BOOT"):
+        fota_hil.verify_external(_snapshot(b"\x22" + flash[1:]), baseline, firmware, contract)
+    with pytest.raises(ValueError, match="fuses"):
+        fota_hil.verify_external(_snapshot(flash, fuses=b"\x30" * 10), baseline, firmware, contract)

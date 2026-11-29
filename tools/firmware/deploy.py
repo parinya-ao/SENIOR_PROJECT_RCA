@@ -116,6 +116,15 @@ def prepare(
     )
 
 
+def require_approval(
+    plan: DeploymentPlan, firmware: ValidatedFirmware, approval: str | None
+) -> None:
+    """Raise PermissionError unless ``approval`` names this plan and the bytes still match it."""
+    if approval != plan_digest(plan) or firmware.image.sha256 != plan.firmware_sha256:
+        msg = "approval does not match this deployment plan and firmware"
+        raise PermissionError(msg)
+
+
 def deploy(
     plan: DeploymentPlan,
     firmware: ValidatedFirmware,
@@ -124,10 +133,8 @@ def deploy(
     progress: Callable[[DeployProgress], None],
 ) -> DeploymentResult:
     """Install after the approval names this plan and the bytes still match it."""
+    require_approval(plan, firmware, approval)
     digest = plan_digest(plan)
-    if approval != digest or firmware.image.sha256 != plan.firmware_sha256:
-        msg = "approval does not match this deployment plan and firmware"
-        raise PermissionError(msg)
     progress(DeployProgress(DeployStage.VALIDATED, f"version {plan.version} sha256 {digest[:12]}"))
     try:
         build_id = gateway.install(plan, firmware, progress)

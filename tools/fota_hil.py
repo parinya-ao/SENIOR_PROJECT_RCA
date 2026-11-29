@@ -24,12 +24,15 @@ from tools.adapters.avrdude import (
 )
 from tools.adapters.capture import Capture
 from tools.adapters.commands import Command, Emit
+from tools.contract.loader import load_contract
+from tools.contract.schema import Contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_events import CapturedLine, parse_fota
 from tools.device_detection.firmware_identity import normalize_ihex_region
 from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
+from tools.firmware.domain import ValidatedFirmware
 from tools.fota_media import (
     KEY_BYTES,
     SECTOR_BYTES,
@@ -58,6 +61,7 @@ INTERRUPTED = 130
 PROGRAM_SECONDS = 120.0
 KEY_READ_SECONDS = 30.0
 GOLDEN_VERSION = "0"
+DEFAULT_SCENARIOS = ("E2E-01",)
 
 
 def sha(data: bytes) -> str:
@@ -441,11 +445,18 @@ def build_plan(
     }
 
 
-def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
+def _scenarios(args: argparse.Namespace) -> tuple[str, ...]:
+    return cast("tuple[str, ...]", getattr(args, "scenarios", DEFAULT_SCENARIOS))
+
+
+def hil_plan(
+    manifest: dict[str, Any], manifest_hash: str, scenario_ids: tuple[str, ...] = DEFAULT_SCENARIOS
+) -> dict[str, Any]:
+    """Build the approval plan of the enrolled bench for ``scenario_ids``."""
     serials = {
         role.value: item.serial_number.hex() for role, item in load_hardware_registry().items()
     }
-    return build_plan(manifest, manifest_hash, serials, RunRequest(("E2E-01",)))
+    return build_plan(manifest, manifest_hash, serials, RunRequest(scenario_ids))
 
 
 def _verify_installed(snapshot: Snapshot, manifest: dict[str, Any], version: int) -> dict[str, Any]:
@@ -475,6 +486,23 @@ def _check_tracker(
         emit, "receiver", expected_fuses=fuses, label=f"tracker-v{version}-readback"
     )
     return _verify_installed(snapshot, manifest, version)
+
+
+def verify_external(
+    snapshot: Snapshot, baseline: Snapshot, firmware: ValidatedFirmware, contract: Contract
+) -> None:
+    """Require the external image in APPCODE and BOOT, fuses, lock and identity unchanged."""
+    region = contract.receiver.app_region
+    if snapshot.flash[region.start : region.end] != firmware.image.region_bytes(region):
+        msg = "Tracker APPCODE readback differs from the external image"
+        raise ValueError(msg)
+    if snapshot.flash[: region.start] != baseline.flash[: region.start]:
+        msg = "Tracker BOOT changed during the external install"
+        raise ValueError(msg)
+    for name in ("signature", "sernum", "fuses", "lock"):
+        if getattr(snapshot, name) != getattr(baseline, name):
+            msg = f"Tracker {name} changed during the external install"
+            raise ValueError(msg)
 
 
 def installed_version(snapshot: Snapshot, manifest: dict[str, Any]) -> int:
@@ -539,18 +567,18 @@ def _boot_after_reset(
 def _transfer(
     capture: Capture,
     observer: _Observer,
-    gateway: dict[str, Any],
-    tracker: dict[str, Any],
+    sender_build: str,
+    receiver_build: str,
     timeout: float,
 ) -> tuple[int, float]:
     capture.connect("gateway")
     since = capture.send("gateway", "?")
-    ready = f"[GATEWAY] FOTA_READY {gateway['build_id']}"
+    ready = f"[GATEWAY] FOTA_READY {sender_build}"
     if not capture.wait(lambda: ready in capture.fresh_lines("gateway", since), BOOT_TIMEOUT):
         msg = "Gateway is unprovisioned, already armed, or has an unresolved session"
         raise TimeoutError(msg)
     oracle = TransferOracle(
-        tracker["build_id"], capture.generations["gateway"], capture.generations["receiver"]
+        receiver_build, capture.generations["gateway"], capture.generations["receiver"]
     )
     observer.oracles.append(oracle)
     started = time.monotonic()
@@ -589,15 +617,15 @@ def _campaign_timeout(config: dict[str, Any]) -> float:
     return float(budget_ms) / 1000
 
 
-def _baseline(emit: Emit, manifest: dict[str, Any], fuses: bytes) -> int:
-    snapshot = read_snapshot(emit, "receiver", expected_fuses=fuses, label="tracker-baseline")
+def _baseline(emit: Emit, manifest: dict[str, Any], fuses: bytes) -> tuple[Snapshot, int]:
     try:
+        snapshot = read_snapshot(emit, "receiver", expected_fuses=fuses, label="tracker-baseline")
         active = installed_version(snapshot, manifest)
         _verify_installed(snapshot, manifest, active)
     except (OSError, ValueError) as exc:
         raise PermissionError(f"initial Tracker readback blocked: {exc}") from exc
     emit("hil", "stdout", f"Tracker active version from readback: {active}")
-    return active
+    return snapshot, active
 
 
 def _run(
@@ -607,7 +635,7 @@ def _run(
     manifest_hash: str,
     config: dict[str, Any],
 ) -> None:
-    authorize(args.approval, _hil_plan(manifest, manifest_hash))
+    authorize(args.approval, hil_plan(manifest, manifest_hash, _scenarios(args)))
     apps = manifest["applications"]
     gateways = manifest["senders"]
     if any(str(target) not in apps or str(target) not in gateways for target in campaign(manifest)):
@@ -615,7 +643,7 @@ def _run(
         raise ValueError(msg)
     enrolled = load_hardware_registry()[DeviceRole.TRACKER]
     fuses = _target_fuses(enrolled.fuses, config)
-    active = _baseline(emit, manifest, fuses)
+    _, active = _baseline(emit, manifest, fuses)
     targets = campaign(manifest, active)
     if not targets:
         msg = f"Tracker already runs V{active}; build a longer campaign with mise run build"
@@ -632,7 +660,9 @@ def _run(
                 gateway, tracker = gateways[str(target)], apps[str(target)]
                 gateway_program(emit, gateway, target)
                 observer.metrics = StreamingMetrics()
-                session, elapsed = _transfer(capture, observer, gateway, tracker, timeout)
+                session, elapsed = _transfer(
+                    capture, observer, gateway["build_id"], tracker["build_id"], timeout
+                )
                 capture.close("gateway")
                 capture.close("receiver")
                 page = config["flash"]["page_bytes"]
@@ -654,6 +684,57 @@ def _run(
         _save_led_timing(emit, args.led_capture, apps)
 
 
+@dataclass(frozen=True)
+class ExternalInstall:
+    """The proven starting state of one external image installation."""
+
+    manifest: dict[str, Any]
+    active: int
+    baseline: Snapshot
+    config: dict[str, Any]
+
+
+def external_baseline(emit: Emit, expected_active: int) -> ExternalInstall:
+    """Read the Receiver and require it to run ``expected_active`` with the contract layout."""
+    manifest, _ = verified_artifacts()
+    config = fota_config.load(CONFIG)
+    fuses = _target_fuses(load_hardware_registry()[DeviceRole.TRACKER].fuses, config)
+    snapshot, active = _baseline(emit, manifest, fuses)
+    if active != expected_active:
+        msg = f"Tracker readback is V{active}, not the planned active V{expected_active}"
+        raise PermissionError(msg)
+    return ExternalInstall(manifest, active, snapshot, config)
+
+
+def install_external(
+    emit: Emit, firmware: ValidatedFirmware, sender_build: str, context: ExternalInstall
+) -> None:
+    """Transfer over RF with the programmed Sender and verify the Receiver by readback."""
+    build = firmware.metadata.build_id
+    if build is None:
+        msg = "external image has no build id; Receiver chain evidence is UNAVAILABLE"
+        raise ValueError(msg)
+    observer = _Observer()
+    capture = Capture(commands.enrolled_ports(), observer)
+    try:
+        _tracker_preflight(capture, observer, context.manifest["applications"], context.active)
+        timeout = _campaign_timeout(context.config)
+        session, _ = _transfer(capture, observer, sender_build, build, timeout)
+        for role in ("gateway", "receiver"):
+            capture.close(role)
+        snapshot = read_snapshot(
+            emit,
+            "receiver",
+            expected_fuses=context.baseline.fuses,
+            label="tracker-external-readback",
+        )
+        verify_external(snapshot, context.baseline, firmware, load_contract(commands.ROOT))
+        _boot_after_reset(capture, observer, build, session)
+    finally:
+        for role in ("gateway", "receiver"):
+            capture.close(role)
+
+
 def _save_led_timing(emit: Emit, source: Path, apps: dict[str, Any]) -> None:
     measurements = {
         str(version): led_observations(
@@ -672,7 +753,7 @@ def _save_led_timing(emit: Emit, source: Path, apps: dict[str, Any]) -> None:
 def execute(emit: Emit, args: argparse.Namespace) -> tuple[str, str]:
     """Run one operator mode and return its status and reason."""
     manifest, manifest_hash = verified_artifacts()
-    plan = _hil_plan(manifest, manifest_hash)
+    plan = hil_plan(manifest, manifest_hash, _scenarios(args))
     note(emit, "hil-plan", plan)
     missing = [role for role, port in hardware_ports().items() if not Path(port).exists()]
     if args.mode == DRY_RUN:

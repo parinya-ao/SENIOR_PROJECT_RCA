@@ -1,6 +1,7 @@
 """Gateway deployment adapter: embed an approved image in the Sender and program it page-scoped."""
 
 import tempfile
+from dataclasses import replace
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -8,9 +9,17 @@ from typing import Any
 from tools.adapters.commands import ROOT, Emit
 from tools.contract.loader import load_contract
 from tools.firmware.artifacts import Session, build_sender, toolchain_objdump
-from tools.firmware.deploy import DeploymentPlan, DeployProgress, DeployStage
+from tools.firmware.deploy import (
+    DeploymentPlan,
+    DeploymentResult,
+    DeployProgress,
+    DeployStage,
+    DeployStatus,
+    deploy,
+    require_approval,
+)
 from tools.firmware.domain import ValidatedFirmware
-from tools.fota_hil import gateway_program
+from tools.fota_hil import external_baseline, gateway_program, install_external
 from tools.generation.image import BINARY, HEADER
 
 Build = Callable[[Session, int, bytes], dict[str, Any]]
@@ -59,3 +68,23 @@ class EmbeddedImageGateway:
             self.program(self.emit, row, plan.version, folder)
             progress(DeployProgress(DeployStage.READBACK_VERIFIED, plan.firmware_sha256))
         return str(row["build_id"])
+
+
+def deploy_external(
+    emit: Emit,
+    firmware: ValidatedFirmware,
+    plan: DeploymentPlan,
+    approval: str | None,
+    progress: Callable[[DeployProgress], None],
+) -> DeploymentResult:
+    """Approve, prove the starting state, program the Gateway, transfer over RF and read back."""
+    require_approval(plan, firmware, approval)
+    context = external_baseline(emit, plan.active_version)
+    result = deploy(plan, firmware, EmbeddedImageGateway(emit), approval, progress)
+    if result.status is not DeployStatus.PASSED or result.sender_build_id is None:
+        return result
+    try:
+        install_external(emit, firmware, result.sender_build_id, context)
+    except (OSError, ValueError, TimeoutError) as exc:
+        return replace(result, status=DeployStatus.FAIL, reason=str(exc))
+    return result
