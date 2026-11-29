@@ -3,10 +3,29 @@
 import binascii
 import hashlib
 from dataclasses import dataclass
+from enum import StrEnum
 
 from tools.contract.schema import Contract
 from tools.core.geometry import FlashGeometry, FlashRegion
 from tools.core.identity import DeviceRole
+
+
+class FirmwareFormat(StrEnum):
+    """Container formats an external image may arrive in."""
+
+    HEX = "hex"
+    BIN = "bin"
+
+
+@dataclass(frozen=True)
+class FirmwareMetadata:
+    """What the supplier states about an image; the bytes are checked against it."""
+
+    version: int
+    format: FirmwareFormat
+    mcu: str
+    base_address: int | None = None
+    build_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,3 +99,11 @@ class FirmwareImage:
         """Payload extended with the erased value over ``region``, for readback compare."""
         pad = region.size - self.size
         return self.payload + bytes([self.geometry.erased_byte]) * pad
+
+
+@dataclass(frozen=True)
+class ValidatedFirmware:
+    """An image that passed every ingestion check, with the metadata it was checked against."""
+
+    image: FirmwareImage
+    metadata: FirmwareMetadata
