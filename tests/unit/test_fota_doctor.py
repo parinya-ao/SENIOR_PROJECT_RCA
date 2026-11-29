@@ -10,6 +10,7 @@ from tools.adapters.avrdude import Snapshot
 from tools.contract.loader import load_contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
+from tools.fota_hil import active_version
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = load_contract(ROOT)
@@ -132,8 +133,8 @@ def test_active_version_is_the_manifest_application_matching_the_readback(tmp_pa
     """The version comes from flash contents, never from history."""
     images = {1: b"\x11" * 512, 2: b"\x22" * 512}
     flash = b"\xff" * 1024 + images[2]
-    assert fota_doctor.active_version(flash, images, 1024) == 2
-    assert fota_doctor.active_version(b"\xff" * len(flash), images, 1024) is None
+    assert active_version(flash, images, 1024) == 2
+    assert active_version(b"\xff" * len(flash), images, 1024) is None
 
 
 def test_passive_blocks_when_an_adapter_is_not_accessible() -> None:

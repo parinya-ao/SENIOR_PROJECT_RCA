@@ -92,3 +92,11 @@ def test_exact_digest_authorizes_and_missing_approval_does_not() -> None:
     fota_hil.authorize(fota_hil.digest(content), content)
     with pytest.raises(PermissionError):
         fota_hil.authorize(None, content)
+
+
+def test_next_target_follows_readback_version() -> None:
+    """The campaign starts above the version read back from the board, never from V1."""
+    manifest: dict[str, Any] = {"senders": {str(version): {} for version in range(2, 5)}}
+    assert list(fota_hil.campaign(manifest)) == [2, 3, 4]
+    assert list(fota_hil.campaign(manifest, active=2)) == [3, 4]
+    assert list(fota_hil.campaign(manifest, active=4)) == []

@@ -148,8 +148,8 @@ class TransferOracle(_Oracle):
 class BootOracle(_Oracle):
     """One receiver boot: BOOT, ACTIVE session and READY for the expected build."""
 
-    def __init__(self, build_id: str, session: int, generation: int) -> None:
-        """Expect ``build_id`` to boot with ``session`` active in ``generation``."""
+    def __init__(self, build_id: str, session: int | None, generation: int) -> None:
+        """Expect ``build_id`` to boot in ``generation``; ``session`` None accepts any."""
         super().__init__({DeviceRole.TRACKER: generation})
         self.build_id = build_id
         self.session = session
@@ -174,7 +174,7 @@ class BootOracle(_Oracle):
         return self._step("BOOT", None)
 
     def _active(self, event: FotaEvent) -> str | None:
-        if event.session != self.session:
+        if self.session is not None and event.session != self.session:
             return f"receiver active session {event.session} differs from {self.session}"
         return self._step("ACTIVE", "BOOT")
 

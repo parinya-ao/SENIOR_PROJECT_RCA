@@ -10,7 +10,7 @@ from tools.adapters.commands import Emit
 from tools.contract.schema import Contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
-from tools.fota_hil import authorize
+from tools.fota_hil import active_version, authorize
 
 PROGRAMMER_ROLE = {DeviceRole.GATEWAY: "gateway", DeviceRole.TRACKER: "receiver"}
 LABEL = {DeviceRole.GATEWAY: "SENDER", DeviceRole.TRACKER: "RECEIVER"}
@@ -64,18 +64,6 @@ def probe_plan(registry: Mapping[DeviceRole, EnrolledDevice]) -> dict[str, objec
         ],
         "writes": [],
     }
-
-
-def active_version(flash: bytes, images: Mapping[int, bytes], start: int) -> int | None:
-    """Return the version whose approved image equals the flash readback, if any."""
-    return next(
-        (
-            version
-            for version, image in images.items()
-            if flash[start : start + len(image)] == image
-        ),
-        None,
-    )
 
 
 def adapter_checks(

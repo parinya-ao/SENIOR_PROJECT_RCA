@@ -57,6 +57,7 @@ BLOCKED = "BLOCKED"
 INTERRUPTED = 130
 PROGRAM_SECONDS = 120.0
 KEY_READ_SECONDS = 30.0
+GOLDEN_VERSION = "0"
 
 
 def sha(data: bytes) -> str:
@@ -69,9 +70,21 @@ def digest(record: dict[str, Any]) -> str:
     return sha(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
 
 
-def campaign(manifest: dict[str, Any]) -> range:
-    """Return the installed versions the built artifact set covers, from 2 upward."""
-    return range(2, max(map(int, manifest["senders"])) + 1)
+def campaign(manifest: dict[str, Any], active: int = 1) -> range:
+    """Return the versions still to install above ``active``, up to the built Sender set."""
+    return range(active + 1, max(map(int, manifest["senders"])) + 1)
+
+
+def active_version(flash: bytes, images: Mapping[int, bytes], start: int) -> int | None:
+    """Return the version whose approved image equals the flash readback, if any."""
+    return next(
+        (
+            version
+            for version, image in images.items()
+            if flash[start : start + len(image)] == image
+        ),
+        None,
+    )
 
 
 def verified_artifacts(folder: Path = ARTIFACTS) -> tuple[dict[str, Any], str]:
@@ -435,16 +448,8 @@ def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
     return build_plan(manifest, manifest_hash, serials, RunRequest(("E2E-01",)))
 
 
-def _check_tracker(
-    emit: Emit,
-    manifest: dict[str, Any],
-    fuses: bytes,
-    version: int,
-) -> dict[str, Any]:
+def _verify_installed(snapshot: Snapshot, manifest: dict[str, Any], version: int) -> dict[str, Any]:
     row = manifest["applications"][str(version)]
-    snapshot = read_snapshot(
-        emit, "receiver", expected_fuses=fuses, label=f"tracker-v{version}-readback"
-    )
     for image, limits in (
         (manifest["boot"], (0, row["flash_region"][0])),
         (row, tuple(row["write_range"])),
@@ -458,6 +463,36 @@ def _check_tracker(
         "appcode_sha256": sha(expected),
         "flash_sha256": sha(snapshot.flash),
     }
+
+
+def _check_tracker(
+    emit: Emit,
+    manifest: dict[str, Any],
+    fuses: bytes,
+    version: int,
+) -> dict[str, Any]:
+    snapshot = read_snapshot(
+        emit, "receiver", expected_fuses=fuses, label=f"tracker-v{version}-readback"
+    )
+    return _verify_installed(snapshot, manifest, version)
+
+
+def installed_version(snapshot: Snapshot, manifest: dict[str, Any]) -> int:
+    """Return the approved application version the Receiver APPCODE readback equals."""
+    rows = {
+        int(version): row
+        for version, row in manifest["applications"].items()
+        if version != GOLDEN_VERSION
+    }
+    images = {
+        version: exact_hex(row, tuple(row["write_range"]))[1] for version, row in rows.items()
+    }
+    start = next(iter(rows.values()))["write_range"][0]
+    version = active_version(snapshot.flash, images, start)
+    if version is None:
+        msg = "Tracker APPCODE matches no approved application image"
+        raise PermissionError(msg)
+    return version
 
 
 Oracle = TransferOracle | BootOracle
@@ -489,7 +524,9 @@ def _await(capture: Capture, oracle: Oracle, timeout: float) -> None:
         raise TimeoutError(msg)
 
 
-def _boot_after_reset(capture: Capture, observer: _Observer, build_id: str, session: int) -> None:
+def _boot_after_reset(
+    capture: Capture, observer: _Observer, build_id: str, session: int | None
+) -> None:
     oracle = BootOracle(build_id, session, capture.generations["receiver"] + 1)
     observer.oracles.append(oracle)
     try:
@@ -525,11 +562,15 @@ def _transfer(
     return cast("int", oracle.session), time.monotonic() - started
 
 
-def _tracker_preflight(capture: Capture, observer: _Observer, apps: dict[str, Any]) -> None:
+def _tracker_preflight(
+    capture: Capture, observer: _Observer, apps: dict[str, Any], active: int
+) -> None:
     try:
-        _boot_after_reset(capture, observer, apps["1"]["build_id"], 1)
+        _boot_after_reset(
+            capture, observer, apps[str(active)]["build_id"], 1 if active == 1 else None
+        )
     except (OSError, ValueError) as exc:
-        msg = "Tracker V1 did not boot with a validated shared SD layout and runtime readiness"
+        msg = f"Tracker V{active} did not boot with a validated shared SD layout and readiness"
         raise PermissionError(msg) from exc
     since = capture.send("receiver", "G")
     golden_crc = apps["0"]["files"]["bin"]["crc32"].upper()
@@ -548,6 +589,17 @@ def _campaign_timeout(config: dict[str, Any]) -> float:
     return float(budget_ms) / 1000
 
 
+def _baseline(emit: Emit, manifest: dict[str, Any], fuses: bytes) -> int:
+    snapshot = read_snapshot(emit, "receiver", expected_fuses=fuses, label="tracker-baseline")
+    try:
+        active = installed_version(snapshot, manifest)
+        _verify_installed(snapshot, manifest, active)
+    except (OSError, ValueError) as exc:
+        raise PermissionError(f"initial Tracker readback blocked: {exc}") from exc
+    emit("hil", "stdout", f"Tracker active version from readback: {active}")
+    return active
+
+
 def _run(
     emit: Emit,
     args: argparse.Namespace,
@@ -563,17 +615,18 @@ def _run(
         raise ValueError(msg)
     enrolled = load_hardware_registry()[DeviceRole.TRACKER]
     fuses = _target_fuses(enrolled.fuses, config)
-    try:
-        _check_tracker(emit, manifest, fuses, 1)
-    except (OSError, ValueError) as exc:
-        raise PermissionError(f"initial Tracker readback blocked: {exc}") from exc
+    active = _baseline(emit, manifest, fuses)
+    targets = campaign(manifest, active)
+    if not targets:
+        msg = f"Tracker already runs V{active}; build a longer campaign with mise run build"
+        raise PermissionError(msg)
     timeout = _campaign_timeout(config)
     chunk = config["protocol"]["chunk_size"]
     observer = _Observer()
     capture = Capture(commands.enrolled_ports(), observer)
     try:
-        _tracker_preflight(capture, observer, apps)
-        for target in campaign(manifest):
+        _tracker_preflight(capture, observer, apps, active)
+        for target in targets:
             row = {"from": target - 1, "to": target, "status": "FAIL"}
             try:
                 gateway, tracker = gateways[str(target)], apps[str(target)]

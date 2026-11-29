@@ -174,3 +174,15 @@ def test_recovery_outcome_is_unsafe_for_partial_or_disagreeing_state() -> None:
     assert recovery_outcome(partial, IMAGES, 2, 1, 2) is RecoveryOutcome.UNSAFE
     assert recovery_outcome(IMAGES[2], IMAGES, 1, 1, 2) is RecoveryOutcome.UNSAFE
     assert recovery_outcome(IMAGES[0], IMAGES, 0, 2, 3) is RecoveryOutcome.GOLDEN
+
+
+def test_boot_oracle_without_a_known_session_accepts_any_active_session() -> None:
+    """After a recovery or an earlier install the journal session is not known to the host."""
+    oracle = BootOracle(NEW, None, generation=1)
+    for text in (
+        f"[RECEIVER] FOTA_BOOT {NEW}",
+        "[RECEIVER] FOTA_ACTIVE 00000042",
+        f"[RECEIVER] FOTA_READY {NEW}",
+    ):
+        oracle.observe(event(text, RECEIVER))
+    assert oracle.status is Status.PASSED
