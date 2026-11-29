@@ -71,9 +71,15 @@ def _read(source: bytes | BinaryIO | Path, limit: int) -> bytes:
     return data
 
 
-def _check_metadata(metadata: FirmwareMetadata, contract: Contract) -> None:
+def contract_mcu(contract: Contract) -> str | None:
+    """Return the MCU model the contract targets."""
     mcu = contract.raw_constraint["mcu"]
-    expected = mcu["model"] if isinstance(mcu, dict) else None
+    model = mcu["model"] if isinstance(mcu, dict) else None
+    return model if isinstance(model, str) else None
+
+
+def _check_metadata(metadata: FirmwareMetadata, contract: Contract) -> None:
+    expected = contract_mcu(contract)
     if metadata.mcu != expected:
         msg = f"firmware mcu {metadata.mcu} is not {expected}"
         raise FirmwareError(msg)
