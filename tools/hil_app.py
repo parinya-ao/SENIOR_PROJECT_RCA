@@ -2,6 +2,7 @@
 
 import os
 from argparse import Namespace
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
@@ -16,7 +17,7 @@ from tools.adapters.capture import Capture
 from tools.contract.loader import load_contract
 from tools.core.errors import FirmwareError
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.hardware_registry import load_hardware_registry
+from tools.device_detection.hardware_registry import EnrolledDevice, load_hardware_registry
 from tools.contract.schema import Contract
 from tools.firmware.deploy import (
     DeploymentPlan,
@@ -130,6 +131,23 @@ def doctor(probe: bool = False, approval: Approval = None) -> None:
     raise typer.Exit(fota_doctor.exit_code(checks))
 
 
+def _serials(registry: Mapping[DeviceRole, EnrolledDevice]) -> dict[str, str]:
+    return {role.value: entry.serial_number.hex() for role, entry in registry.items()}
+
+
+@hil_app.command("session")
+def session(approval: Approval = None) -> None:
+    """Print the digest of the bounded session approval; it covers diagnostics, never writes."""
+    out = _renderer("session")
+    content = fota_hil.session_plan(_serials(load_hardware_registry()))
+    digest = fota_hil.digest(content)
+    if approval is None:
+        out.status("INFO", "HIL", f"Approval digest {digest}")
+        raise typer.Exit(EXIT_BLOCKED)
+    fota_hil.authorize(approval, content)
+    out.status("PASS", "HIL", "session covers read-only diagnostics, resets and monitoring")
+
+
 @hil_app.command("identify")
 def identify(role: str, approval: Approval = None) -> None:
     """Read signature, serial number, fuses and lock bits of one board; never writes."""
@@ -142,7 +160,7 @@ def identify(role: str, approval: Approval = None) -> None:
     if approval is None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
-    fota_hil.authorize(approval, content)
+    fota_hil.authorize_session(approval, content, _serials(registry))
     held = commands.check_port_owners(commands.terminal_emit)
     if held:
         out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
@@ -246,7 +264,7 @@ def monitor(
     if approval is None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
-    fota_hil.authorize(approval, content)
+    fota_hil.authorize_session(approval, content, _serials(load_hardware_registry()))
     roles = tuple(ROLE_KEYS.values()) if role is None else (ROLE_KEYS[role],)
     held = commands.check_port_owners(commands.terminal_emit)
     if held:

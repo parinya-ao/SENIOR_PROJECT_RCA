@@ -366,6 +366,23 @@ def authorize(approval: str | None, plan: dict[str, Any]) -> None:
         raise PermissionError(msg)
 
 
+SESSION_SCOPE = ("read-only diagnostics", "target reset", "UPDI monitoring")
+
+
+def session_plan(serials: Mapping[str, str]) -> dict[str, Any]:
+    """Describe the bounded session approval: these boards, diagnostics only, no write, no RF."""
+    return {"serials": dict(serials), "scope": list(SESSION_SCOPE), "writes": [], "rf": False}
+
+
+def authorize_session(
+    approval: str | None, plan: dict[str, Any], serials: Mapping[str, str]
+) -> None:
+    """Accept the session digest for a plan without writes, else require the plan's own digest."""
+    if not plan.get("writes") and approval == digest(session_plan(serials)):
+        return
+    authorize(approval, plan)
+
+
 def _provision(
     emit: Emit,
     args: argparse.Namespace,

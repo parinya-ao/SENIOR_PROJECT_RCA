@@ -10,7 +10,7 @@ from tools.adapters.commands import Emit
 from tools.contract.schema import Contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
-from tools.fota_hil import active_version, authorize
+from tools.fota_hil import active_version, authorize_session
 
 PROGRAMMER_ROLE = {DeviceRole.GATEWAY: "gateway", DeviceRole.TRACKER: "receiver"}
 LABEL = {DeviceRole.GATEWAY: "SENDER", DeviceRole.TRACKER: "RECEIVER"}
@@ -170,7 +170,8 @@ def probe(
     reader: Reader = read_snapshot,
 ) -> list[Check]:
     """Read each enrolled board once after the exact approval digest is presented."""
-    authorize(approval, probe_plan(bench.registry))
+    serials = {role.value: entry.serial_number.hex() for role, entry in bench.registry.items()}
+    authorize_session(approval, probe_plan(bench.registry), serials)
     return read_bench(emit, bench, reader)
 
 
