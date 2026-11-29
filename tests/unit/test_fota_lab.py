@@ -6,10 +6,9 @@ import pytest
 
 from tests.fixtures import hexbuilder
 from tools import fota_backup, fota_lab
-from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.hardware_registry import load_hardware_registry
 from tools.fota_hil import digest
 
+ORIGINAL_SERIAL = "42032240221092150158013400000000"
 IMAGE = {address: 0x5A for address in range(0, 600)}
 
 
@@ -20,8 +19,7 @@ def _hex(tmp_path: Path, memory: dict[int, int]) -> Path:
 
 
 def _root(tmp_path: Path, flash: bytes = b"\xff") -> Path:
-    serial = load_hardware_registry()[DeviceRole.TRACKER].serial_number.hex()
-    folder = tmp_path / "backups" / serial
+    folder = tmp_path / "backups" / ORIGINAL_SERIAL
     folder.mkdir(parents=True)
     for name in fota_backup.MEMORIES:
         (folder / f"{name}.bin").write_bytes(flash if name == "flash" else b"\x00")
@@ -71,3 +69,52 @@ def test_plan_carries_the_hash_of_flash_outside_the_write_range(tmp_path: Path) 
     """The executor's baseline check needs the backed-up Flash outside the pages to be written."""
     plan = fota_lab.lab_plan(_hex(tmp_path, IMAGE), _root(tmp_path))
     assert len(plan["baseline"]["flash_outside"]) == 64
+
+
+def test_plan_targets_original_receiver_and_protects_userrow(tmp_path: Path) -> None:
+    """Temporary image authorizations identify the original board and both protected snapshots."""
+    plan = fota_lab.lab_plan(_hex(tmp_path, IMAGE), _root(tmp_path))
+    assert plan["serial"] == ORIGINAL_SERIAL
+    assert plan["bootsize"] == "0x00"
+    assert "usersig" in plan["baseline"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"SDLAB_DONE f result=0 length=0 drops=1\n",
+        b"SDLAB_DONE f result=9 length=0 drops=0\n",
+        b"SDLAB_DONE f result=0 length=0 drops=0",
+    ],
+)
+def test_sd_command_rejects_incomplete_or_failed_evidence(reply: bytes) -> None:
+    """A stale, incomplete or failed reply cannot authorize a downstream write."""
+    from sys import executable  # noqa: PLC0415
+
+    from tools.adapters.capture import Capture  # noqa: PLC0415
+
+    script = f"import sys; sys.stdin.read(1); sys.stdout.buffer.write(b'[RECEIVER] ' + {reply!r})"
+    capture = Capture(
+        {"receiver": "fake"}, lambda _: None, launcher=lambda *_: [executable, "-c", script]
+    )
+    capture.connect("receiver")
+    try:
+        with pytest.raises(OSError):
+            fota_lab.sd_command(capture, "f")
+    finally:
+        capture.close("receiver")
+
+
+def test_media_approval_is_bound_to_the_live_fat_extent() -> None:
+    """The test file is authorized only within the observed FAT volume."""
+    line = "[RECEIVER] SD_VOLUME start=2048 sectors=100000 capacity=120000"
+    plan = fota_lab.media_plan([line], "image-digest")
+    assert plan["fat_lba"] == [2048, 102048]
+    assert plan["path"] == "0:/SDTEST.BIN"
+    assert (
+        plan["create_new_bytes"] + sum(plan["append_trials"]) + sum(plan["append_matrix"]) == 12544
+    )
+    changed = fota_lab.media_plan([line.replace("100000", "99999")], "image-digest")
+    assert digest(plan) != digest(changed)
+    with pytest.raises(ValueError, match="bounds"):
+        fota_lab.media_plan([line.replace("120000", "100000")], "image-digest")

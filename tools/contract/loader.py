@@ -7,7 +7,16 @@ from pathlib import Path
 from typing import Any
 
 from tools.contract.derivation import derive_role
-from tools.contract.schema import Contract, FuseOffsets, SdLayout, integer, require_keys, section
+from tools.contract.schema import (
+    Contract,
+    FuseOffsets,
+    PeripheralPower,
+    SdLayout,
+    boolean,
+    integer,
+    require_keys,
+    section,
+)
 from tools.core.errors import ContractError
 from tools.core.geometry import FlashGeometry
 
@@ -63,10 +72,26 @@ def load_contract(root: Path) -> Contract:
     application = section(fota, "fota", "application")
     policy = section(fota, "fota", "policy")
     require_keys(policy, "fota.policy", frozenset({"anti_rollback"}))
-    anti_rollback = policy["anti_rollback"]
-    if not isinstance(anti_rollback, bool):
-        msg = "[fota.policy].anti_rollback must be a boolean"
-        raise ContractError(msg)
+    require_keys(
+        constraint,
+        "constraint",
+        frozenset(
+            {
+                "mcu",
+                "flash",
+                "eeprom",
+                "fuses",
+                "roles",
+                "sd",
+                "radio",
+                "peripherals",
+            }
+        ),
+    )
+    peripherals = section(constraint, "constraint", "peripherals")
+    require_keys(peripherals, "peripherals", frozenset({"power"}))
+    power = section(peripherals, "peripherals", "power")
+    require_keys(power, "peripherals.power", frozenset({"lora", "sd", "gnss"}))
     return Contract(
         fingerprint=fingerprint,
         upstream_commit=commit,
@@ -77,9 +102,14 @@ def load_contract(root: Path) -> Contract:
         gateway=derive_role("gateway", section(roles, "roles", "gateway"), geometry, embedded=True),
         fuses=FuseOffsets(**{k: integer(fuses, "fuses", k) for k in sorted(fuses)}),
         sd=SdLayout(integer(sd, "sd", "sector_bytes"), integer(sd, "sd", "raw_partition_type")),
+        power=PeripheralPower(
+            boolean(power, "peripherals.power", "lora"),
+            boolean(power, "peripherals.power", "sd"),
+            boolean(power, "peripherals.power", "gnss"),
+        ),
         led_slow_ms=integer(application, "fota.application", "slow_interval_ms"),
         led_fast_ms=integer(application, "fota.application", "fast_interval_ms"),
-        anti_rollback=anti_rollback,
+        anti_rollback=boolean(policy, "fota.policy", "anti_rollback"),
         raw_config=config,
         raw_constraint=constraint,
     )

@@ -30,6 +30,15 @@ def integer(table: Mapping[str, object], name: str, key: str) -> int:
     return value
 
 
+def boolean(table: Mapping[str, object], name: str, key: str) -> bool:
+    """Return a TOML boolean without coercion."""
+    value = table[key]
+    if not isinstance(value, bool):
+        msg = f"[{name}].{key} must be a boolean"
+        raise ContractError(msg)
+    return value
+
+
 def section(table: Mapping[str, object], name: str, key: str) -> Mapping[str, object]:
     """Return a nested table, rejecting any other type."""
     value = table[key]
@@ -54,6 +63,15 @@ class SdLayout:
 
     sector_bytes: int
     raw_partition_type: int
+
+
+@dataclass(frozen=True)
+class PeripheralPower:
+    """Receiver rail requests from the canonical constraint."""
+
+    lora: bool
+    sd: bool
+    gnss: bool
 
 
 @dataclass(frozen=True)
@@ -111,6 +129,7 @@ class Contract:
     gateway: RoleMemory
     fuses: FuseOffsets
     sd: SdLayout
+    power: PeripheralPower
     led_slow_ms: int
     led_fast_ms: int
     anti_rollback: bool

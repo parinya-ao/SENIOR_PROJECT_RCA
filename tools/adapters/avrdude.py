@@ -35,6 +35,7 @@ class Snapshot:
     eeprom: bytes
     fuses: bytes
     lock: bytes
+    usersig: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -59,11 +60,11 @@ SIZES = {
 }
 
 
-def programmer_args(role: str, baud: int = BAUD) -> list[str]:
+def programmer_args(role: str, baud: int = BAUD, *, port: str | None = None) -> list[str]:
     """Return the page-scoped serialupdi programmer prefix for an enrolled role."""
     return [
         str(AVRDUDE), "-N", "-C", str(AVRDUDE_CONF), "-p", "avr128da28", "-c", "serialupdi",
-        "-P", hardware_ports(ENROLLMENT)[role], "-b", str(baud), "-D",
+        "-P", port if port is not None else hardware_ports(ENROLLMENT)[role], "-b", str(baud), "-D",
     ]  # fmt: skip
 
 
@@ -114,14 +115,16 @@ def _split(data: bytes) -> Snapshot:
     return Snapshot(**parts)
 
 
-def read_memories(emit: Emit, role: str, names: tuple[str, ...], label: str) -> dict[str, bytes]:
+def read_memories(
+    emit: Emit, role: str, names: tuple[str, ...], label: str, *, port: str | None = None
+) -> dict[str, bytes]:
     """Read the named memories of whatever board sits on ``role``'s adapter; never writes."""
     sizes = SIZES | {"usersig": USERSIG_SIZE}
     reads = [item for memory in names for item in ("-U", f"{memory}:r:-:r")]
     expected = sum(sizes[memory] for memory in names)
     result = CommandResult(label, 1, b"", b"")
     for baud in (BAUD, FALLBACK_BAUD):
-        argv = [*programmer_args(role, baud), *reads]
+        argv = [*programmer_args(role, baud, port=port), *reads]
         result = run_command(
             Command(f"{label}-{role}", argv, SNAPSHOT_SECONDS, binary_stdout=True), emit
         )
@@ -138,9 +141,9 @@ def read_memories(emit: Emit, role: str, names: tuple[str, ...], label: str) -> 
     return parts
 
 
-def read_identity(emit: Emit, role: str) -> Identity:
+def read_identity(emit: Emit, role: str, *, port: str | None = None) -> Identity:
     """Read the identity memories of whatever board sits on ``role``'s adapter; never writes."""
-    return Identity(**read_memories(emit, role, IDENTITY_MEMORIES, "identity"))
+    return Identity(**read_memories(emit, role, IDENTITY_MEMORIES, "identity", port=port))
 
 
 def read_snapshot(
@@ -176,7 +179,7 @@ def read_snapshot(
 
 def require_preserved(before: Snapshot, after: Snapshot, first: int, end: int) -> None:
     """Reject any change outside the explicitly approved Flash page range."""
-    for name in ("signature", "sernum", "fuses", "eeprom", "lock"):
+    for name in ("signature", "sernum", "fuses", "eeprom", "lock", "usersig"):
         if getattr(before, name) != getattr(after, name):
             msg = f"unapproved {name} change; stop for recovery inspection"
             raise ValueError(msg)

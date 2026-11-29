@@ -496,8 +496,8 @@ def lab_flash(approval: Approval = None) -> None:
     out = _renderer("lab-flash")
     try:
         plan = fota_lab.lab_plan()
-    except FileNotFoundError as exc:
-        out.status("BLOCK", "LAB", "no stored backup of this board; run hil backup first")
+    except (OSError, ValueError) as exc:
+        out.status("BLOCK", "LAB", f"cannot prepare original Receiver image or backup: {exc}")
         raise typer.Exit(EXIT_BLOCKED) from exc
     fota_hil.note(commands.terminal_emit, "lab-plan", dict(plan))
     if approval is None:
@@ -516,3 +516,55 @@ def lab_flash(approval: Approval = None) -> None:
         out.status("FAIL", "LAB", str(exc))
         raise typer.Exit(1) from exc
     out.status("PASS", "LAB", "lab image written and read back; protected memory unchanged")
+
+
+@hil_app.command("lab-backup")
+def lab_backup() -> None:
+    """Verify the original Receiver and privately back up its memory without board writes."""
+    out = _renderer("lab-backup")
+    if commands.check_port_owners(commands.terminal_emit):
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        target = fota_lab.original_receiver()
+        hashes = fota_lab.backup_original(commands.terminal_emit, target)
+    except (OSError, ValueError) as exc:
+        out.status("BLOCK", "LAB", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    out.status("PASS", "LAB", f"{target.serial_number.hex()} BOOTSIZE=0x00")
+    for name, value in hashes.items():
+        out.status("PASS", "BACKUP", f"{name} sha256 {value}")
+
+
+@hil_app.command("lab-sd")
+def lab_sd(mode: Annotated[str, typer.Argument()] = "probe", approval: Approval = None) -> None:
+    """Run probe, write, missing, power, or reference-pullup on the original Receiver."""
+    out = _renderer("lab-sd", Level.TRACE)
+    write_mode = "write"
+    diagnostics = {"missing": "n", "power": "pLSGO", "reference-pullup": "R"}
+    if mode not in {"probe", write_mode, *diagnostics}:
+        msg = f"unknown SD lab mode: {mode}"
+        raise typer.BadParameter(msg)
+    if commands.check_port_owners(commands.terminal_emit):
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        target = fota_lab.original_receiver()
+        image = fota_lab.verify_installed(commands.terminal_emit, target)
+        capture = Capture({fota_lab.ROLE: target.port_path}, sink_for(out))
+        try:
+            capture.connect(fota_lab.ROLE)
+            if mode in diagnostics:
+                for command in diagnostics[mode]:
+                    fota_lab.sd_command(capture, command)
+                return
+            fota_lab.sd_command(capture, "r")
+            plan = fota_lab.media_plan(fota_lab.sd_command(capture, "f"), image)
+            fota_hil.note(commands.terminal_emit, "lab-media-plan", plan)
+            out.status("INFO", "LAB", f"SD write approval digest {fota_hil.digest(plan)}")
+            if mode == write_mode:
+                length = fota_lab.run_sd_write(capture, approval, plan)
+                out.status("PASS", "LAB", f"{length} bytes verified after reset")
+        finally:
+            capture.close(fota_lab.ROLE)
+    except (OSError, ValueError) as exc:
+        out.status("BLOCK", "LAB", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc

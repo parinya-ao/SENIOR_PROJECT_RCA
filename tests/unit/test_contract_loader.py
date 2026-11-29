@@ -80,3 +80,15 @@ def test_contract_is_stdlib_only() -> None:
         "raise SystemExit(1 if bad else 0)"
     )
     assert subprocess.run([sys.executable, "-I", "-c", code], check=False).returncode == 0  # noqa: S603 -- fixed argv
+
+
+def test_receiver_power_is_rendered_only_for_receiver() -> None:
+    """The Receiver power profile is required and exported into the board header."""
+    from tools.generation.board import render_board  # noqa: PLC0415
+
+    board = render_board(load_contract(ROOT))
+    sender, receiver = board.split("#elif defined(LORA_ROLE_RECEIVER)")
+    assert "kPower" not in sender
+    assert "inline constexpr bool kPowerLoRa = false;" in receiver
+    assert "inline constexpr bool kPowerSd = true;" in receiver
+    assert "inline constexpr bool kPowerGnss = false;" in receiver

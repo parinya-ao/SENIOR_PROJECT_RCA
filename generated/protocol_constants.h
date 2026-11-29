@@ -1,7 +1,7 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/generation
-// Source SHA256: 4acb2dedc73763cf95ac4457e1554397242bd43b896cc697c38998f01431acdb
-// Upstream commit: 8d3507e739396ce78040617144fcceba06a03f1f
+// Source SHA256: 77bfe8d311934e246cb9bbfd9d694da093e6964e299d0b1bb09369525251a3d0
+// Upstream commit: 50566bdf446a10b6be1d964049ed7feda408ef37
 #ifndef FOTA_PROTOCOL_CONSTANTS_H_
 #define FOTA_PROTOCOL_CONSTANTS_H_
 

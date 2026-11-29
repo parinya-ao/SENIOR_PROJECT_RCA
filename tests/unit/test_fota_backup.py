@@ -23,7 +23,7 @@ MEMORY = {
 }
 
 
-def reader(*passes: dict[str, bytes]):
+def reader(*passes: dict[str, bytes]) -> fota_backup.Reader:
     """Return a reader that serves ``passes`` in order."""
     served = iter(passes)
     return lambda _emit, _role, _names, _label: next(served)

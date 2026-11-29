@@ -174,5 +174,5 @@ def test_session_approval_covers_read_only_plans_of_the_enrolled_pair() -> None:
 
 def test_a_plans_own_digest_still_authorizes_it() -> None:
     """A session is an addition to exact-plan approval, not a replacement."""
-    plan = {"writes": []}
+    plan: dict[str, list[object]] = {"writes": []}
     fota_hil.authorize_session(fota_hil.digest(plan), plan, {"gateway": "aa", "receiver": "bb"})

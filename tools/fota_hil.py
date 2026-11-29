@@ -29,7 +29,11 @@ from tools.contract.schema import Contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_events import CapturedLine, parse_fota
 from tools.device_detection.firmware_identity import normalize_ihex_region
-from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
+from tools.device_detection.hardware_registry import (
+    EnrolledDevice,
+    hardware_ports,
+    load_hardware_registry,
+)
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
 from tools.firmware.domain import ValidatedFirmware
@@ -190,14 +194,22 @@ def require_baseline(
             for name in ("eeprom", "fuses", "lock", "sernum", "signature")
         },
     }
+    if snapshot.usersig:
+        observed["usersig"] = hashlib.sha256(snapshot.usersig).hexdigest()
     for name, value in observed.items():
         if value != baseline[name]:
             msg = f"{name} differs from the approved baseline; no write permitted"
             raise ValueError(msg)
 
 
-def program_range(
-    emit: Emit, role: str, row: dict[str, Any], label: str, folder: Path = ARTIFACTS
+def program_range(  # noqa: PLR0913 -- explicit alternate target for the standalone lab
+    emit: Emit,
+    role: str,
+    row: dict[str, Any],
+    label: str,
+    folder: Path = ARTIFACTS,
+    *,
+    target: EnrolledDevice | None = None,
 ) -> None:
     """Program ``role`` page-scoped from the row's HEX; verify readback and preservation."""
     start, end = row["write_range"]
@@ -205,15 +217,35 @@ def program_range(
         msg = f"{role} write span exceeds its approved Flash region"
         raise ValueError(msg)
     path, expected = exact_hex(row, (start, end), folder)
-    fuses = enrolled_fuses(role)
-    before = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-before")
+
+    def snapshot(phase: str) -> Snapshot:
+        if target is None:
+            return read_snapshot(emit, role, expected_fuses=enrolled_fuses(role), label=phase)
+        memories = (*avrdude.SIZES, "usersig")
+        observed = Snapshot(
+            **avrdude.read_memories(emit, role, memories, phase, port=target.port_path)
+        )
+        if (
+            observed.signature != avrdude.SIGNATURE
+            or observed.sernum != target.serial_number
+            or observed.fuses != target.fuses
+            or observed.lock != avrdude.UNLOCKED
+        ):
+            msg = "lab target identity, fuses or lock bits differ from the reviewed device"
+            raise ValueError(msg)
+        return observed
+
+    before = snapshot(f"{label}-before")
     if BASELINE in row:
         require_baseline(before, row[BASELINE], (start, end))
     if before.flash[start:end] == expected:
         return
-    argv = programmer_args(role) + same_target_args(before) + _page_args(path, start, end)
+    port = target.port_path if target is not None else None
+    argv = (
+        programmer_args(role, port=port) + same_target_args(before) + _page_args(path, start, end)
+    )
     _program(emit, f"{label}-program", argv)
-    after = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-after")
+    after = snapshot(f"{label}-after")
     require_preserved(before, after, start, end)
     if after.flash[start:end] != expected:
         msg = f"{role} page readback differs from the verified image"

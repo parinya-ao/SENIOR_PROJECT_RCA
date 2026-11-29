@@ -60,6 +60,12 @@ def render_board(contract: Contract) -> str:
     for name, role in blocks:
         lines.append(f"#elif defined(LORA_ROLE_{name})")
         lines += _role_block(role.board, role.bootsize_fuse, role.codesize_fuse)
+        if role is receiver:
+            power = contract.power
+            lines += ["", "#ifdef __cplusplus"]
+            for pin, enabled in (("LoRa", power.lora), ("Sd", power.sd), ("Gnss", power.gnss)):
+                lines.append(f"inline constexpr bool kPower{pin} = {str(enabled).lower()};")
+            lines.append("#endif")
     lines += ["#endif", "", "#endif  // FOTA_BOARD_CONFIG_H_", ""]
     return "\n".join(lines)
 

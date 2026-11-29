@@ -9,7 +9,6 @@ namespace {
 constexpr uint8_t CMD0 = 0;           /* GO_IDLE_STATE */
 constexpr uint8_t CMD1 = 1;           /* SEND_OP_COND (MMC) */
 constexpr uint8_t CMD8 = 8;           /* SEND_IF_COND */
-constexpr uint8_t CMD12 = 12;         /* STOP_TRANSMISSION */
 constexpr uint8_t CMD16 = 16;         /* SET_BLOCKLEN */
 constexpr uint8_t CMD17 = 17;         /* READ_SINGLE_BLOCK */
 constexpr uint8_t CMD24 = 24;         /* WRITE_BLOCK */
@@ -87,6 +86,9 @@ bool select_card() {
 uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
   cs_deselect();
   if (!select_card()) {
+#ifdef FATFS_SD_LAB_TRACE
+    sd_lab_command(cmd, 0xFF);
+#endif
     return 0xFF;
   }
 
@@ -108,6 +110,9 @@ uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
       break;
     }
   }
+#ifdef FATFS_SD_LAB_TRACE
+  sd_lab_command(cmd, res);
+#endif
   return res;
 }
 
@@ -150,8 +155,8 @@ bool read_data_block(BYTE* buff, UINT count) {
 }
 
 bool configure_card_interface() {
-  pinMode(FATFS_SD_CS_PIN, OUTPUT);
   digitalWrite(FATFS_SD_CS_PIN, HIGH);
+  pinMode(FATFS_SD_CS_PIN, OUTPUT);
 #if FATFS_SD_SPI_SWAP
   /* swap() MUST run before begin(): it starts with `if (initialized) return
    * false;`, and begin() -> init() is what sets that flag. Called the other
@@ -242,7 +247,7 @@ DSTATUS disk_initialize(BYTE pdrv) {
   if (pdrv != 0) {
     return STA_NOINIT;
   }
-  if (!(disk_state & STA_NOINIT)) {
+  if ((disk_state & STA_NODISK) || !(disk_state & STA_NOINIT)) {
     return disk_state;
   }
 
@@ -291,6 +296,11 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
   if (disk_state & STA_NOINIT) {
     return RES_NOTRDY;
   }
+#ifdef FATFS_SD_LAB_TRACE
+  if (!sd_lab_can_write(sector, count)) {
+    return RES_WRPRT;
+  }
+#endif
   if (!(card_type & CT_BLOCK)) {
     sector *= 512;
   }
@@ -384,14 +394,13 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
  * upstream/diskio.h contract -- FatFs has no notion of the card's power rail
  * being switchable, so cutting it safely is the caller's job. */
 void fatfs_sd_release(void) {
-  digitalWrite(FATFS_SD_CS_PIN, HIGH);
-  SPI.end(); /* clears SPIn.CTRLA and returns SCK + MOSI to INPUT */
   pinMode(FATFS_SD_CS_PIN, INPUT);
+  SPI.end(); /* clears SPIn.CTRLA and returns SCK + MOSI to INPUT */
+  fatfs_sd_invalidate(false);
+}
 
-  /* Force the next disk_initialize() to redo CMD0/ACMD41: the card that
-   * comes back after the rail is re-enabled is, as far as the SD protocol is
-   * concerned, a different card in the idle state. */
-  disk_state = STA_NOINIT;
+void fatfs_sd_invalidate(bool removed) {
+  disk_state = STA_NOINIT | (removed ? STA_NODISK : 0);
   card_type = 0;
 }
 
