@@ -30,6 +30,7 @@ from tools.firmware.deploy import (
 )
 from tools.firmware.domain import FirmwareFormat, FirmwareMetadata, ValidatedFirmware
 from tools.firmware.service import contract_mcu, validate
+from tools.fota_backup import take as take_backup
 from tools.fota_gateway import deploy_external
 from tools.fota_monitor import sink_for, watch
 from tools.fota_render import Level, Renderer
@@ -458,11 +459,46 @@ def deploy_command(
     raise typer.Exit(_deploy(out, firmware, plan, approval))
 
 
+@hil_app.command("backup")
+def backup(role: str, approval: Approval = None) -> None:
+    """Read the whole board twice, store it privately and print the SHA-256 of every memory."""
+    out = _renderer("backup")
+    registry = load_hardware_registry()
+    canonical = DeviceRole.from_legacy(ROLE_KEYS[role])
+    if canonical is None:
+        raise typer.BadParameter("role must be sender or receiver")
+    content = {
+        "role": canonical.value,
+        "serial": registry[canonical].serial_number.hex(),
+        "operations": ["UPDI entry and reset", "two full reads of every memory", "host files only"],
+        "writes": [],
+    }
+    if approval is None:
+        out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    fota_hil.authorize_session(approval, content, _serials(registry))
+    held = commands.check_port_owners(commands.terminal_emit)
+    if held:
+        out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        hashes = take_backup(commands.terminal_emit, ROLE_KEYS[role], registry[canonical])
+    except (OSError, ValueError) as exc:
+        out.status("FAIL", "BACKUP", str(exc))
+        raise typer.Exit(1) from exc
+    for name, value in hashes.items():
+        out.status("PASS", "BACKUP", f"{name} sha256 {value}")
+
+
 @hil_app.command("lab-flash")
 def lab_flash(approval: Approval = None) -> None:
     """Write the lab SD probe image to the Receiver after approval."""
     out = _renderer("lab-flash")
-    plan = fota_lab.lab_plan()
+    try:
+        plan = fota_lab.lab_plan()
+    except FileNotFoundError as exc:
+        out.status("BLOCK", "LAB", "no stored backup of this board; run hil backup first")
+        raise typer.Exit(EXIT_BLOCKED) from exc
     fota_hil.note(commands.terminal_emit, "lab-plan", dict(plan))
     if approval is None:
         out.status("INFO", "LAB", f"Approval digest {fota_hil.digest(dict(plan))}")

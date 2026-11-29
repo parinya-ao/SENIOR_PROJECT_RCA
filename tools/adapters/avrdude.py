@@ -19,6 +19,7 @@ FUSE_SIZE = 16
 SERNUM_SIZE = 16
 SIGNATURE_SIZE = 3
 LOCK_SIZE = 4
+USERSIG_SIZE = 32
 SIGNATURE = bytes.fromhex("1e970a")
 UNLOCKED = bytes.fromhex("5cc5c55c")
 MISMATCH_MARKER = "verification mismatch"
@@ -113,25 +114,33 @@ def _split(data: bytes) -> Snapshot:
     return Snapshot(**parts)
 
 
-def read_identity(emit: Emit, role: str) -> Identity:
-    """Read the identity memories of whatever board sits on ``role``'s adapter; never writes."""
-    reads = [item for memory in IDENTITY_MEMORIES for item in ("-U", f"{memory}:r:-:r")]
-    expected = sum(SIZES[memory] for memory in IDENTITY_MEMORIES)
-    result = CommandResult("identity", 1, b"", b"")
+def read_memories(emit: Emit, role: str, names: tuple[str, ...], label: str) -> dict[str, bytes]:
+    """Read the named memories of whatever board sits on ``role``'s adapter; never writes."""
+    sizes = SIZES | {"usersig": USERSIG_SIZE}
+    reads = [item for memory in names for item in ("-U", f"{memory}:r:-:r")]
+    expected = sum(sizes[memory] for memory in names)
+    result = CommandResult(label, 1, b"", b"")
     for baud in (BAUD, FALLBACK_BAUD):
         argv = [*programmer_args(role, baud), *reads]
-        result = run_command(Command(f"identity-{role}", argv, 30.0, binary_stdout=True), emit)
+        result = run_command(
+            Command(f"{label}-{role}", argv, SNAPSHOT_SECONDS, binary_stdout=True), emit
+        )
         if not failed(result) and len(result.stdout) == expected:
             break
     if failed(result) or len(result.stdout) != expected:
-        msg = "identity read failed"
+        msg = f"{label} read failed"
         raise ValueError(msg)
     parts: dict[str, bytes] = {}
     offset = 0
-    for memory in IDENTITY_MEMORIES:
-        parts[memory] = result.stdout[offset : offset + SIZES[memory]]
-        offset += SIZES[memory]
-    return Identity(**parts)
+    for memory in names:
+        parts[memory] = result.stdout[offset : offset + sizes[memory]]
+        offset += sizes[memory]
+    return parts
+
+
+def read_identity(emit: Emit, role: str) -> Identity:
+    """Read the identity memories of whatever board sits on ``role``'s adapter; never writes."""
+    return Identity(**read_memories(emit, role, IDENTITY_MEMORIES, "identity"))
 
 
 def read_snapshot(

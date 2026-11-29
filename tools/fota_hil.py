@@ -178,6 +178,14 @@ def _program(emit: Emit, name: str, argv: list[str], stdin: bytes | None = None)
         raise OSError(msg)
 
 
+def require_baseline(snapshot: Snapshot, baseline: Mapping[str, str]) -> None:
+    """Halt unless the board equals the backed-up state the write plan was bound to."""
+    for name in ("flash", "eeprom", "fuses", "lock", "sernum", "signature"):
+        if hashlib.sha256(getattr(snapshot, name)).hexdigest() != baseline[name]:
+            msg = f"{name} differs from the approved baseline; no write permitted"
+            raise ValueError(msg)
+
+
 def program_range(
     emit: Emit, role: str, row: dict[str, Any], label: str, folder: Path = ARTIFACTS
 ) -> None:
@@ -189,6 +197,8 @@ def program_range(
     path, expected = exact_hex(row, (start, end), folder)
     fuses = enrolled_fuses(role)
     before = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-before")
+    if BASELINE in row:
+        require_baseline(before, row[BASELINE])
     if before.flash[start:end] == expected:
         return
     argv = programmer_args(role) + same_target_args(before) + _page_args(path, start, end)
@@ -366,6 +376,7 @@ def authorize(approval: str | None, plan: dict[str, Any]) -> None:
         raise PermissionError(msg)
 
 
+BASELINE = "baseline"
 SESSION_SCOPE = ("read-only diagnostics", "target reset", "UPDI monitoring")
 
 
