@@ -11,7 +11,7 @@ from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import load_hardware_registry
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.fota_backup import BACKUP_ROOT, baseline
-from tools.fota_hil import BASELINE, authorize, digest, program_range
+from tools.fota_hil import BASELINE, OUTSIDE, authorize, digest, program_range
 
 LAB_HEX = ROOT / "lab/sd_lab/.pio/build/sd_lab/firmware.hex"
 ROLE = "receiver"
@@ -40,6 +40,8 @@ def lab_plan(path: Path = LAB_HEX, root: Path = BACKUP_ROOT) -> Mapping[str, Any
         path, contract.geometry.page_bytes, contract.geometry.flash_bytes, baseline(root, serial)
     )
     first, end = row["write_range"]
+    backed_up = (root / serial / "flash.bin").read_bytes()
+    row[BASELINE][OUTSIDE] = hashlib.sha256(backed_up[:first] + backed_up[end:]).hexdigest()
     return {
         "role": ROLE,
         "serial": serial,

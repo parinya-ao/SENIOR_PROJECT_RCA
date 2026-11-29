@@ -65,3 +65,9 @@ def test_plan_is_blocked_without_a_backup(tmp_path: Path) -> None:
     """No stored backup, no plan."""
     with pytest.raises(FileNotFoundError):
         fota_lab.lab_plan(_hex(tmp_path, IMAGE), tmp_path / "none")
+
+
+def test_plan_carries_the_hash_of_flash_outside_the_write_range(tmp_path: Path) -> None:
+    """The executor's baseline check needs the backed-up Flash outside the pages to be written."""
+    plan = fota_lab.lab_plan(_hex(tmp_path, IMAGE), _root(tmp_path))
+    assert len(plan["baseline"]["flash_outside"]) == 64
