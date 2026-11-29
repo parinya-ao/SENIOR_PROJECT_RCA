@@ -22,6 +22,17 @@ def test_independent_led_edges_capture_idle_tolerance_and_update_jitter(tmp_path
     assert got["update"]["max_deviation_ms"] == 30
 
 
+_MANIFEST = {
+    "applications": {},
+    "senders": {
+        "2": {
+            "write_range": [0, 512],
+            "files": {"hex": {"sha256": "0" * 64}},
+        }
+    },
+}
+
+
 def test_dry_run_prints_plan_and_blocks_on_missing_pair_without_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -29,7 +40,7 @@ def test_dry_run_prints_plan_and_blocks_on_missing_pair_without_probe(
     monkeypatch.setattr(
         fota_hil,
         "verified_artifacts",
-        lambda: ({"applications": {}, "senders": {"2": {}}}, "test-manifest"),
+        lambda: (_MANIFEST, "test-manifest"),
     )
     monkeypatch.setattr(fota_hil, "hardware_ports", lambda: {"gateway": str(tmp_path / "missing")})
     monkeypatch.chdir(tmp_path)

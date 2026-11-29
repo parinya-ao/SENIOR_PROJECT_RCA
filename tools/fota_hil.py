@@ -9,7 +9,7 @@ import stat
 import struct
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -301,7 +301,8 @@ def _write_sd(
             raise ValueError(msg)
 
 
-def _approve(approval: str | None, plan: dict[str, Any]) -> None:
+def authorize(approval: str | None, plan: dict[str, Any]) -> None:
+    """Require the approval digest of exactly this plan."""
     if approval != digest(plan):
         msg = "authorization digest does not match the current exact write plan"
         raise PermissionError(msg)
@@ -358,7 +359,7 @@ def _provision(
     if args.mode == PREPARE_PROVISION:
         emit("hil", "stdout", f"Approval digest {digest(plan)}")
         return
-    _approve(args.approval, plan)
+    authorize(args.approval, plan)
     _write_sd(sd_device, config, rows, desired)
     argv = programmer_args("receiver") + same_target_args(before)
     for path, data, (start, end) in (
@@ -379,23 +380,52 @@ def _provision(
     emit("hil", "stdout", "PASS provisioning verified by readback")
 
 
-def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
-    registry = load_hardware_registry()
+@dataclass(frozen=True)
+class RunRequest:
+    """The scenario selection an approval covers."""
+
+    scenario_ids: tuple[str, ...]
+    repeat: int = 1
+    seed: int = 0
+
+
+def build_plan(
+    manifest: dict[str, Any],
+    manifest_hash: str,
+    serials: dict[str, str],
+    request: RunRequest,
+) -> dict[str, Any]:
+    """Describe every device, image, write, reset and RF action an approval covers."""
+    senders = sorted(manifest["senders"].items(), key=lambda item: int(item[0]))
     return {
         "manifest_sha256": manifest_hash,
-        "serials": {role.value: item.serial_number.hex() for role, item in registry.items()},
+        "serials": serials,
+        "scenarios": list(request.scenario_ids),
+        "repeat": request.repeat,
+        "seed": request.seed,
         "rf_mhz": 915,
-        "authorized_resets": "one initial Tracker reset and one per completed campaign",
-        "campaigns": [
+        "writes": [
             {
-                "from": target - 1,
-                "to": target,
-                "gateway": manifest["senders"].get(str(target)),
-                "tracker": manifest["applications"].get(str(target)),
+                "role": "gateway",
+                "version": int(version),
+                "start": row["write_range"][0],
+                "end": row["write_range"][1],
+                "sha256": row["files"]["hex"]["sha256"],
             }
-            for target in campaign(manifest)
+            for version, row in senders
+        ],
+        "resets": ["receiver: one authorized UPDI reset per boot observation"],
+        "rf_operations": [
+            f"gateway FOTA trigger installing version {version}" for version, _ in senders
         ],
     }
+
+
+def _hil_plan(manifest: dict[str, Any], manifest_hash: str) -> dict[str, Any]:
+    serials = {
+        role.value: item.serial_number.hex() for role, item in load_hardware_registry().items()
+    }
+    return build_plan(manifest, manifest_hash, serials, RunRequest(("E2E-01",)))
 
 
 def _check_tracker(
@@ -518,7 +548,7 @@ def _run(
     manifest_hash: str,
     config: dict[str, Any],
 ) -> None:
-    _approve(args.approval, _hil_plan(manifest, manifest_hash))
+    authorize(args.approval, _hil_plan(manifest, manifest_hash))
     apps = manifest["applications"]
     gateways = manifest["senders"]
     if any(str(target) not in apps or str(target) not in gateways for target in campaign(manifest)):

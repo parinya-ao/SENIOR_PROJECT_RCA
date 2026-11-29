@@ -45,6 +45,14 @@ path = "tools.fota_oracle"
 depends_on = ["tools.device_detection"]
 
 [[modules]]
+path = "tools.fota_scenarios"
+depends_on = []
+
+[[modules]]
+path = "tools.fota_render"
+depends_on = ["tools.device_detection"]
+
+[[modules]]
 path = "tools.fota_hil"
 depends_on = [
     "tools.adapters", "tools.device_detection", "tools.firmware", "tools.generation",
