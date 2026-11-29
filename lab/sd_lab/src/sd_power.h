@@ -27,7 +27,7 @@ Bus Start(Pins& pins, Power power) {
   }
 
   pins.IdleBus();
-  pins.WaitMs(50U);
+  pins.WaitMs(1000U);
   return Bus::kReady;
 }
 

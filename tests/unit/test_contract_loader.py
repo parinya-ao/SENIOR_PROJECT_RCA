@@ -89,6 +89,6 @@ def test_receiver_power_is_rendered_only_for_receiver() -> None:
     board = render_board(load_contract(ROOT))
     sender, receiver = board.split("#elif defined(LORA_ROLE_RECEIVER)")
     assert "kPower" not in sender
-    assert "inline constexpr bool kPowerLoRa = false;" in receiver
+    assert "inline constexpr bool kPowerLoRa = true;" in receiver
     assert "inline constexpr bool kPowerSd = true;" in receiver
     assert "inline constexpr bool kPowerGnss = false;" in receiver

@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "SdModel.h"
+
 constexpr uint8_t MSBFIRST = 1;
 constexpr uint8_t SPI_MODE0 = 0;
 constexpr uint8_t SPI1_SWAP_DEFAULT = 0;
@@ -16,8 +18,8 @@ inline struct FakeSpi {
   bool swap(uint8_t) { return true; }
   void beginTransaction(const SPISettings&) {}
   void endTransaction() {}
-  uint8_t transfer(uint8_t) {
+  uint8_t transfer(uint8_t value) {
     ++bytes;
-    return 0xFF;
+    return sd_model.Transfer(value);
   }
 } SPI;

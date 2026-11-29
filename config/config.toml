@@ -1,7 +1,7 @@
 # GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/config.toml
 # Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
-# Source SHA256 (config.toml+constraint.toml): 77bfe8d311934e246cb9bbfd9d694da093e6964e299d0b1bb09369525251a3d0
-# Upstream commit: 50566bdf446a10b6be1d964049ed7feda408ef37
+# Source SHA256 (config.toml+constraint.toml): 2aec7870b0218b6e4eba8b8c28a1575db73676c2067813a2e0880e56c30dc874
+# Upstream commit: 04ea21ec7ee55ade50ad20257064381b2a8f1763
 [protocol]
 # Version encoded in HEADER packets and accepted by the schema validators.
 version = 1

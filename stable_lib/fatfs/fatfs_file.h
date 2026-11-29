@@ -4,9 +4,8 @@
 
 namespace iw::fatfs {
 
-inline bool IsPresent() {
-  return (disk_status(0) & (STA_NOINIT | STA_NODISK)) == 0;
-}
+inline bool IsReady() { return (disk_status(0) & STA_NOINIT) == 0; }
+inline bool IsPresent() { return (disk_status(0) & STA_NODISK) == 0; }
 
 inline FRESULT Mount(FATFS& fs) { return f_mount(&fs, "0:", 1); }
 inline FRESULT Unmount() { return f_mount(nullptr, "0:", 0); }

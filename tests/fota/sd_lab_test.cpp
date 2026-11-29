@@ -25,7 +25,7 @@ struct Pins {
     Record('u');
   }
   void WaitMs(unsigned ms) {
-    assert(ms == 50U);
+    assert(ms == 1000U);
     Record('m');
   }
   void IdleBus() { Record('H'); }
@@ -53,14 +53,14 @@ void FileContract() {
   FIL file{};
   const BYTE bytes[]{1, 2};
   UINT actual = 0;
-  assert(!ff::IsPresent());
+  assert(!ff::IsReady());
   assert(ff::Mount(fs) == FR_OK);
   assert(ff::Write(file, bytes, sizeof(bytes), actual) == FR_OK);
   assert(actual == 1);
   fail_sync = true;
   assert(ff::Sync(file) == FR_DISK_ERR);
   assert(ff::Unmount() == FR_OK);
-  assert(!ff::IsPresent());
+  assert(!ff::IsReady());
 }
 
 void Removal() {
@@ -70,7 +70,7 @@ void Removal() {
   BYTE data = 0;
   assert(disk_read(0, &data, 0, 1) == RES_NOTRDY);
   assert(SPI.bytes == 0);
-  assert(!ff::IsPresent());
+  assert(!ff::IsReady());
   fatfs_sd_release();
   assert(disk_status(0) == STA_NOINIT);
   assert(disk_initialize(0) == STA_NOINIT);

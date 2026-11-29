@@ -49,9 +49,7 @@ FATFS filesystem;
 FIL file;
 BYTE sector[512];
 
-struct Partition {
-  LBA_t start, count;
-};
+using sd_lab::Partition;
 Partition approved{}, writable{};
 uint32_t capacity;
 uint32_t expected_length;
@@ -220,7 +218,7 @@ int Reference(char phase) {
 }
 
 #ifdef SD_LAB_DIRECT
-bool IsPresent() { return (disk_status(0) & (STA_NOINIT | STA_NODISK)) == 0; }
+bool IsReady() { return (disk_status(0) & STA_NOINIT) == 0; }
 #define SD_MOUNT() f_mount(&filesystem, "0:", 1)
 #define SD_UNMOUNT() f_mount(nullptr, "0:", 0)
 #define SD_OPEN(mode) f_open(&file, kPath, mode)
@@ -230,7 +228,7 @@ bool IsPresent() { return (disk_status(0) & (STA_NOINIT | STA_NODISK)) == 0; }
 #define SD_SYNC() f_sync(&file)
 #define SD_CLOSE() f_close(&file)
 #else
-using iw::fatfs::IsPresent;
+using iw::fatfs::IsReady;
 #define SD_MOUNT() iw::fatfs::Mount(filesystem)
 #define SD_UNMOUNT() iw::fatfs::Unmount()
 #define SD_OPEN(mode) iw::fatfs::Open(file, kPath, mode)
@@ -245,43 +243,10 @@ bool SamePartition(Partition left, Partition right) {
   return left.start == right.start && left.count == right.count;
 }
 
-bool FatPartitionType(BYTE type) {
-  return type == 0x01U || type == 0x04U || type == 0x06U || type == 0x0BU ||
-         type == 0x0CU || type == 0x0EU;
-}
-
 bool MountedPartition(Partition& volume) {
-  if (filesystem.volbase == 0U || disk_read(0, sector, 0, 1) != RES_OK ||
-      sector[510] != 0x55U || sector[511] != 0xAAU)
-    return false;
-
-  Partition parts[4]{};
-  for (uint8_t index = 0; index < 4; ++index) {
-    const BYTE* entry = sector + 446U + index * 16U;
-    const auto start = LoadLittleEndian32(entry + 8U);
-    const auto count = LoadLittleEndian32(entry + 12U);
-    if (entry[4] == 0U && start == 0U && count == 0U) continue;
-    if (entry[4] == 0U || start == 0U || count == 0U || start >= capacity ||
-        count > capacity - start)
-      return false;
-    for (uint8_t prior = 0; prior < index; ++prior) {
-      const Partition part = parts[prior];
-      if (part.count != 0U && start < part.start + part.count &&
-          part.start < start + count)
-        return false;
-    }
-    parts[index] = {start, count};
-    if (start == filesystem.volbase && FatPartitionType(entry[4])) {
-      volume = parts[index];
-    }
-  }
-  if (volume.count == 0U || disk_read(0, sector, volume.start, 1) != RES_OK)
-    return false;
-  const uint16_t small = LoadLittleEndian16(sector + 19U);
-  const uint32_t total = small != 0U ? small : LoadLittleEndian32(sector + 32U);
-  if (total == 0U || total > volume.count) return false;
-  volume.count = total;
-  return true;
+  return sd_lab::MountedPartition(
+      [](LBA_t lba, BYTE* data) { return disk_read(0, data, lba, 1) == RES_OK; },
+      sector, capacity, filesystem.volbase, volume);
 }
 
 void ReportTransfer(char op, UINT requested, UINT actual, FRESULT result,
@@ -348,7 +313,7 @@ int Mount(char phase, Partition& volume) {
   const FRESULT mounted = SD_MOUNT();
   const uint32_t elapsed = micros() - start;
   snprintf(line, sizeof line, "SD_MOUNT fr=%u present=%u us=%lu",
-           static_cast<unsigned>(mounted), IsPresent() ? 1U : 0U,
+           static_cast<unsigned>(mounted), IsReady() ? 1U : 0U,
            static_cast<unsigned long>(elapsed));
   Emit(line);
   if (phase == 'f' || phase == 'n' || mounted != FR_OK) ReportTrace(phase);
@@ -364,10 +329,10 @@ int FatFs(char phase) {
   int result = Mount(phase, volume);
   if (phase == 'n') {
     reference_ok = selected = false;
-    const bool missing = result == FR_NOT_READY && !IsPresent() &&
+    const bool missing = result == FR_NOT_READY && !IsReady() &&
                          trace.attempts == 1U && trace.first == 0xFFU;
     fatfs_sd_invalidate(true);
-    return sd_lab::FirstFailure(missing && !IsPresent() ? FR_OK : kSequence,
+    return sd_lab::FirstFailure(missing && !IsReady() ? FR_OK : kSequence,
                                 SD_UNMOUNT());
   }
   if (result == FR_OK && phase == 'f') {
@@ -456,9 +421,7 @@ void sd_lab_command(uint8_t command, uint8_t response) {
 }
 
 bool sd_lab_can_write(LBA_t start, UINT count) {
-  return writable.count != 0U && start >= writable.start &&
-         start - writable.start < writable.count &&
-         count <= writable.count - (start - writable.start);
+  return sd_lab::Contains(writable, start, count);
 }
 
 static_assert(F_CPU == 4000000UL);
