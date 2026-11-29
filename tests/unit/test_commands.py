@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tools.adapters import commands
 from tools.adapters.commands import Command, CommandResult
 
@@ -104,3 +106,15 @@ def test_environment_is_passed_to_the_child() -> None:
     source = "import os; print(os.environ['HIL_PROBE'])"
     result = commands.run_command(_python("env", source, env={"HIL_PROBE": "seen"}), emit)
     assert result.stdout == b"seen\n"
+
+
+def test_terminal_emit_hides_secret_fields_and_keeps_digests(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Printed subprocess lines mask key fields only."""
+    secret = "b2" * 32
+    commands.terminal_emit("avrdude", "stderr", f"key={secret}")
+    commands.terminal_emit("hil", "stdout", f"Approval digest {secret}")
+    printed = capsys.readouterr().out
+    assert f"key={secret}" not in printed
+    assert f"Approval digest {secret}" in printed

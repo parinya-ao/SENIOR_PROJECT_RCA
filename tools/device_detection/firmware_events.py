@@ -12,6 +12,11 @@ from tools.device_detection.evidence import DeviceRole
 MODEL_HEADER = Path(__file__).resolve().parents[2] / "src/shared/fota/model.h"
 _ACTION_BLOCK = re.compile(r"enum class ActionKind[^{]*\{(?P<body>[^}]*)\}")
 _ACTION_NAME = re.compile(r"\b(k[A-Za-z0-9]+)\b")
+_SENSITIVE = re.compile(
+    r"(?i)(?P<name>\b[\w.-]*(?:key|secret|token|passw(?:or)?d|hmac|usersig|userrow)[\w.-]*)"
+    r"(?P<sep>[\"']?\s*[:=]\s*[\"']?)(?P<value>[^\s\"',}]+)"
+)
+_PUBLIC_SUFFIXES = ("_version", "_id", "_bytes", "_size", "_len", "_offset")
 _FOTA_LINE = re.compile(r"\[(?P<tag>GATEWAY|RECEIVER)\] (?P<name>FOTA_[A-Z_]+)(?: (?P<arg>\S.*))?")
 _ACTION_LINE = re.compile(r"\[(?P<tag>[SR])\] (?P<kind>[0-9A-F]{2}) (?P<ticket>[0-9A-F]{4})")
 _SESSION = re.compile(r"[0-9A-F]{8}")
@@ -19,6 +24,17 @@ _BUILD = re.compile(r"[0-9A-Fa-f]{64}")
 _POLL = re.compile(r"([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{4})")
 _LINE = re.compile(r"\[(?P<role>[A-Z]+)\]\s+(?P<name>[A-Z_]+)(?:\s+(?P<fields>.*))?")
 _FIELD = re.compile(r"(?:^|\s)([A-Z][A-Z0-9_]*)=(\S*)")
+
+
+def _hide(match: re.Match[str]) -> str:
+    if match["name"].lower().endswith(_PUBLIC_SUFFIXES):
+        return match[0]
+    return f"{match['name']}{match['sep']}<redacted>"
+
+
+def redact(text: str) -> str:
+    """Hide the value of key, secret, token, password and HMAC fields; keep public values."""
+    return _SENSITIVE.sub(_hide, text)
 
 
 class FirmwareEventName(StrEnum):

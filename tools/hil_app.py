@@ -30,13 +30,21 @@ ROLE_KEYS = {"sender": "gateway", "receiver": "receiver"}
 Approval = Annotated[str | None, typer.Option("--approval", help="Approved plan digest.")]
 Suite = Annotated[str | None, typer.Option("--suite", help="smoke|e2e|rf|recovery|security|all")]
 Case = Annotated[str | None, typer.Option("--case", help="One named scenario case.")]
-Verbosity = Annotated[Level, typer.Option("--verbosity", help="INFO, DEBUG or TRACE.")]
+Verbosity = Annotated[str, typer.Option("--verbosity", help="INFO, DEBUG or TRACE.")]
 
 hil_app = typer.Typer(no_args_is_help=True, help="FOTA hardware-in-the-loop (needs approval).")
 
 
 def _renderer(scenario: str, level: Level = Level.INFO) -> Renderer:
     return Renderer(Console(highlight=False, soft_wrap=True), level, scenario)
+
+
+def _level(name: str) -> Level:
+    try:
+        return Level[name.upper()]
+    except KeyError as exc:
+        msg = f"verbosity must be one of {', '.join(level.name for level in Level)}"
+        raise typer.BadParameter(msg) from exc
 
 
 def _accessible(path: str) -> bool:
@@ -165,11 +173,11 @@ def monitor(
     seconds: Annotated[
         float | None, typer.Option("--seconds", help="Stop after this long.")
     ] = None,
-    verbosity: Verbosity = Level.DEBUG,
+    verbosity: Verbosity = "DEBUG",
     approval: Approval = None,
 ) -> None:
     """Stream both boards live; Ctrl+C stops with exit 130."""
-    out = _renderer("monitor", verbosity)
+    out = _renderer("monitor", _level(verbosity))
     content = monitor_plan()
     if approval is None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")

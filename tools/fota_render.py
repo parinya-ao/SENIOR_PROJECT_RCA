@@ -9,7 +9,7 @@ from statistics import quantiles
 from rich.console import Console
 
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.firmware_events import CapturedLine, FotaEvent, FotaName
+from tools.device_detection.firmware_events import CapturedLine, FotaEvent, FotaName, redact
 
 NANOSECONDS = 1_000_000_000
 LATENCY_WINDOW = 4096
@@ -77,7 +77,7 @@ class Renderer:
 
     def _print(self, level: str, component: str, message: str) -> None:
         elapsed = (self.clock() - self.started) / NANOSECONDS
-        text = f"[{elapsed:06.3f}s] {level:<5} {component:<8} {message}".rstrip()
+        text = f"[{elapsed:06.3f}s] {level:<5} {component:<8} {redact(message)}".rstrip()
         self.console.print(text, markup=False, highlight=False, soft_wrap=True)
 
     def status(self, level: str, component: str, message: str) -> None:
@@ -96,6 +96,7 @@ class Renderer:
 
     def raw(self, line: CapturedLine) -> None:
         """Print a line that is not a firmware event, at TRACE only."""
+        self.latencies.append(self.clock() - line.received_ns)
         if self.verbosity < Level.TRACE:
             return
         self._print("TRACE", ROLE_LABEL[line.role], f"{line.stream.value}: {line.text}")

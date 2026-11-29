@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from tools.device_detection.firmware_events import redact
 from tools.device_detection.hardware_registry import hardware_ports
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +49,7 @@ class CommandResult:
 
 def terminal_emit(source: str, stream: str, line: str) -> None:
     """Print one labeled line immediately."""
-    print(f"[{source}:{stream}] {line}", flush=True)
+    print(f"[{source}:{stream}] {redact(line)}", flush=True)
 
 
 def enrolled_ports() -> Mapping[str, str]:

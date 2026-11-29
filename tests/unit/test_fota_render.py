@@ -100,3 +100,23 @@ def test_p95_latency_is_measured_from_receive_to_display() -> None:
         clock.now = 1000 * SECOND + delay
         out.event(arrived)
     assert out.p95_latency_ns() == 95
+
+
+def test_raw_lines_redact_secret_fields_but_keep_public_hex() -> None:
+    """A device echoing a key field is masked; build identifiers are not."""
+    out, buffer, _ = renderer(Level.TRACE)
+    secret = "a1" * 32
+    out.raw(CapturedLine(DeviceRole.TRACKER, 1, 1, 0, StreamKind.STDOUT, f"key={secret}"))
+    out.raw(CapturedLine(DeviceRole.TRACKER, 1, 2, 0, StreamKind.STDOUT, f"BUILD_ID={secret}"))
+    text = buffer.getvalue()
+    assert f"key={secret}" not in text
+    assert "key=<redacted>" in text
+    assert f"BUILD_ID={secret}" in text
+
+
+def test_raw_lines_count_toward_latency_even_when_hidden() -> None:
+    """Latency is measured for every received line, shown or not."""
+    out, _, clock = renderer(Level.INFO)
+    clock.now = 50
+    out.raw(CapturedLine(DeviceRole.TRACKER, 1, 1, 0, StreamKind.STDOUT, "x"))
+    assert out.p95_latency_ns() == 50
