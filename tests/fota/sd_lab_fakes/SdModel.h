@@ -26,6 +26,8 @@ struct SdModel {
   uint32_t acmd41_busy = 0;
   bool ocr_override = false;
   uint32_t ocr = 0;
+  bool low_until_cmd0 = false;  // DO is held low until the first command frame
+  bool cmd0_release_glitch = false;  // DO release shows up as 0x3F before R1
   bool no_token = false;
   uint8_t bad_token = 0;
   uint8_t write_resp = 0x05;
@@ -126,6 +128,7 @@ struct SdModel {
       if (popped_++ == block_end_) ++blocks_completed;
       return value;
     }
+    if (low_until_cmd0 && frame_count == 0U) return 0x00;
     if (busy_ != 0U) {
       if (busy_ != kForever) --busy_;
       return 0x00;
@@ -136,6 +139,7 @@ struct SdModel {
   bool R1(uint8_t cmd, uint8_t natural) {
     if (((silent >> cmd) & 1U) != 0U) return false;
     for (uint8_t i = 0; i < ncr; ++i) Push(0xFF);
+    if (cmd == 0U && cmd0_release_glitch) Push(0x3F);
     Push(force_r1[cmd] >= 0 ? static_cast<uint8_t>(force_r1[cmd]) : natural);
     return true;
   }

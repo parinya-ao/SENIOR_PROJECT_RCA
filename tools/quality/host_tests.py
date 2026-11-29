@@ -39,7 +39,7 @@ RECEIVER = "src/receiver/app/fota_receiver.cpp"
 BOOT = "src/receiver/bootloader/fota_boot.cpp"
 # Test name -> extra sources besides tests/fota/<name>_test.cpp, the shared FOTA core and libs.
 EXTRA: dict[str, list[str]] = {
-    "config": [], "partition": ["stable_lib/core/byte_codec.cpp"], "led": [],
+    "config": [], "partition": ["stable_lib/core/byte_codec.cpp"], "led": [], "sd_roundtrip": [],
     "model": ["src/shared/fota/model.cpp"],
     "policy": [], "debug": ["src/shared/debug/debug.cpp"], "packet": [], "authentication": [],
     "control": [], "journal": ["src/shared/fota/journal.cpp", "tests/fota/fake_eeprom.cpp"],
@@ -50,9 +50,9 @@ EXTRA: dict[str, list[str]] = {
             "src/shared/fota/slot_record.cpp", SENDER, "src/sender/sender_store.cpp",
             RECEIVER, BOOT],
 }  # fmt: skip
-NO_CORE = frozenset({"config", "partition", "led", "model", "policy", "debug"})
+NO_CORE = frozenset({"config", "partition", "led", "sd_roundtrip", "model", "policy", "debug"})
 ALL = tuple(EXTRA)
-NEGATIVE = tuple(name for name in ALL if name not in ("config", "led"))
+NEGATIVE = tuple(name for name in ALL if name not in ("config", "led", "sd_roundtrip"))
 DEVICE_KEY = bytes.fromhex("37a7a0fbf7f11bc1ef0362c9c7b0b7a06e87c2b9b664d3fdb6a3b3a1e72db64b")
 EXPECTED_VERSION = 2
 ARTIFACT_TEST = "e2e"

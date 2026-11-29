@@ -10,9 +10,12 @@
 
 #include "board_config.h"
 #include "protocol_constants.h"
+#include "receiver/app/sd_file_io.h"
+#include "receiver/app/sd_roundtrip.h"
 #include "sd_file_check.h"
 #include "sd_power.h"
 #include "shared/debug/debug.h"
+#include "shared/rail_ramp.h"
 
 namespace {
 
@@ -30,6 +33,12 @@ constexpr int kTransport = 0x84;
 constexpr uint32_t kStreamWaitMs = 45000UL;
 constexpr UINT kOutputBytes = 48U;
 constexpr uint16_t kChargeMs = 200U;
+static_assert(LORA_PIN_ENABLE == PIN_PA7 && LORA_PIN_SD_ENABLE == PIN_PD6,
+              "rail enables are PA7 and PD6");
+#define LORA_PORT_ENABLE PORTA
+#define LORA_MASK_ENABLE PIN7_bm
+#define LORA_PORT_SD_ENABLE PORTD
+#define LORA_MASK_SD_ENABLE PIN6_bm
 
 struct Registers {
   uint8_t adir, aout, cdir, cout, ddir, dout, miso, detect, mux, ctla, ctlb;
@@ -129,12 +138,20 @@ struct Pins {
     pinMode(LORA_PIN_GPS_ENABLE, OUTPUT);
   }
   void LoRa(bool on) {
-    digitalWrite(LORA_PIN_ENABLE, on ? LOW : HIGH);
+    if (on) {
+      fota::RampRailOn(LORA_PORT_ENABLE, LORA_MASK_ENABLE);
+      return;
+    }
+    digitalWrite(LORA_PIN_ENABLE, HIGH);
     pinMode(LORA_PIN_ENABLE, OUTPUT);
   }
   void Sd(bool on) {
-    digitalWrite(LORA_PIN_SD_ENABLE, on ? LOW : HIGH);
-    pinMode(LORA_PIN_SD_ENABLE, OUTPUT);
+    if (on) {
+      fota::RampRailOn(LORA_PORT_SD_ENABLE, LORA_MASK_SD_ENABLE);
+    } else {
+      digitalWrite(LORA_PIN_SD_ENABLE, HIGH);
+      pinMode(LORA_PIN_SD_ENABLE, OUTPUT);
+    }
     sd = Snapshot();
   }
   bool Route() {
@@ -299,13 +316,15 @@ int Verify(uint32_t length, const char* path) {
   for (uint32_t offset = 0; result == FR_OK && offset < length;) {
     const UINT size = static_cast<UINT>(min(length - offset, kOutputBytes));
     UINT actual = 0;
-    result = sd_lab::Complete(SD_READ(size, actual), size, actual);
+    const FRESULT read = SD_READ(size, actual);
+    result = sd_lab::Complete(read, size, actual);
     if (result == FR_OK && !SendPayload(offset, size)) result = kTransport;
     offset += size;
   }
   if (result == FR_OK) {
     UINT actual = 0;
-    result = sd_lab::Complete(SD_READ(1U, actual), 0U, actual);
+    const FRESULT tail = SD_READ(1U, actual);
+    result = sd_lab::Complete(tail, 0U, actual);
   }
   return sd_lab::FirstFailure(result, SD_CLOSE());
 }
@@ -321,7 +340,8 @@ int Write(uint32_t length, const char* path) {
     if (!ReadPayload(offset, size)) {
       result = kTransport;
     } else {
-      result = sd_lab::Complete(SD_WRITE(size, actual), size, actual);
+        const FRESULT written = SD_WRITE(size, actual);
+      result = sd_lab::Complete(written, size, actual);
     }
     offset += size;
   }
@@ -401,6 +421,93 @@ int Standalone(const char (&command)[3], uint32_t& length) {
   return sd_lab::FirstFailure(result, unmounted);
 }
 
+constexpr uint32_t kSelfBytes = 2048U;
+constexpr char kSelfPath[] = "SELFTEST.TXT";
+
+// Application-style check: the firmware creates the file, writes a pattern,
+// reopens it and compares every byte itself (no host data path).
+int SelfWrite(uint32_t& written) {
+  const FRESULT opened = SD_OPEN(kSelfPath, FA_WRITE | FA_CREATE_ALWAYS);
+  if (opened != FR_OK) return opened;
+  int result = FR_OK;
+  for (uint32_t offset = 0U; result == FR_OK && offset < kSelfBytes;
+       offset += sizeof sector) {
+    for (UINT i = 0U; i < sizeof sector; ++i)
+      sector[i] = sd_lab::Pattern(offset + i);
+    UINT actual = 0U;
+    const FRESULT status = SD_WRITE(sizeof sector, actual);
+    result = sd_lab::Complete(status, sizeof sector, actual);
+    written += actual;
+  }
+  if (result == FR_OK) result = SD_SYNC();
+  return sd_lab::FirstFailure(result, SD_CLOSE());
+}
+
+int SelfRead(uint32_t& read, uint32_t& bad) {
+  const FRESULT opened = SD_OPEN(kSelfPath, FA_READ);
+  if (opened != FR_OK) return opened;
+  int result = f_size(&file) == kSelfBytes ? FR_OK : sd_lab::kMismatch;
+  for (uint32_t offset = 0U; result == FR_OK && offset < kSelfBytes;
+       offset += sizeof sector) {
+    UINT actual = 0U;
+    const FRESULT status = SD_READ(sizeof sector, actual);
+    result = sd_lab::Complete(status, sizeof sector, actual);
+    read += actual;
+    for (UINT i = 0U; i < actual; ++i)
+      if (sector[i] != sd_lab::Pattern(offset + i)) ++bad;
+  }
+  return sd_lab::FirstFailure(result, SD_CLOSE());
+}
+
+int SelfTest() {
+  if (!Start('T', kPower)) return kSequence;
+  Partition volume{};
+  uint32_t written = 0U, read = 0U, bad = 0U;
+  int result = Mount(volume);
+  if (result == FR_OK) {
+    writable = volume;  // diskio refuses writes outside the mounted FAT volume
+    result = SelfWrite(written);
+    writable = {};
+    if (result == FR_OK) result = SelfRead(read, bad);
+  }
+  const FRESULT unmounted = SD_UNMOUNT();
+  snprintf(line, sizeof line,
+           "SD_SELF %s fr=%d written=%lu read=%lu mismatches=%lu unmount=%u",
+           kSelfPath, result, static_cast<unsigned long>(written),
+           static_cast<unsigned long>(read), static_cast<unsigned long>(bad),
+           static_cast<unsigned>(unmounted));
+  Emit(line);
+  if (result == FR_OK && bad != 0U) result = sd_lab::kMismatch;
+  return sd_lab::FirstFailure(result, unmounted);
+}
+
+// The Receiver application's own SD path (Sd2Card + SdFile + fota::RoundTrip),
+// identical to fota_app's CheckSdFile, on the same rails and SPI route.
+int AppPathTest() {
+  if (!Start('T', kPower)) return kSequence;
+  SPI.end();
+  const bool routed = SPI.swap(LORA_SPI_ROUTE);
+  SdVolume volume;
+  SdFile root;
+  uint8_t buffer[512];
+  fota::RoundTripResult result{};
+  const bool ready = routed && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
+                     volume.init(card, 1U) && root.openRoot(volume);
+  if (ready) {
+    fota::SdFileIo io(root);
+    result = fota::RoundTrip(io, buffer, sizeof buffer, kSelfBytes);
+    root.close();
+  }
+  snprintf(line, sizeof line,
+           "SD_APP routed=%u ready=%u ok=%u written=%lu read=%lu mismatches=%lu",
+           routed ? 1U : 0U, ready ? 1U : 0U, result.ok ? 1U : 0U,
+           static_cast<unsigned long>(result.written),
+           static_cast<unsigned long>(result.read),
+           static_cast<unsigned long>(result.mismatches));
+  Emit(line);
+  return result.ok ? FR_OK : kSequence;
+}
+
 }  // namespace
 
 void sd_lab_command(uint8_t command, uint8_t response) {
@@ -443,6 +550,12 @@ void loop() {
   char command[3]{phase};
   uint32_t length = 0U;
   int result = kSequence;
+#ifdef SD_LAB_APP_ONLY
+  if (phase == 'S') {
+    result = AppPathTest();
+    Stop(true);
+  }
+#else
   if (phase == 'C') {
     const int id = ReadInput(millis());
     if (id >= 0) command[1] = static_cast<char>(id);
@@ -451,9 +564,14 @@ void loop() {
     snprintf(line, sizeof line, "SD_OFF disk=%02X", disk_status(0));
     Emit(line);
   } else if (phase == 'S') {
-    result = Start(phase, kPower) ? FR_OK : kSequence;
+    result = SelfTest();
     Stop(true);
+    if (result == FR_OK) {
+      result = AppPathTest();
+      Stop(true);
+    }
   }
+#endif
   snprintf(line, sizeof line, "SDLAB_DONE %s result=%u length=%lu drops=%u",
            command, static_cast<unsigned>(result),
            static_cast<unsigned long>(length), debug::Dropped());

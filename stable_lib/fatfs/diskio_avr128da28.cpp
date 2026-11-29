@@ -87,7 +87,12 @@ bool select_card() {
 
 uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
   cs_deselect();
-  if (!select_card()) {
+  // A card still in power-up state holds DO low until it receives CMD0 (seen on
+  // the Receiver board), so CMD0 cannot wait for DO to read ready first.
+  if (cmd == CMD0) {
+    cs_select();
+    SPI.transfer(0xFF);
+  } else if (!select_card()) {
 #ifdef FATFS_SD_LAB_TRACE
     sd_lab_command(cmd, 0xFF);
 #endif
@@ -108,7 +113,10 @@ uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
   uint8_t res = 0xFF;
   for (uint16_t poll = 0U; poll < kCommandResponsePollBudget; ++poll) {
     res = SPI.transfer(0xFF);
-    if ((res & 0x80U) == 0U) {
+    // While DO is released by a card that was holding it low, the first byte
+    // can be a half-low fragment (0x3F on the Receiver board) ahead of the real
+    // R1. After CMD0 the only valid R1 is idle (0x01), so wait for exactly that.
+    if (cmd == CMD0 ? res == 0x01U : (res & 0x80U) == 0U) {
       break;
     }
   }

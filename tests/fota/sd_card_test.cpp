@@ -162,6 +162,13 @@ void Initialization() {
   CHECK(Frame(1)[0] == 0x48);
 
   Fresh(SdModel::kSdhc);
+  CASE("INIT-02a CMD0 is sent while the card still holds DO low");
+  sd_model.low_until_cmd0 = true;
+  sd_model.cmd0_release_glitch = true;
+  CHECK(Ready());
+  CHECK(Frame(0)[0] == 0x40);
+
+  Fresh(SdModel::kSdhc);
   CASE("INIT-03 CMD0 timeout");
   sd_model.silent = 1ULL << 0;
   CHECK(!Ready());

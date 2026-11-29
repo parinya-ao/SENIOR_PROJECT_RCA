@@ -9,8 +9,13 @@
 #include "receiver/app/fota_led.h"
 #include "receiver/app/fota_runner.h"
 #include "receiver/app/fota_storage.h"
+#include "receiver/app/sd_roundtrip.h"
 #include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
+// clang-format off: needs the SD library headers avr_sdk.h pulls in.
+#include "receiver/app/sd_file_io.h"
+// clang-format on
+#include "shared/rail_ramp.h"
 #include "updi_uart.h"
 
 namespace {
@@ -44,6 +49,26 @@ bool CheckLayout() {
          memcmp(slot.raw_layout.golden_header.bytes, golden.bytes,
                 sizeof golden.bytes) == 0;
 }
+
+#ifdef FOTA_SD_FILE_CHECK
+bool CheckSdFile() {
+  SdVolume volume;
+  SdFile root;
+  uint8_t buffer[512];
+  if (!volume.init(card, 1U) || !root.openRoot(volume)) return false;
+  fota::SdFileIo io(root);
+  const fota::RoundTripResult result =
+      fota::RoundTrip(io, buffer, sizeof buffer, 2048U);
+  root.close();
+  char message[] = "SD_FILE OK 00000000 00000000 00000000";
+  if (!result.ok) memcpy(message + 8, "ER", 2U);
+  debug::FormatHex(message + 11, result.written, 8U);
+  debug::FormatHex(message + 20, result.read, 8U);
+  debug::FormatHex(message + 29, result.mismatches, 8U);
+  debug::Log("RECEIVER", message);
+  return result.ok;
+}
+#endif
 
 void CheckGolden() {
   uint8_t device_key[iw::avr128da28::kHmacKeyBytes];
@@ -157,8 +182,11 @@ class TrackerHw {
     pinModeFast(LORA_PIN_RST, INPUT);
     digitalWriteFast(LORA_PIN_SD_CS, HIGH);
     pinModeFast(LORA_PIN_SD_CS, OUTPUT);
-    digitalWriteFast(LORA_PIN_ENABLE, LORA_POWER_ACTIVE_LEVEL);
-    digitalWriteFast(LORA_PIN_SD_ENABLE, LOW);
+    static_assert(LORA_POWER_ACTIVE_LEVEL == 0 && LORA_PIN_ENABLE == PIN_PA7 &&
+                      LORA_PIN_SD_ENABLE == PIN_PD6,
+                  "rail enables are active-low PA7 and PD6");
+    fota::RampRailOn(PORTA, PIN7_bm);
+    fota::RampRailOn(PORTD, PIN6_bm);
     delay(50);
     pinModeFast(LORA_PIN_IRQ, INPUT);
     pinModeFast(LORA_PIN_DIO1, INPUT);
@@ -192,6 +220,9 @@ void Initialize() {
   debug::Log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
   uint8_t key[iw::avr128da28::kHmacKeyBytes];
   ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
+#ifdef FOTA_SD_FILE_CHECK
+          CheckSdFile() &&
+#endif
           storage.Open(card.cardSize()) && CheckLayout() &&
           (iw::avr128da28::ReadHmacKey(key) ==
            iw::avr128da28::ProvisioningResult::kOk) &&
