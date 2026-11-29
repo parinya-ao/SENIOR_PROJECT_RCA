@@ -140,3 +140,15 @@ def test_external_readback_requires_exact_application_and_unchanged_boot() -> No
         fota_hil.verify_external(_snapshot(b"\x22" + flash[1:]), baseline, firmware, contract)
     with pytest.raises(ValueError, match="fuses"):
         fota_hil.verify_external(_snapshot(flash, fuses=b"\x30" * 10), baseline, firmware, contract)
+
+
+KEY = bytes(range(32))
+
+
+def test_userrow_actions_write_only_erased_keys_and_reject_foreign_ones() -> None:
+    """An erased USERROW is provisioned, a matching one is kept, any other content blocks."""
+    erased = b"\xff" * 32
+    assert fota_hil.userrow_actions({"gateway": erased, "receiver": KEY}, KEY) == ["gateway"]
+    assert fota_hil.userrow_actions({"gateway": KEY, "receiver": KEY}, KEY) == []
+    with pytest.raises(ValueError, match="receiver USERROW"):
+        fota_hil.userrow_actions({"gateway": erased, "receiver": bytes(32)}, KEY)

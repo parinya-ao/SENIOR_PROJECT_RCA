@@ -246,12 +246,41 @@ def _key_file(path: Path) -> bytes:
     return key
 
 
-def _verify_keys(emit: Emit, key: bytes, snapshots: Mapping[str, Snapshot]) -> None:
+def _read_userrow(emit: Emit, role: str, snapshot: Snapshot) -> bytes:
+    argv = [*programmer_args(role), *same_target_args(snapshot), "-U", "usersig:r:-:r"]
+    command = Command(f"{role}-userrow", argv, KEY_READ_SECONDS, binary_stdout=True)
+    result = commands.run_command(command, emit)
+    if avrdude.failed(result):
+        msg = f"{role} USERROW read failed"
+        raise OSError(msg)
+    return result.stdout
+
+
+def userrow_actions(rows: Mapping[str, bytes], key: bytes) -> list[str]:
+    """Return the roles whose erased USERROW must receive ``key``; any other content blocks."""
+    erased = b"\xff" * KEY_BYTES
+    actions = []
+    for role, row in rows.items():
+        if row == erased:
+            actions.append(role)
+        elif row != key:
+            msg = f"{role} USERROW holds a different key; refusing to overwrite it"
+            raise ValueError(msg)
+    return actions
+
+
+def _write_userrows(
+    emit: Emit, key: bytes, snapshots: Mapping[str, Snapshot], roles: list[str]
+) -> None:
+    for role in roles:
+        argv = [*programmer_args(role), *same_target_args(snapshots[role]), "-U", "usersig:w:-:r"]
+        _program(emit, f"{role}-userrow-write", argv, stdin=key)
+        after = read_snapshot(
+            emit, role, expected_fuses=snapshots[role].fuses, label=f"{role}-userrow-after"
+        )
+        require_preserved(snapshots[role], after, 0, 0)
     for role, snapshot in snapshots.items():
-        argv = [*programmer_args(role), *same_target_args(snapshot), "-U", "usersig:r:-:r"]
-        command = Command(f"{role}-userrow", argv, KEY_READ_SECONDS, binary_stdout=True)
-        result = commands.run_command(command, emit)
-        if avrdude.failed(result) or result.stdout != key:
+        if _read_userrow(emit, role, snapshot) != key:
             msg = f"{role} USERROW does not match the provisioning key"
             raise ValueError(msg)
 
@@ -349,7 +378,9 @@ def _provision(
     gateway = read_snapshot(
         emit, "gateway", expected_fuses=enrolled_fuses("gateway"), label="gateway-before"
     )
-    _verify_keys(emit, key, {"receiver": before, "gateway": gateway})
+    snapshots = {"receiver": before, "gateway": gateway}
+    userrows = {role: _read_userrow(emit, role, snap) for role, snap in snapshots.items()}
+    key_writes = userrow_actions(userrows, key)
     if before.eeprom != b"\xff" * len(before.eeprom):
         msg = "initial V1 provisioning requires an erased Tracker journal"
         raise ValueError(msg)
@@ -378,6 +409,7 @@ def _provision(
         "sd_device": str(sd_device),
         "sd_writes": rows,
         "eeprom_write": {"range": [0, len(journal)], "sha256": sha(journal)},
+        "userrow_writes": {role: sha(key) for role in key_writes},
     }
     note(emit, "provision-plan", plan)
     if args.mode == PREPARE_PROVISION:
@@ -398,6 +430,7 @@ def _provision(
     _program(emit, "tracker-provision", argv, stdin=journal)
     after = read_snapshot(emit, "receiver", expected_fuses=fuses, label="tracker-after")
     require_preserved(replace(before, fuses=fuses, eeprom=journal), after, 0, app_span[1])
+    _write_userrows(emit, key, {**snapshots, "receiver": after}, key_writes)
     if after.flash[: app_span[1]] != boot_bytes + app_bytes:
         msg = "Tracker BOOT or APPCODE disagrees with the approved readback"
         raise ValueError(msg)
