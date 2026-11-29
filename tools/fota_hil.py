@@ -178,28 +178,33 @@ def _program(emit: Emit, name: str, argv: list[str], stdin: bytes | None = None)
         raise OSError(msg)
 
 
+def program_range(
+    emit: Emit, role: str, row: dict[str, Any], label: str, folder: Path = ARTIFACTS
+) -> None:
+    """Program ``role`` page-scoped from the row's HEX; verify readback and preservation."""
+    start, end = row["write_range"]
+    if start != 0 or end > row["flash_region"][1]:
+        msg = f"{role} write span exceeds its approved Flash region"
+        raise ValueError(msg)
+    path, expected = exact_hex(row, (start, end), folder)
+    fuses = enrolled_fuses(role)
+    before = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-before")
+    if before.flash[start:end] == expected:
+        return
+    argv = programmer_args(role) + same_target_args(before) + _page_args(path, start, end)
+    _program(emit, f"{label}-program", argv)
+    after = read_snapshot(emit, role, expected_fuses=fuses, label=f"{label}-after")
+    require_preserved(before, after, start, end)
+    if after.flash[start:end] != expected:
+        msg = f"{role} page readback differs from the verified image"
+        raise ValueError(msg)
+
+
 def gateway_program(
     emit: Emit, row: dict[str, Any], version: int, folder: Path = ARTIFACTS
 ) -> None:
-    """Program the Gateway page-scoped from the row's HEX and verify readback and preservation."""
-    start, end = row["write_range"]
-    if start != 0 or end > row["flash_region"][1]:
-        msg = "Gateway write span exceeds its approved Flash region"
-        raise ValueError(msg)
-    path, expected = exact_hex(row, (start, end), folder)
-    fuses = enrolled_fuses("gateway")
-    before = read_snapshot(
-        emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-before"
-    )
-    if before.flash[start:end] == expected:
-        return
-    argv = programmer_args("gateway") + same_target_args(before) + _page_args(path, start, end)
-    _program(emit, f"gateway-v{version}-program", argv)
-    after = read_snapshot(emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-after")
-    require_preserved(before, after, start, end)
-    if after.flash[start:end] != expected:
-        msg = "Gateway page readback differs from the verified artifact"
-        raise ValueError(msg)
+    """Program the Gateway page-scoped from the row's HEX."""
+    program_range(emit, "gateway", row, f"gateway-v{version}", folder)
 
 
 def _sd_open(path: Path, *, write: bool) -> tuple[BinaryIO, int]:

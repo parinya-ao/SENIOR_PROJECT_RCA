@@ -9,7 +9,7 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from tools import fota_doctor, fota_hil
+from tools import fota_doctor, fota_hil, fota_lab
 from tools.adapters import commands
 from tools.adapters.capture import Capture
 from tools.contract.loader import load_contract
@@ -406,3 +406,27 @@ def deploy_command(
         out.status("INFO", "DEPLOY", f"Approval digest {plan_digest(plan)}")
         raise typer.Exit(EXIT_BLOCKED)
     raise typer.Exit(_deploy(out, firmware, plan, approval))
+
+
+@hil_app.command("lab-flash")
+def lab_flash(approval: Approval = None) -> None:
+    """Write the lab SD probe image to the Receiver after approval."""
+    out = _renderer("lab-flash")
+    plan = fota_lab.lab_plan()
+    fota_hil.note(commands.terminal_emit, "lab-plan", dict(plan))
+    if approval is None:
+        out.status("INFO", "LAB", f"Approval digest {fota_hil.digest(dict(plan))}")
+        raise typer.Exit(EXIT_BLOCKED)
+    held = commands.check_port_owners(commands.terminal_emit)
+    if held:
+        out.status("BLOCK", "LAB", f"adapter already owned: {', '.join(held)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        fota_lab.flash_lab(commands.terminal_emit, approval)
+    except PermissionError as exc:
+        out.status("BLOCK", "LAB", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    except (OSError, ValueError) as exc:
+        out.status("FAIL", "LAB", str(exc))
+        raise typer.Exit(1) from exc
+    out.status("PASS", "LAB", "lab image written and read back; protected memory unchanged")
