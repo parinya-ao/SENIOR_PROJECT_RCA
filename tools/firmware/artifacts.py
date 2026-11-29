@@ -105,7 +105,8 @@ def _receiver(session: Session, version: int) -> tuple[dict[str, Any], bytes]:
     return row | {"version": version, "behavior": behavior, "led_interval_ms": interval}, binary
 
 
-def _sender(session: Session, version: int, binary: bytes) -> dict[str, Any]:
+def build_sender(session: Session, version: int, binary: bytes) -> dict[str, Any]:
+    """Link the Sender around ``binary`` and verify its embedded payload equals it."""
     contract, folder = session.contract, session.folder
     gateway = contract.gateway
     source_window = gateway.image_source
@@ -141,6 +142,12 @@ def _golden(folder: Path, row: dict[str, Any]) -> None:
         raise FirmwareError(msg)
 
 
+def toolchain_objdump() -> str:
+    """Return the PlatformIO AVR objdump path."""
+    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
+    return str(core / "packages/toolchain-atmelavr/bin/avr-objdump")
+
+
 def build_set(campaign: int) -> None:
     """Publish a verified manifest after the whole artifact set for ``campaign`` updates exists."""
     if campaign < MIN_CAMPAIGN:
@@ -151,8 +158,7 @@ def build_set(campaign: int) -> None:
         msg = "generated files out of date: " + "; ".join(problems)
         raise FirmwareError(msg)
     contract = load_contract(ROOT)
-    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
-    objdump = str(core / "packages/toolchain-atmelavr/bin/avr-objdump")
+    objdump = toolchain_objdump()
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     with (
         tempfile.TemporaryDirectory(dir=ARTIFACTS) as temporary,
@@ -172,7 +178,7 @@ def build_set(campaign: int) -> None:
             msg = "every Receiver version must produce a distinct image"
             raise FirmwareError(msg)
         senders = {
-            str(version): _sender(session, version, binaries[version])
+            str(version): build_sender(session, version, binaries[version])
             for version in range(MIN_CAMPAIGN, campaign + 1)
         }
         boot_row, _ = _publish(

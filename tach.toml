@@ -65,6 +65,12 @@ path = "tools.fota_doctor"
 depends_on = ["tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_hil"]
 
 [[modules]]
+path = "tools.fota_gateway"
+depends_on = [
+    "tools.adapters", "tools.contract", "tools.firmware", "tools.fota_hil", "tools.generation",
+]
+
+[[modules]]
 path = "tools.fota_smoke"
 depends_on = ["tools.fota_doctor"]
 

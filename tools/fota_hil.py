@@ -121,11 +121,13 @@ def _target_fuses(legacy: bytes, config: dict[str, Any]) -> bytes:
     return bytes(fuses)
 
 
-def exact_hex(row: dict[str, Any], limits: tuple[int, int]) -> tuple[Path, bytes]:
+def exact_hex(
+    row: dict[str, Any], limits: tuple[int, int], folder: Path = ARTIFACTS
+) -> tuple[Path, bytes]:
     """Return an approved HEX path and its page-rounded bytes for the approved region."""
     start, end = limits
     entry = row["files"]["hex"]
-    path = ARTIFACTS / entry["file"]
+    path = folder / entry["file"]
     data = path.read_bytes()
     payload = parse_intel_hex(data.decode("ascii"))
     if (
@@ -159,12 +161,15 @@ def _program(emit: Emit, name: str, argv: list[str], stdin: bytes | None = None)
         raise OSError(msg)
 
 
-def _gateway_program(emit: Emit, row: dict[str, Any], version: int) -> None:
+def gateway_program(
+    emit: Emit, row: dict[str, Any], version: int, folder: Path = ARTIFACTS
+) -> None:
+    """Program the Gateway page-scoped from the row's HEX and verify readback and preservation."""
     start, end = row["write_range"]
     if start != 0 or end > row["flash_region"][1]:
         msg = "Gateway write span exceeds its approved Flash region"
         raise ValueError(msg)
-    path, expected = exact_hex(row, (start, end))
+    path, expected = exact_hex(row, (start, end), folder)
     fuses = enrolled_fuses("gateway")
     before = read_snapshot(
         emit, "gateway", expected_fuses=fuses, label=f"gateway-v{version}-before"
@@ -572,7 +577,7 @@ def _run(
             row = {"from": target - 1, "to": target, "status": "FAIL"}
             try:
                 gateway, tracker = gateways[str(target)], apps[str(target)]
-                _gateway_program(emit, gateway, target)
+                gateway_program(emit, gateway, target)
                 observer.metrics = StreamingMetrics()
                 session, elapsed = _transfer(capture, observer, gateway, tracker, timeout)
                 capture.close("gateway")
