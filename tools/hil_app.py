@@ -15,6 +15,7 @@ from tools.contract.loader import load_contract
 from tools.device_detection.hardware_registry import load_hardware_registry
 from tools.fota_monitor import sink_for, watch
 from tools.fota_render import Level, Renderer
+from tools.fota_smoke import SmokeResult, layout_blocked, smoke_results
 from tools.fota_scenarios import (
     Capability,
     Scenario,
@@ -68,9 +69,11 @@ def _static_checks() -> list[fota_doctor.Check]:
     checks = fota_doctor.tool_checks()
     try:
         _, manifest_hash = fota_hil.verified_artifacts()
-        checks.append(fota_doctor.Check("PASS", "IMAGE", f"artifact manifest {manifest_hash[:12]}"))
+        checks.append(
+            fota_doctor.Check("PASS", "IMAGE", f"artifact manifest {manifest_hash[:12]}", "HOST")
+        )
     except (OSError, ValueError, KeyError) as exc:
-        checks.append(fota_doctor.Check("FAIL", "IMAGE", str(exc)))
+        checks.append(fota_doctor.Check("FAIL", "IMAGE", str(exc), "HOST"))
     contract = load_contract(ROOT)
     checks.append(
         fota_doctor.Check(
@@ -101,13 +104,7 @@ def doctor(probe: bool = False, approval: Approval = None) -> None:
         if approval is None:
             out.status("INFO", "HIL", f"Approval digest {digest}")
             raise typer.Exit(EXIT_BLOCKED)
-        manifest, _ = fota_hil.verified_artifacts()
-        images = {
-            int(version): fota_hil.exact_hex(row, tuple(row[WRITE_RANGE]))[1]
-            for version, row in manifest["applications"].items()
-            if WRITE_RANGE in row
-        }
-        bench = fota_doctor.Bench(registry, load_contract(ROOT), images)
+        bench = fota_doctor.Bench(registry, load_contract(ROOT), _images())
         probed = fota_doctor.probe(commands.terminal_emit, bench, approval)
         _report(out, probed)
         checks += probed
@@ -142,15 +139,24 @@ def plan(suite: Suite = None, case: Case = None) -> None:
     for item in chosen:
         reason = blocked_reason(item, available)
         out.status("BLOCK" if reason else "INFO", item.suite.upper(), _scenario_line(item, reason))
-    manifest, manifest_hash = fota_hil.verified_artifacts()
-    serials = {
-        role.value: entry.serial_number.hex() for role, entry in load_hardware_registry().items()
-    }
-    content = fota_hil.build_plan(
-        manifest, manifest_hash, serials, fota_hil.RunRequest(tuple(item.id for item in chosen))
-    )
+    content = run_plan(chosen)
     fota_hil.note(commands.terminal_emit, "plan", content)
     out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+
+
+def run_plan(chosen: tuple[Scenario, ...]) -> dict[str, object]:
+    """Describe the read-only evidence gathering a run approval covers."""
+    content = fota_doctor.probe_plan(load_hardware_registry())
+    return content | {"scenarios": [item.id for item in chosen]}
+
+
+def _images() -> dict[int, bytes]:
+    manifest, _ = fota_hil.verified_artifacts()
+    return {
+        int(version): fota_hil.exact_hex(row, tuple(row[WRITE_RANGE]))[1]
+        for version, row in manifest["applications"].items()
+        if WRITE_RANGE in row
+    }
 
 
 def monitor_plan() -> dict[str, object]:
@@ -220,3 +226,58 @@ def provision(
     status, reason = fota_hil.execute(commands.terminal_emit, args)
     typer.echo(f"{status} {reason}")
     raise typer.Exit(0 if status == fota_doctor.Verdict.PASSED else EXIT_BLOCKED)
+
+
+def _verdict(item: Scenario, smoke: dict[str, SmokeResult], receiver_blocked: bool) -> SmokeResult:
+    reason = blocked_reason(item, _capabilities())
+    if reason is not None:
+        return SmokeResult(item.id, fota_doctor.Verdict.BLOCKED, reason)
+    if item.id in smoke:
+        return smoke[item.id]
+    if receiver_blocked:
+        return SmokeResult(
+            item.id, fota_doctor.Verdict.BLOCKED, "Receiver boot layout is not provisioned"
+        )
+    return SmokeResult(
+        item.id, fota_doctor.Verdict.NOT_EXECUTED, "no executor is wired for this scenario"
+    )
+
+
+@hil_app.command("run")
+def run(suite: Suite = None, case: Case = None, approval: Approval = None) -> None:
+    """Gather read-only bench evidence and judge the selected scenarios from it."""
+    out = _renderer("run")
+    try:
+        chosen = select(suite, case)
+    except ValueError as exc:
+        out.status("BLOCK", "HIL", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    content = run_plan(chosen)
+    if approval is None:
+        out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    fota_hil.authorize(approval, content)
+    checks = _static_checks()
+    _report(out, checks)
+    if any(check.status != fota_doctor.Verdict.PASSED for check in checks):
+        raise typer.Exit(fota_doctor.exit_code(checks) or EXIT_BLOCKED)
+    bench = fota_doctor.Bench(load_hardware_registry(), load_contract(ROOT), _images())
+    probed = fota_doctor.read_bench(commands.terminal_emit, bench)
+    _report(out, probed)
+    owners = commands.check_port_owners(commands.terminal_emit)
+    smoke = {item.id: item for item in smoke_results([*checks, *probed], owners)}
+    receiver_blocked = layout_blocked(probed)
+    results = [_verdict(item, smoke, receiver_blocked) for item in chosen]
+    for item, result in zip(chosen, results, strict=True):
+        out.status(result.verdict.value, item.id, f"{item.case}: {result.detail}")
+    counts = {v: sum(r.verdict is v for r in results) for v in fota_doctor.Verdict}
+    out.status(
+        "INFO", "HIL", " ".join(f"{v.value}={n}" for v, n in counts.items()) + " log_files=0"
+    )
+    worst = [r.verdict for r in results]
+    code = (
+        1
+        if fota_doctor.Verdict.FAIL in worst
+        else (0 if set(worst) <= {fota_doctor.Verdict.PASSED} else EXIT_BLOCKED)
+    )
+    raise typer.Exit(code)

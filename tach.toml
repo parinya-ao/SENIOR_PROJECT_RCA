@@ -57,11 +57,16 @@ path = "tools.hil_app"
 depends_on = [
     "tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_doctor",
     "tools.fota_hil", "tools.fota_monitor", "tools.fota_render", "tools.fota_scenarios",
+    "tools.fota_smoke",
 ]
 
 [[modules]]
 path = "tools.fota_doctor"
 depends_on = ["tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_hil"]
+
+[[modules]]
+path = "tools.fota_smoke"
+depends_on = ["tools.fota_doctor"]
 
 [[modules]]
 path = "tools.fota_monitor"

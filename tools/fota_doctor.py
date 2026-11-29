@@ -2,7 +2,7 @@
 
 import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from tools.adapters.avrdude import AVRDUDE, Snapshot, read_snapshot
@@ -25,6 +25,7 @@ class Verdict(StrEnum):
     FAIL = "FAIL"
     BLOCKED = "BLOCKED"
     UNAVAILABLE = "UNAVAILABLE"
+    NOT_EXECUTED = "NOT_EXECUTED"
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class Check:
     status: str
     name: str
     detail: str
+    scope: str = ""
 
 
 def layout_check(fuses: bytes, contract: Contract) -> Check:
@@ -139,15 +141,23 @@ def probe(
 ) -> list[Check]:
     """Read each enrolled board once after the exact approval digest is presented."""
     authorize(approval, probe_plan(bench.registry))
+    return read_bench(emit, bench, reader)
+
+
+def read_bench(emit: Emit, bench: Bench, reader: Reader = read_snapshot) -> list[Check]:
+    """Read each enrolled board once; the caller has already obtained approval."""
     checks: list[Check] = []
     for role, entry in bench.registry.items():
         key = PROGRAMMER_ROLE[role]
         try:
             snapshot = reader(emit, key, expected_fuses=entry.fuses, label=f"doctor-{key}")
         except (OSError, ValueError) as exc:
-            checks.append(Check("BLOCKED", LABEL[role], str(exc)))
+            checks.append(Check("BLOCKED", LABEL[role], str(exc), LABEL[role]))
             continue
-        checks.extend(_role_checks(snapshot, role, bench.contract, bench.images))
+        checks.extend(
+            replace(item, scope=LABEL[role])
+            for item in _role_checks(snapshot, role, bench.contract, bench.images)
+        )
     return checks
 
 
