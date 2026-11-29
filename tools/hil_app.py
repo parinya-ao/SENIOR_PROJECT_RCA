@@ -602,49 +602,36 @@ def _sd_capture(out: Renderer, target: EnrolledDevice, image: str) -> Iterator[C
             raise OSError(msg)
 
 
+BUS_MODE = "bus"
+
+
 @hil_app.command("lab-sd")
-def lab_sd(
-    mode: Annotated[str, typer.Argument()] = "probe",
-    approval: Approval = None,
-    trial: Annotated[int, typer.Option(min=1, max=fota_lab.MAX_TRIAL)] = 1,
-) -> None:
-    """Check 512 bytes on the original Receiver or run a named diagnostic."""
+def lab_sd(mode: Annotated[str, typer.Argument()] = "check") -> None:
+    """Write and verify a.bin, b.bin and a 100 KiB ASCII file (check), or run the bus gate (bus)."""
     out = _renderer("lab-sd", Level.TRACE)
-    check_mode = "check"
-    write_mode = "write"
-    stream_mode = "stream"
-    diagnostics = {"missing": "n", "power": "p", "reference-pullup": "R"}
-    if mode not in {check_mode, "probe", stream_mode, write_mode, *diagnostics}:
+    if mode not in {"check", BUS_MODE}:
         msg = f"unknown SD lab mode: {mode}"
         raise typer.BadParameter(msg)
     try:
         target = fota_lab.original_receiver()
         image = fota_lab.verify_installed(commands.terminal_emit, target)
-        if mode == check_mode:
-            with _sd_capture(out, target, image) as capture:
-                fota_lab.run_sd_case(capture, fota_lab.STREAM_CASES[0], trial, power_cycle=False)
-            out.status("PASS", "LAB", "512 bytes written and read back with zero mismatches")
-            return
         with _sd_capture(out, target, image) as capture:
-            if mode in diagnostics:
-                for command in diagnostics[mode]:
-                    fota_lab.sd_command(capture, command)
+            if mode == BUS_MODE:
+                fota_lab.sd_command(capture, "S")
                 return
-            lines = fota_lab.sd_command(capture, "f")
-            if mode in {"probe", stream_mode}:
-                plan = fota_lab.stream_plan(lines, image, trial)
-                fota_hil.note(commands.terminal_emit, "lab-stream-plan", plan)
-                out.status("INFO", "LAB", f"SD stream approval digest {fota_hil.digest(plan)}")
-                if mode == stream_mode:
-                    fota_lab.run_sd_stream(capture, approval, plan)
-            else:
-                plan = fota_lab.media_plan(lines, image)
-                fota_hil.note(commands.terminal_emit, "lab-media-plan", plan)
-                out.status("INFO", "LAB", f"SD write approval digest {fota_hil.digest(plan)}")
-                length = fota_lab.run_sd_write(capture, approval, plan)
-                out.status("PASS", "LAB", f"{length} bytes verified after reset")
-        if mode == stream_mode:
-            out.status("PASS", "LAB", "all five files matched after peripheral cycling")
+            report = fota_lab.check_files(capture)
+        for item in report["files"]:
+            out.status(
+                "INFO", "LAB", f"{item['file']} {item['bytes']} bytes sha256 {item['sha256']}"
+            )
+        for line in report["files"][0]["text"].splitlines()[:4]:
+            out.status("INFO", "LAB", f"a.bin: {line}")
+        out.status(
+            "PASS",
+            "LAB",
+            f"files verified {report['files_verified']}/3, written {report['bytes_written']}, "
+            f"read {report['bytes_read']}, mismatches {report['mismatches']}",
+        )
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc

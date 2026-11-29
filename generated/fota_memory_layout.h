@@ -1,7 +1,7 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/generation
 // Source SHA256: 2aec7870b0218b6e4eba8b8c28a1575db73676c2067813a2e0880e56c30dc874
-// Upstream commit: 04ea21ec7ee55ade50ad20257064381b2a8f1763
+// Upstream commit: b5186d3f3ea8f31d99b9caa241e873bdb8ee523c
 #ifndef FOTA_MEMORY_LAYOUT_H_
 #define FOTA_MEMORY_LAYOUT_H_
 

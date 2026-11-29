@@ -19,18 +19,17 @@ namespace {
 using iw::core::LoadLittleEndian16;
 using iw::core::LoadLittleEndian32;
 
+// The power profile comes from the exported config ([peripherals.power]). The
+// LoRa rail is powered for the shared SPI bus only; the radio is never
+// initialised and GNSS stays off.
+static_assert(!kPowerGnss, "the SD lab keeps GNSS off");
 constexpr sd_lab::Power kPower{kPowerLoRa, kPowerSd, kPowerGnss};
-constexpr char kPath[] = "0:/SDTEST.BIN";
-constexpr UINT kSizes[]{1, 127, 128, 511, 512, 513, 1024, 4096};
-constexpr uint32_t kTrialBytes = 11UL * 512UL;
-constexpr uint32_t kCampaignBytes = kTrialBytes + 6912UL;
-
-bool MatrixPhase(char phase) { return phase >= '1' && phase <= '8'; }
 constexpr int kBounds = 0x82;
 constexpr int kSequence = 0x83;
 constexpr int kTransport = 0x84;
 constexpr uint32_t kStreamWaitMs = 45000UL;
 constexpr UINT kOutputBytes = 48U;
+constexpr uint16_t kChargeMs = 200U;
 
 struct Registers {
   uint8_t adir, aout, cdir, cout, ddir, dout, miso, detect, mux, ctla, ctlb;
@@ -59,13 +58,7 @@ FIL file;
 BYTE sector[512];
 
 using sd_lab::Partition;
-Partition approved{}, writable{};
-uint32_t capacity;
-LBA_t approved_capacity;
-uint32_t media_id, approved_id;
-uint32_t expected_length;
-bool selected;
-bool reference_ok;
+Partition writable{};
 
 struct Trace {
   Registers at_cmd0;
@@ -112,7 +105,9 @@ void ReportTrace(char phase) {
 }
 
 struct Pins {
-  Registers released, lora, sd, idle;
+  Registers released, sd, idle;
+  uint8_t levels = 0U, dir = 0U, out = 0U, ctrl[4]{};
+  uint16_t charge_ms = 0U;
 
   void Release() {
     pinMode(LORA_PIN_CS, INPUT);
@@ -136,7 +131,6 @@ struct Pins {
   void LoRa(bool on) {
     digitalWrite(LORA_PIN_ENABLE, on ? LOW : HIGH);
     pinMode(LORA_PIN_ENABLE, OUTPUT);
-    lora = Snapshot();
   }
   void Sd(bool on) {
     digitalWrite(LORA_PIN_SD_ENABLE, on ? LOW : HIGH);
@@ -152,16 +146,39 @@ struct Pins {
   void CheckLoRaLiveness() {
     for (uint8_t pulse = 0U; pulse < 8U; ++pulse) PulseLed(250U, 250U);
   }
-  void IdleBus() {
-    digitalWrite(LORA_PIN_CS, HIGH);
+  // Unpowered radio: its pins stay released inputs, so only SD CS is held.
+  void IdleBus(bool radio) {
     digitalWrite(LORA_PIN_SD_CS, HIGH);
-    digitalWrite(LORA_PIN_MOSI, HIGH);
-    digitalWrite(LORA_PIN_SCK, HIGH);
-    pinMode(LORA_PIN_CS, OUTPUT);
     pinMode(LORA_PIN_SD_CS, OUTPUT);
-    pinMode(LORA_PIN_MOSI, OUTPUT);
-    pinMode(LORA_PIN_SCK, OUTPUT);
+    if (radio) {
+      digitalWrite(LORA_PIN_CS, HIGH);
+      digitalWrite(LORA_PIN_MOSI, HIGH);
+      digitalWrite(LORA_PIN_SCK, HIGH);
+      pinMode(LORA_PIN_CS, OUTPUT);
+      pinMode(LORA_PIN_MOSI, OUTPUT);
+      pinMode(LORA_PIN_SCK, OUTPUT);
+    }
     idle = Snapshot();
+  }
+  // MOSI, MISO and SCK are the only lines shared with the unpowered radio. With
+  // the weak internal pull-up on (input, not inverted, input buffer enabled)
+  // each must read high. A line held low is clamped, and driving SPI into it
+  // would back-feed the module. Radio CS, RST, IRQ and DIO1 are not SD signals.
+  bool SharedBusSafe() {
+    static_assert(LORA_PIN_MOSI == PIN_PC0 && LORA_PIN_MISO == PIN_PC1 &&
+                      LORA_PIN_SCK == PIN_PC2 && LORA_PIN_SD_CS == PIN_PC3,
+                  "SPI1 default route is PC0 MOSI, PC1 MISO, PC2 SCK, PC3 SS");
+    for (uint8_t i = 0U; i < 3U; ++i) (&PORTC.PIN0CTRL)[i] = PORT_PULLUPEN_bm;
+    for (charge_ms = 0U; charge_ms < kChargeMs; ++charge_ms) {
+      levels = PORTC.IN & 0x07U;
+      if (levels == 0x07U) break;
+      delay(1U);
+    }
+    dir = PORTC.DIR;
+    out = PORTC.OUT;
+    for (uint8_t i = 0U; i < 4U; ++i) ctrl[i] = (&PORTC.PIN0CTRL)[i];
+    for (uint8_t i = 0U; i < 3U; ++i) (&PORTC.PIN0CTRL)[i] = 0U;
+    return levels == 0x07U;
   }
 };
 
@@ -169,15 +186,20 @@ bool Start(char phase, sd_lab::Power power) {
   trace = {};
   Pins pins{};
   const auto state = sd_lab::Start(pins, power);
-  if (phase == 'r' || phase == 'R' || phase == 'p' || phase == 'n' ||
-      state != sd_lab::Bus::kReady) {
+  if (!power.lora && power.sd) {
+    snprintf(line, sizeof line,
+             "SD_GATE in=%02X dir=%02X out=%02X ctrl=%02X,%02X,%02X,%02X ms=%u",
+             pins.levels, pins.dir, pins.out, pins.ctrl[0], pins.ctrl[1],
+             pins.ctrl[2], pins.ctrl[3], pins.charge_ms);
+    Emit(line);
+  }
+  if (phase == 'p' || phase == 'n' || state != sd_lab::Bus::kReady) {
     snprintf(line, sizeof line, "SD_POWER %c lora=%u sd=%u gnss=%u bus=%u",
              phase, power.lora ? 1U : 0U, power.sd ? 1U : 0U,
              power.gnss ? 1U : 0U, static_cast<unsigned>(state));
     Emit(line);
     ReportRegisters("released", pins.released);
     if (state != sd_lab::Bus::kRouteFailed) {
-      ReportRegisters("lora", pins.lora);
       ReportRegisters("sd", pins.sd);
     }
     if (state == sd_lab::Bus::kReady) ReportRegisters("idle", pins.idle);
@@ -196,46 +218,6 @@ void Stop(bool report) {
   pins.Gnss(false);
   if (report) ReportRegisters("off", Snapshot());
   delay(300U);
-}
-
-void ReportPartitions() {
-  snprintf(line, sizeof line, "SD_MBR sectors=%lu signature=%02X%02X",
-           static_cast<unsigned long>(capacity), sector[510], sector[511]);
-  Emit(line);
-  size_t used = 0U;
-  for (uint8_t index = 0U; index < 4U; ++index) {
-    const BYTE* entry = sector + 446U + index * 16U;
-    used += static_cast<size_t>(
-        snprintf(line + used, sizeof line - used, "%s %02X/%08lX/%08lX",
-                 index == 0U ? "SD_PART" : "", entry[4],
-                 static_cast<unsigned long>(LoadLittleEndian32(entry + 8U)),
-                 static_cast<unsigned long>(LoadLittleEndian32(entry + 12U))));
-  }
-  Emit(line);
-}
-
-int ProbeReference(char phase) {
-  reference_ok = false;
-  selected = false;
-  if (phase == 'R') pinMode(LORA_PIN_MISO, INPUT_PULLUP);
-  const bool initialized = card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS);
-  ReportTrace(phase);
-  if (initialized) {
-    capacity = card.cardSize();
-    if (capacity != 0U && card.readBlock(0U, sector)) {
-      ReportPartitions();
-      reference_ok = true;
-    }
-  }
-  snprintf(line, sizeof line, "SD_REF init=%u type=%u error=%02X data=%02X",
-           initialized ? 1U : 0U, card.type(), card.errorCode(),
-           card.errorData());
-  Emit(line);
-  return reference_ok ? FR_OK : FR_DISK_ERR;
-}
-
-int Reference(char phase) {
-  return Start(phase, kPower) ? ProbeReference(phase) : kSequence;
 }
 
 #ifdef SD_LAB_DIRECT
@@ -260,34 +242,9 @@ using iw::fatfs::IsReady;
 #define SD_CLOSE() iw::fatfs::Close(file)
 #endif
 
-bool SamePartition(Partition left, Partition right) {
-  return left.start == right.start && left.count == right.count;
-}
-
 bool ReadSector(LBA_t lba, BYTE* data) {
   return disk_read(0, data, lba, 1) == RES_OK;
 }
-
-bool ReadTwice(LBA_t lba, BYTE* data) {
-  // The FatFs window is free until the forced mount.
-  const bool stable = ReadSector(lba, data) &&
-                      ReadSector(lba, filesystem.win) &&
-                      memcmp(data, filesystem.win, sizeof sector) == 0;
-  snprintf(line, sizeof line, "SD_SECTOR lba=%lu compared=%u",
-           static_cast<unsigned long>(lba), stable ? 512U : 0U);
-  Emit(line);
-  return stable;
-}
-
-void ReportTransfer(char op, UINT requested, UINT actual, FRESULT result,
-                    uint32_t elapsed) {
-  snprintf(line, sizeof line, "SD_IO %c bytes=%u/%u fr=%u us=%lu", op, actual,
-           requested, static_cast<unsigned>(result),
-           static_cast<unsigned long>(elapsed));
-  Emit(line);
-}
-
-int Verify(uint32_t length, const char* path = kPath, bool stream = false);
 
 int ReadInput(uint32_t started) {
   while (!updi_uart_rx_poll()) {
@@ -334,84 +291,45 @@ bool SendPayload(uint32_t offset, UINT size) {
   return ReadInput(millis()) == '+';
 }
 
-int Verify(uint32_t length, const char* path, bool stream) {
+// Reopens the file read-only and streams every byte to the host for compare.
+int Verify(uint32_t length, const char* path) {
   const FRESULT opened = SD_OPEN(path, FA_READ);
   if (opened != FR_OK) return opened;
   int result = f_size(&file) == length ? FR_OK : sd_lab::kMismatch;
   for (uint32_t offset = 0; result == FR_OK && offset < length;) {
-    const auto limit = stream ? kOutputBytes : sizeof sector;
-    const UINT size = static_cast<UINT>(min(length - offset, limit));
+    const UINT size = static_cast<UINT>(min(length - offset, kOutputBytes));
     UINT actual = 0;
-    const uint32_t start = micros();
-    const FRESULT read = SD_READ(size, actual);
-    const uint32_t elapsed = micros() - start;
-    if (offset == 0U || read != FR_OK || actual != size) {
-      ReportTransfer('r', size, actual, read, elapsed);
-    }
-    result = sd_lab::Complete(read, size, actual);
-    if (result == FR_OK) {
-      if (stream) {
-        if (!SendPayload(offset, size)) result = kTransport;
-      } else if (!sd_lab::Matches(sector, offset, size)) {
-        result = sd_lab::kMismatch;
-      }
-    }
+    result = sd_lab::Complete(SD_READ(size, actual), size, actual);
+    if (result == FR_OK && !SendPayload(offset, size)) result = kTransport;
     offset += size;
   }
   if (result == FR_OK) {
     UINT actual = 0;
-    const FRESULT read = SD_READ(1U, actual);
-    result = sd_lab::Complete(read, 0U, actual);
+    result = sd_lab::Complete(SD_READ(1U, actual), 0U, actual);
   }
   return sd_lab::FirstFailure(result, SD_CLOSE());
 }
 
-int Write(uint32_t length, bool create, const char* path = kPath,
-          bool stream = false) {
-  const FRESULT opened =
-      SD_OPEN(path, FA_WRITE | (create ? FA_CREATE_NEW : FA_OPEN_EXISTING));
+// Streams host bytes into the file, 512 bytes (one sector) at a time.
+int Write(uint32_t length, const char* path) {
+  const FRESULT opened = SD_OPEN(path, FA_WRITE | FA_CREATE_ALWAYS);
   if (opened != FR_OK) return opened;
-  uint32_t offset = stream ? 0U : expected_length;
-  int result = f_size(&file) == offset ? SD_SEEK(offset) : sd_lab::kMismatch;
-  for (uint32_t remaining = length; result == FR_OK && remaining != 0U;) {
-    const UINT size = static_cast<UINT>(min(remaining, sizeof sector));
-    if (stream) {
-      if (!ReadPayload(offset, size)) {
-        result = kTransport;
-        break;
-      }
-    } else {
-      for (UINT i = 0; i < size; ++i) sector[i] = sd_lab::Pattern(offset + i);
-    }
+  int result = FR_OK;
+  for (uint32_t offset = 0; result == FR_OK && offset < length;) {
+    const UINT size = static_cast<UINT>(min(length - offset, sizeof sector));
     UINT actual = 0;
-    const uint32_t start = micros();
-    const FRESULT written = SD_WRITE(size, actual);
-    ReportTransfer('w', size, actual, written, micros() - start);
-    result = sd_lab::Complete(written, size, actual);
-    remaining -= size;
+    if (!ReadPayload(offset, size)) {
+      result = kTransport;
+    } else {
+      result = sd_lab::Complete(SD_WRITE(size, actual), size, actual);
+    }
     offset += size;
   }
-  if (result == FR_OK) {
-    const uint32_t start = micros();
-    const FRESULT synced = SD_SYNC();
-    ReportTransfer('s', 0U, 0U, synced, micros() - start);
-    result = synced;
-  }
-  const FRESULT closed = SD_CLOSE();
-  if (stream) {
-    snprintf(line, sizeof line, "SD_CLOSE fr=%u",
-             static_cast<unsigned>(closed));
-    Emit(line);
-  }
-  result = sd_lab::FirstFailure(result, closed);
-  if (result == FR_OK && !stream) {
-    result = Verify(offset, path);
-    if (result == FR_OK) expected_length = offset;
-  }
-  return result;
+  if (result == FR_OK) result = SD_SYNC();
+  return sd_lab::FirstFailure(result, SD_CLOSE());
 }
 
-int PrepareVolume(char phase, Partition& volume, LBA_t& fat) {
+int PrepareVolume(Partition& volume, LBA_t& fat) {
   const DSTATUS before = disk_status(0);
   const uint32_t started = micros();
   const DSTATUS after = disk_initialize(0);
@@ -427,24 +345,13 @@ int PrepareVolume(char phase, Partition& volume, LBA_t& fat) {
            static_cast<unsigned long>(clock),
            static_cast<unsigned long>(micros() - started));
   Emit(line);
-  if (phase == 'C' || phase == 'f' || phase == 'n' || !IsReady())
-    ReportTrace(phase);
-  if (!IsReady()) {
-    if (phase == 'f') {
-      fatfs_sd_release();
-      if (iw::avr128da28::ConfigureSpiRoute() ==
-          iw::avr128da28::PlatformResult::kOk)
-        ProbeReference('r');
-    }
-    return FR_NOT_READY;
-  }
+  ReportTrace('C');
+  if (!IsReady()) return FR_NOT_READY;
   if (clock != FATFS_SD_INIT_SPI_HZ) return kSequence;
   LBA_t sectors = 0;
   if (disk_ioctl(0, GET_SECTOR_COUNT, &sectors) != RES_OK || sectors == 0U)
     return FR_DISK_ERR;
-  capacity = sectors;
-  if (!sd_lab::FindPartition(phase == 'C' ? ReadSector : ReadTwice, sector,
-                             sectors, 0U, volume))
+  if (!sd_lab::FindPartition(ReadSector, sector, sectors, 0U, volume))
     return kBounds;
   using namespace fota::config;
   const LBA_t raw_end = kStorageRawLba + kStorageExtent / kStorageSectorBytes;
@@ -454,22 +361,19 @@ int PrepareVolume(char phase, Partition& volume, LBA_t& fat) {
   if (LoadLittleEndian16(sector + 11U) != sizeof sector || reserved == 0U ||
       reserved >= volume.count)
     return kBounds;
-  media_id = LoadLittleEndian32(
-      sector + (LoadLittleEndian16(sector + 22U) == 0U ? 67U : 39U));
   fat = volume.start + reserved;
-  return phase == 'C' || ReadTwice(fat, sector) ? FR_OK : FR_DISK_ERR;
+  return FR_OK;
 }
 
-int Mount(char phase, Partition& volume) {
+int Mount(Partition& volume) {
   LBA_t fat = 0;
-  const int ready = PrepareVolume(phase, volume, fat);
+  const int ready = PrepareVolume(volume, fat);
   if (ready != FR_OK) return ready;
   const uint32_t start = micros();
   const FRESULT mounted = SD_MOUNT();
-  const uint32_t elapsed = micros() - start;
   snprintf(line, sizeof line, "SD_MOUNT fr=%u ready=%u us=%lu",
            static_cast<unsigned>(mounted), IsReady() ? 1U : 0U,
-           static_cast<unsigned long>(elapsed));
+           static_cast<unsigned long>(micros() - start));
   Emit(line);
   if (mounted != FR_OK) return mounted;
   return filesystem.volbase == volume.start && filesystem.fatbase == fat
@@ -477,125 +381,24 @@ int Mount(char phase, Partition& volume) {
              : kBounds;
 }
 
-bool ApprovedVolume(Partition volume) {
-  return SamePartition(volume, approved) && capacity == approved_capacity &&
-         media_id == approved_id;
-}
-
-int FatFs(char phase) {
-  if (phase != 'n' && phase != 'f' && !selected) return kSequence;
-  if (!Start(phase, kPower)) return kSequence;
-  Partition volume{};
-  int result = Mount(phase, volume);
-  if (phase == 'n') {
-    reference_ok = selected = false;
-    const bool missing = result == FR_NOT_READY && !IsReady() &&
-                         trace.attempts == 1U && trace.first == 0xFFU;
-    fatfs_sd_invalidate(true);
-    return sd_lab::FirstFailure(missing && !IsReady() ? FR_OK : kSequence,
-                                SD_UNMOUNT());
-  }
-  if (result == FR_OK && phase == 'f') {
-    approved = volume;
-    approved_capacity = capacity;
-    approved_id = media_id;
-    snprintf(line, sizeof line, "SD_VOLUME start=%lu sectors=%lu capacity=%lu",
-             static_cast<unsigned long>(volume.start),
-             static_cast<unsigned long>(volume.count),
-             static_cast<unsigned long>(capacity));
-    Emit(line);
-    snprintf(line, sizeof line, "SD_MEDIA id=%08lX",
-             static_cast<unsigned long>(media_id));
-    Emit(line);
-  } else if (result == FR_OK && !ApprovedVolume(volume)) {
-    result = kBounds;
-  }
-  if (result == FR_OK && phase == 'v') result = Verify(kCampaignBytes);
-  if (result == FR_OK && (phase == 'w' || phase == 't' || MatrixPhase(phase))) {
-    writable = volume;
-    if (phase == 'w' && expected_length == 0U) {
-      result = Write(512U, true);
-    } else if (phase == 't' && expected_length != 0U &&
-               expected_length < kTrialBytes) {
-      result = Write(512U, false);
-    } else if (MatrixPhase(phase)) {
-      const auto index = static_cast<unsigned>(phase - '1');
-      uint32_t offset = kTrialBytes;
-      for (unsigned i = 0; i < index; ++i) offset += kSizes[i];
-      result =
-          expected_length == offset ? Write(kSizes[index], false) : kSequence;
-    } else {
-      result = kSequence;
-    }
-    writable = {};
-  }
-  result = sd_lab::FirstFailure(result, SD_UNMOUNT());
-  if (result == FR_OK && phase == 'w') {
-    Stop(false);
-    if (!Start(phase, kPower)) return kSequence;
-    result = Mount(phase, volume);
-    if (result == FR_OK) {
-      result = ApprovedVolume(volume) ? Verify(512U) : kBounds;
-    }
-    result = sd_lab::FirstFailure(result, SD_UNMOUNT());
-  }
-  if (phase == 'f') selected = result == FR_OK;
-  return result;
-}
-
-int Standalone(const char (&command)[7], uint32_t& length) {
+int Standalone(const char (&command)[3], uint32_t& length) {
   sd_lab::StandaloneFile experiment{};
-  const bool check = command[0] == 'C';
-  const sd_lab::Power power{kPower.lora, kPower.sd, !check && kPower.gnss};
-  if (!sd_lab::ParseStandalone(command, experiment) || (!check && !selected) ||
-      !Start(command[0], power))
+  if (!sd_lab::ParseStandalone(command, experiment) || !Start('C', kPower))
     return kSequence;
+  length = experiment.length;
   Partition volume{};
-  int result = Mount(command[0], volume);
-  if (result == FR_OK && !check && !ApprovedVolume(volume)) result = kBounds;
+  int result = Mount(volume);
   if (result == FR_OK) {
-    if (command[0] != 'V') {
-      writable = volume;
-      result = Write(experiment.length, true, experiment.path, true);
-      writable = {};
-    }
-    if (result == FR_OK)
-      result = Verify(experiment.length, experiment.path, command[0] != 'W');
+    writable = volume;  // diskio refuses writes outside the mounted FAT volume
+    result = Write(experiment.length, experiment.path);
+    writable = {};
+    if (result == FR_OK) result = Verify(experiment.length, experiment.path);
   }
   const FRESULT unmounted = SD_UNMOUNT();
   snprintf(line, sizeof line, "SD_UNMOUNT fr=%u",
            static_cast<unsigned>(unmounted));
   Emit(line);
-  if (result != FR_OK || unmounted != FR_OK) selected = false;
-  length = experiment.length;
   return sd_lab::FirstFailure(result, unmounted);
-}
-
-int Command(char phase) {
-  if (MatrixPhase(phase)) return FatFs(phase);
-  switch (phase) {
-    case 'p':
-      return Start(phase, kPower) == (kPower.lora && kPower.sd) ? FR_OK
-                                                                : kSequence;
-    case 'L':
-    case 'S':
-    case 'G':
-    case 'O':
-      return !Start('p', {phase == 'L', phase == 'S', phase == 'G'})
-                 ? FR_OK
-                 : kSequence;
-    case 'r':
-    case 'R':
-      return Reference(phase);
-    case 'f':
-    case 'w':
-    case 't':
-    case 'v':
-    case 'n':
-      return FatFs(phase);
-    default:
-      return kSequence;
-  }
 }
 
 }  // namespace
@@ -637,25 +440,19 @@ void loop() {
   debug::Service();
   if (!updi_uart_rx_poll()) return;
   const char phase = static_cast<char>(updi_uart_rx());
-  char command[7]{phase};
+  char command[3]{phase};
   uint32_t length = 0U;
   int result = kSequence;
-  if (phase == 'C' || phase == 'W' || phase == 'V') {
-    const uint32_t started = millis();
-    for (unsigned i = 1; i <= 5; ++i) {
-      const int value = ReadInput(started);
-      if (value < 0) break;
-      command[i] = static_cast<char>(value);
-    }
+  if (phase == 'C') {
+    const int id = ReadInput(millis());
+    if (id >= 0) command[1] = static_cast<char>(id);
     result = Standalone(command, length);
     Stop(true);
     snprintf(line, sizeof line, "SD_OFF disk=%02X", disk_status(0));
     Emit(line);
-  } else {
-    result = Command(phase);
-    Stop(phase == 'r' || phase == 'R' || phase == 'p' || phase == 'n' ||
-         phase == 'L' || phase == 'S' || phase == 'G' || phase == 'O');
-    length = phase == 'v' && result == FR_OK ? kCampaignBytes : expected_length;
+  } else if (phase == 'S') {
+    result = Start(phase, kPower) ? FR_OK : kSequence;
+    Stop(true);
   }
   snprintf(line, sizeof line, "SDLAB_DONE %s result=%u length=%lu drops=%u",
            command, static_cast<unsigned>(result),

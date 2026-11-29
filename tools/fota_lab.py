@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import secrets
 import time
 import tomllib
 from collections.abc import Callable, Mapping
@@ -23,19 +24,20 @@ from tools.fota_hil import BASELINE, OUTSIDE, authorize, digest, exact_hex, note
 LAB_HEX = ROOT / "lab/sd_lab/.pio/build/sd_lab/firmware.hex"
 ROLE = "receiver"
 ORIGINAL_SERIAL = "42032240221092150158013400000000"
-TRIAL_COUNT = 10
-TRANSFER_SIZES = (1, 127, 128, 511, 512, 513, 1024, 4096)
-STANDALONE_SIZES = (0, 1, 16, 255, 256, 511, 512, 513, 1023, 1024, 4096, 4097, 12544, 65536)
-STREAM_CASES = (7, 8, 11, 13, 14)
-TRIAL_BYTES = 512
+LAB_PAGES = 60
+# (command id, file on the card, size, first line): ASCII files for the SD check.
+SD_FILES = (
+    ("A", "a.bin", 512, "HELLO world 1"),
+    ("B", "b.bin", 512, "HELLO world 2"),
+    ("R", "r100k.bin", 102400, "HELLO world 3"),
+)
+SECTOR_BYTES = 512
 COMMAND_SECONDS = 20.0
 STREAM_SECONDS = 60.0
 OUTPUT_BYTES = 48
-MAX_TRIAL = 999
+_OK = "0"
 BOOT_MESSAGE = "[RECEIVER] SDLAB_READY f_cpu=4000000"
 _DONE = re.compile(r"\[RECEIVER\] SDLAB_DONE (\S+) result=(\d+) length=(\d+) drops=(\d+)")
-_VOLUME = re.compile(r"\[RECEIVER\] SD_VOLUME start=(\d+) sectors=(\d+) capacity=(\d+)")
-_MEDIA = re.compile(r"\[RECEIVER\] SD_MEDIA id=([0-9A-F]{8})")
 _INPUT = re.compile(r"\[RECEIVER\] SD_IN (\d+) (\d+)")
 _OUTPUT = re.compile(r"\[RECEIVER\] SD_OUT (\d+) ([0-9a-fA-F]+)")
 _OFF = "[RECEIVER] SD_OFF disk=01"
@@ -92,13 +94,16 @@ def backup_original(emit: Emit, target: EnrolledDevice, root: Path = BACKUP_ROOT
 def lab_row(
     path: Path, page_bytes: int, flash_bytes: int, state: Mapping[str, str]
 ) -> dict[str, Any]:
-    """Describe the lab HEX as a page-rounded write at the start of Flash on a backed-up board."""
+    """Describe the lab HEX as a write of the fixed authorized pages, padded with erased bytes."""
     data = path.read_bytes()
     memory = parse_intel_hex(data.decode("ascii"))
     if not memory or min(memory) != 0 or max(memory) >= flash_bytes:
         msg = "lab HEX must be a standalone Flash image starting at 0x0000"
         raise ValueError(msg)
-    end = -(-(max(memory) + 1) // page_bytes) * page_bytes
+    end = LAB_PAGES * page_bytes
+    if max(memory) >= end:
+        msg = f"lab image exceeds the authorized pages 0-{LAB_PAGES - 1}"
+        raise ValueError(msg)
     return {
         "write_range": [0, end],
         "flash_region": [0, flash_bytes],
@@ -216,7 +221,7 @@ def sd_command(
             elif consume is None or line == _OFF:
                 lines.append(line)
         if replies:
-            if replies != [(command, "0", str(length), "0")]:
+            if replies != [(command, _OK, str(length), _OK)]:
                 msg = f"SD command {command} failed: {replies}"
                 raise OSError(msg)
             return lines
@@ -224,15 +229,24 @@ def sd_command(
     raise OSError(msg)
 
 
-def _pattern(offset: int, size: int) -> bytes:
-    return bytes(((i * 29) ^ (i >> 8)) & 0xFF for i in range(offset, offset + size))
-
-
-def _suffix(case: int, trial: int) -> str:
-    if not 1 <= case <= len(STANDALONE_SIZES) or not 1 <= trial <= MAX_TRIAL:
-        msg = "SD case or trial is out of range"
-        raise ValueError(msg)
-    return f"{case:02}{trial:03}"
+def ascii_payload(header: str, size: int, token: Callable[[int], str] = secrets.token_hex) -> bytes:
+    """Return ``size`` ASCII bytes: the header line, then random ``keyNNNNN=hex`` lines."""
+    out = f"{header}\n".encode("ascii")
+    number = 1
+    while (left := size - len(out)) > 0:
+        fixed = len(f"key{number:05}=") + 1
+        if left < fixed + 1:
+            msg = f"size {size} is too small to end on a whole line"
+            raise ValueError(msg)
+        digits = min(32, left - fixed)
+        if 0 < left - fixed - digits < fixed + 1:
+            digits = left - 2 * fixed - 1
+            if digits < 1:
+                msg = f"size {size} is too small to end on a whole line"
+                raise ValueError(msg)
+        out += f"key{number:05}={token(16)[:digits]}\n".encode("ascii")
+        number += 1
+    return out
 
 
 def _read_frame(line: str, offset: int, length: int) -> bytes:
@@ -244,149 +258,76 @@ def _read_frame(line: str, offset: int, length: int) -> bytes:
     return bytes.fromhex(match[2])
 
 
-def _stream_write(
-    capture: Capture,
-    suffix: str,
-    length: int,
-    transfer: tuple[Callable[[str], None], Callable[[str], None]],
-    *,
-    power_cycle: bool,
-) -> None:
-    send_data, receive_data = transfer
-
-    def exchange_data(line: str) -> None:
-        if line.startswith("[RECEIVER] SD_IN "):
-            send_data(line)
-        else:
-            receive_data(line)
-
-    if power_cycle:
-        written = sd_command(capture, f"W{suffix}", length, send_data)
-    else:
-        written = sd_command(capture, f"C{suffix}", length, exchange_data)
-    if written.count(_OFF) != 1:
-        msg = f"missing rail-off evidence for S{suffix}.BIN"
-        raise OSError(msg)
-
-
-def stream_case(
-    capture: Capture, case: int, trial: int, *, power_cycle: bool = True
-) -> dict[str, Any]:
-    """Supply a file and compare its actual bytes after reopening it."""
-    suffix = _suffix(case, trial)
-    length = STANDALONE_SIZES[case - 1]
-    expected, actual = hashlib.sha256(), hashlib.sha256()
+def stream_file(capture: Capture, file_id: str, payload: bytes) -> dict[str, Any]:
+    """Send ``payload`` into one card file, read it back after reopening, and compare every byte."""
+    length = len(payload)
     sent = received = mismatches = 0
     first_mismatch = None
+    readback = bytearray()
 
-    def send_data(line: str) -> None:
-        nonlocal sent
-        match = _INPUT.fullmatch(line)
-        size = min(TRIAL_BYTES, length - sent)
-        if size <= 0 or match is None or tuple(map(int, match.groups())) != (sent, size):
-            msg = f"invalid SD write request at offset {sent}: {line}"
-            raise OSError(msg)
-        data = _pattern(sent, size)
-        capture.send(ROLE, data.hex().upper())
-        expected.update(data)
-        sent += size
-
-    def receive_data(line: str) -> None:
-        nonlocal received, mismatches, first_mismatch
+    def exchange(line: str) -> None:
+        nonlocal sent, received, mismatches, first_mismatch
+        if line.startswith("[RECEIVER] SD_IN "):
+            match = _INPUT.fullmatch(line)
+            size = min(SECTOR_BYTES, length - sent)
+            if size <= 0 or match is None or tuple(map(int, match.groups())) != (sent, size):
+                msg = f"invalid SD write request at offset {sent}: {line}"
+                raise OSError(msg)
+            capture.send(ROLE, payload[sent : sent + size].hex().upper())
+            sent += size
+            return
         if sent != length:
-            msg = f"incomplete write for S{suffix}.BIN: {sent}/{length}"
+            msg = f"incomplete write: {sent}/{length}"
             raise OSError(msg)
         data = _read_frame(line, received, length)
-        actual.update(data)
-        for index, (before, after) in enumerate(
-            zip(_pattern(received, len(data)), data, strict=True)
-        ):
-            different = before != after
-            mismatches += int(different)
-            if different and first_mismatch is None:
-                first_mismatch = received + index
+        readback.extend(data)
+        differing = [
+            i for i, (a, b) in enumerate(zip(payload[received:], data, strict=False)) if a != b
+        ]
+        mismatches += len(differing)
+        if differing and first_mismatch is None:
+            first_mismatch = received + differing[0]
         capture.send(ROLE, "+")
         received += len(data)
 
-    _stream_write(capture, suffix, length, (send_data, receive_data), power_cycle=power_cycle)
-    if sent != length:
-        msg = f"incomplete write for S{suffix}.BIN: {sent}/{length}"
+    written = sd_command(capture, f"C{file_id}", length, exchange)
+    if written.count(_OFF) != 1:
+        msg = f"missing rail-off evidence for C{file_id}"
         raise OSError(msg)
-    if power_cycle:
-        sd_command(capture, f"V{suffix}", length, receive_data)
-    if received != length:
-        msg = f"incomplete read-back for S{suffix}.BIN: {received}/{length}"
+    if sent != length or received != length:
+        msg = f"incomplete transfer for C{file_id}: sent {sent}, read {received}, expected {length}"
         raise OSError(msg)
     return {
-        "file": f"S{suffix}.BIN",
-        "bytes": received,
-        "expected_sha256": expected.hexdigest(),
-        "actual_sha256": actual.hexdigest(),
+        "bytes": length,
+        "sha256": hashlib.sha256(payload).hexdigest(),
         "mismatches": mismatches,
         "first_mismatch": first_mismatch,
+        "text": bytes(readback).decode("ascii", errors="replace"),
     }
 
 
-def _volume_plan(lines: list[str], image_sha256: str) -> dict[str, Any]:
-    volumes = [match.groups() for line in lines if (match := _VOLUME.fullmatch(line))]
-    if len(volumes) != 1:
-        msg = "capture does not contain exactly one mounted FAT volume"
-        raise ValueError(msg)
-    start, sectors, capacity = map(int, volumes[0])
-    if not (0 < start < capacity and 0 < sectors <= capacity - start):
-        msg = "mounted FAT volume bounds exceed the observed SD capacity"
-        raise ValueError(msg)
-    return {
-        "serial": ORIGINAL_SERIAL,
-        "image_sha256": image_sha256,
-        "fat_lba": [start, start + sectors],
-        "capacity_sectors": capacity,
-    }
-
-
-def media_plan(lines: list[str], image_sha256: str) -> dict[str, Any]:
-    """Bind the legacy write to the observed FAT volume and lab image."""
-    return {
-        **_volume_plan(lines, image_sha256),
-        "path": "0:/SDTEST.BIN",
-        "create_new_bytes": TRIAL_BYTES,
-        "append_trials": [TRIAL_BYTES] * TRIAL_COUNT,
-        "append_matrix": TRANSFER_SIZES,
-        "verify": "read every byte after intentional MCU reset",
-    }
-
-
-def stream_plan(lines: list[str], image_sha256: str, trial: int) -> dict[str, Any]:
-    """Bind exclusive file creation to this Receiver, lab image and observed FAT volume."""
-    ids = [match[1] for line in lines if (match := _MEDIA.fullmatch(line))]
-    if len(ids) != 1:
-        msg = "standalone stream requires one observed FAT volume ID"
-        raise ValueError(msg)
-    return {
-        **_volume_plan(lines, image_sha256),
-        "fat_volume_id": ids[0],
-        "trial": trial,
-        "create_new": {
-            f"S{_suffix(case, trial)}.BIN": STANDALONE_SIZES[case - 1] for case in STREAM_CASES
-        },
-        "verify": "unmount, switch shared rails off, reinitialize, reopen read-only and stream",
-    }
-
-
-def run_sd_case(capture: Capture, case: int, trial: int, *, power_cycle: bool) -> None:
-    """Report one file's evidence and stop if any byte differs."""
-    outcome = stream_case(capture, case, trial, power_cycle=power_cycle)
-    note(commands.terminal_emit, "sd-readback", outcome)
-    if outcome["mismatches"]:
-        msg = f"SD read-back mismatch in {outcome['file']} at {outcome['first_mismatch']}"
+def check_files(capture: Capture) -> dict[str, Any]:
+    """Write and verify a.bin, b.bin (different ASCII) and the 100 KiB ASCII file."""
+    files: list[dict[str, Any]] = []
+    for file_id, name, size, header in SD_FILES:
+        result = stream_file(capture, file_id, ascii_payload(header, size))
+        text = result.pop("text")
+        note(commands.terminal_emit, "sd-readback", {"file": name, **result})
+        if result["mismatches"]:
+            msg = f"SD read-back mismatch in {name} at {result['first_mismatch']}"
+            raise OSError(msg)
+        files.append({"file": name, **result, "text": text})
+    if files[0]["sha256"] == files[1]["sha256"]:
+        msg = "a.bin and b.bin are identical"
         raise OSError(msg)
-
-
-def run_sd_stream(capture: Capture, approval: str | None, plan: dict[str, Any]) -> None:
-    """Run the approved sizes in order and report the first failed physical boundary."""
-    authorize(approval, plan)
-    for case in STREAM_CASES:
-        run_sd_case(capture, case, plan["trial"], power_cycle=True)
+    total = sum(item["bytes"] for item in files)
+    return {
+        "files": files,
+        "files_verified": len(files),
+        "bytes_written": total,
+        "bytes_read": total,
+        "mismatches": sum(item["mismatches"] for item in files),
+    }
 
 
 def verify_installed(emit: Emit, target: EnrolledDevice) -> str:
@@ -403,29 +344,3 @@ def verify_installed(emit: Emit, target: EnrolledDevice) -> str:
         msg = "original Receiver does not contain the verified standalone lab image"
         raise ValueError(msg)
     return str(row["files"]["hex"]["sha256"])
-
-
-def run_sd_write(capture: Capture, approval: str | None, plan: dict[str, Any]) -> int:
-    """Execute only the approved file operations and verify persistence after reset."""
-    authorize(approval, plan)
-    length = TRIAL_BYTES
-    sd_command(capture, "w", length)
-    for _ in range(TRIAL_COUNT):
-        length += TRIAL_BYTES
-        sd_command(capture, "t", length)
-    for index, size in enumerate(TRANSFER_SIZES, 1):
-        length += size
-        sd_command(capture, str(index), length)
-    since = capture.sequence
-    capture.connect(ROLE, reset=True)
-    if not capture.wait(
-        lambda: BOOT_MESSAGE in capture.fresh_lines(ROLE, since),
-        COMMAND_SECONDS,
-    ):
-        msg = "SD lab did not become ready after reset"
-        raise OSError(msg)
-    if media_plan(sd_command(capture, "f"), plan["image_sha256"]) != plan:
-        msg = "FAT partition bounds changed after reset"
-        raise ValueError(msg)
-    sd_command(capture, "v", length)
-    return length

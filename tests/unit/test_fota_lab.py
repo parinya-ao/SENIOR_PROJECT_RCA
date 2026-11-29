@@ -1,5 +1,6 @@
 """The lab image is written only under the exact approval of its bytes and target."""
 
+import re
 from pathlib import Path
 from sys import executable
 from textwrap import dedent
@@ -29,11 +30,11 @@ def _root(tmp_path: Path, flash: bytes = b"\xff") -> Path:
     return tmp_path / "backups"
 
 
-def test_plan_binds_the_image_digest_and_a_page_rounded_range(tmp_path: Path) -> None:
-    """A different image or length is a different approval."""
+def test_plan_binds_the_image_digest_and_the_fixed_authorized_pages(tmp_path: Path) -> None:
+    """A different image is a different approval; the range is always pages 0-59."""
     root = _root(tmp_path)
     first = fota_lab.lab_plan(_hex(tmp_path, IMAGE), root)
-    assert first["write"] == [0, 1024]
+    assert first["write"] == [0, 30720]
     other = fota_lab.lab_plan(_hex(tmp_path, {**IMAGE, 7: 0x00}), root)
     assert digest(dict(first)) != digest(dict(other))
 
@@ -51,7 +52,8 @@ def test_flash_refuses_a_wrong_approval_before_touching_hardware(tmp_path: Path)
 def test_plan_states_the_erase_boundaries_and_forbids_chip_erase(tmp_path: Path) -> None:
     """The approval shows exactly which pages are erased."""
     plan = fota_lab.lab_plan(_hex(tmp_path, IMAGE), _root(tmp_path))
-    assert plan["erase"] == {"scope": "pages", "first_page": 0, "last_page": 1, "chip_erase": False}
+    erase = {"scope": "pages", "first_page": 0, "last_page": 59, "chip_erase": False}
+    assert plan["erase"] == erase
 
 
 def test_plan_changes_when_the_board_state_changes(tmp_path: Path) -> None:
@@ -108,72 +110,6 @@ def test_sd_command_rejects_incomplete_or_failed_evidence(reply: bytes) -> None:
         capture.close("receiver")
 
 
-def test_media_approval_is_bound_to_the_live_fat_extent() -> None:
-    """The test file is authorized only within the observed FAT volume."""
-    line = "[RECEIVER] SD_VOLUME start=2048 sectors=100000 capacity=120000"
-    plan = fota_lab.media_plan([line], "image-digest")
-    assert plan["fat_lba"] == [2048, 102048]
-    assert plan["path"] == "0:/SDTEST.BIN"
-    assert (
-        plan["create_new_bytes"] + sum(plan["append_trials"]) + sum(plan["append_matrix"]) == 12544
-    )
-    changed = fota_lab.media_plan([line.replace("100000", "99999")], "image-digest")
-    assert digest(plan) != digest(changed)
-    with pytest.raises(ValueError, match="bounds"):
-        fota_lab.media_plan([line.replace("120000", "100000")], "image-digest")
-
-
-@pytest.mark.parametrize("corrupt", [False, True])
-@pytest.mark.parametrize("power_cycle", [False, True])
-def test_standalone_compares_the_actual_bytes_returned_by_the_monitor(
-    corrupt: bool, power_cycle: bool
-) -> None:
-    """A basic check uses one command, and both modes catch corruption after reopening."""
-    case = 8 if power_cycle else 7
-    length = 513 if power_cycle else 512
-    suffix = f"{case:02}001"
-    command = ("W" if power_cycle else "C") + suffix
-    script = dedent(f"""\
-        import sys
-        def emit(line):
-            print('[RECEIVER] ' + line, flush=True)
-
-        command = {command!r}
-        assert sys.stdin.read(6) == command
-        emit('SD_IN 0 512')
-        data = bytearray.fromhex(sys.stdin.read(1024))
-        assert data[:4] == bytes([0, 29, 58, 87])
-        if {power_cycle!r}:
-            emit('SD_IN 512 1')
-            data += bytes.fromhex(sys.stdin.read(2))
-            assert data[-1] == 2
-            emit('SD_OFF disk=01')
-            emit(f'SDLAB_DONE {{command}} result=0 length={length} drops=0')
-            command = 'V{suffix}'
-            assert sys.stdin.read(6) == command
-        if {corrupt!r}:
-            data[-1] ^= 1
-        for offset in range(0, len(data), 48):
-            emit(f'SD_OUT {{offset}} {{data[offset:offset + 48].hex()}}')
-            assert sys.stdin.read(1) == '+'
-        emit('SD_OFF disk=01')
-        emit(f'SDLAB_DONE {{command}} result=0 length={length} drops=0')
-        sys.stdin.read()
-    """)
-    capture = Capture(
-        {"receiver": "fake"}, lambda _: None, launcher=lambda *_: [executable, "-u", "-c", script]
-    )
-    capture.connect("receiver")
-    try:
-        result = fota_lab.stream_case(capture, case, 1, power_cycle=power_cycle)
-    finally:
-        capture.close("receiver")
-    assert result["bytes"] == length
-    assert result["mismatches"] == int(corrupt)
-    assert result["first_mismatch"] == (length - 1 if corrupt else None)
-    assert (result["expected_sha256"] == result["actual_sha256"]) is not corrupt
-
-
 def test_sd_command_stops_on_unexpected_reset() -> None:
     """An apparently successful reply after a reset cannot advance the campaign."""
     script = (
@@ -191,19 +127,89 @@ def test_sd_command_stops_on_unexpected_reset() -> None:
         capture.close("receiver")
 
 
-def test_stream_approval_binds_the_observed_volume_and_new_file_names() -> None:
-    """The authorization names the exact five files and changes with the volume ID."""
-    volume = "[RECEIVER] SD_VOLUME start=2048 sectors=100000 capacity=120000"
-    media = "[RECEIVER] SD_MEDIA id=12ABCDEF"
-    plan = fota_lab.stream_plan([volume, media], "image", 3)
-    assert plan["create_new"] == {
-        "S07003.BIN": 512,
-        "S08003.BIN": 513,
-        "S11003.BIN": 4096,
-        "S13003.BIN": 12544,
-        "S14003.BIN": 65536,
-    }
-    assert digest(plan) != digest(fota_lab.stream_plan([volume, media], "image", 4))
-    assert digest(plan) != digest(fota_lab.stream_plan([volume, media[:-1] + "0"], "image", 3))
-    with pytest.raises(ValueError, match="volume ID"):
-        fota_lab.stream_plan([volume], "image", 3)
+def test_image_larger_than_the_authorized_pages_is_refused(tmp_path: Path) -> None:
+    """An image reaching page 60 is outside the authorized scope."""
+    with pytest.raises(ValueError, match="pages 0-59"):
+        fota_lab.lab_plan(_hex(tmp_path, {0: 1, 30720: 1}), _root(tmp_path))
+
+
+def test_ascii_payload_is_full_readable_key_value_text() -> None:
+    """Every size is filled exactly with printable ASCII lines after the header."""
+    for size in (512, 102400):
+        data = fota_lab.ascii_payload("HELLO world 1", size)
+        assert len(data) == size
+        lines = data.decode("ascii").split("\n")
+        assert lines[0] == "HELLO world 1"
+        assert lines[-1] == ""
+        assert all(re.fullmatch(r"key\d{5}=[0-9a-f]+", line) for line in lines[1:-1])
+
+
+def test_ascii_payloads_differ_between_calls() -> None:
+    """Random values make a.bin differ from b.bin even with the same header."""
+    assert fota_lab.ascii_payload("HELLO world 1", 512) != fota_lab.ascii_payload(
+        "HELLO world 1", 512
+    )
+
+
+def test_ascii_payload_rejects_a_size_smaller_than_one_line() -> None:
+    """A size that cannot end on a whole line is refused."""
+    with pytest.raises(ValueError, match="too small"):
+        fota_lab.ascii_payload("HELLO world 1", 20)
+
+
+MONITOR = dedent("""\
+    import sys
+    def emit(line):
+        print('[RECEIVER] ' + line, flush=True)
+
+    def serve(command, length, corrupt_at=None):
+        assert sys.stdin.read(2) == command
+        data = bytearray()
+        for offset in range(0, length, 512):
+            size = min(512, length - offset)
+            emit(f'SD_IN {offset} {size}')
+            data += bytes.fromhex(sys.stdin.read(2 * size))
+        if corrupt_at is not None:
+            data[corrupt_at] ^= 1
+        for offset in range(0, length, 48):
+            emit(f'SD_OUT {offset} {data[offset:offset + 48].hex()}')
+            assert sys.stdin.read(1) == '+'
+        emit('SD_OFF disk=01')
+        emit(f'SDLAB_DONE {command} result=0 length={length} drops=0')
+""")
+
+
+def _monitor(script: str) -> Capture:
+    capture = Capture(
+        {"receiver": "fake"}, lambda _: None, launcher=lambda *_: [executable, "-u", "-c", script]
+    )
+    capture.connect("receiver")
+    return capture
+
+
+def test_check_writes_and_verifies_the_three_files() -> None:
+    """a.bin, b.bin and the 100 KiB file are compared byte for byte by the host."""
+    script = MONITOR + "serve('CA', 512)\nserve('CB', 512)\nserve('CR', 102400)\nsys.stdin.read()\n"
+    capture = _monitor(script)
+    try:
+        report = fota_lab.check_files(capture)
+    finally:
+        capture.close("receiver")
+    assert [item["file"] for item in report["files"]] == ["a.bin", "b.bin", "r100k.bin"]
+    assert report["files_verified"] == 3
+    assert report["bytes_written"] == report["bytes_read"] == 103424
+    assert report["mismatches"] == 0
+    first, second = report["files"][:2]
+    assert first["text"] != second["text"]
+    assert first["text"].startswith("HELLO world 1\n")
+    assert second["text"].startswith("HELLO world 2\n")
+
+
+def test_check_reports_the_first_corrupt_byte_and_stops() -> None:
+    """A flipped byte on read-back fails the check at the right offset."""
+    capture = _monitor(MONITOR + "serve('CA', 512, corrupt_at=7)\nsys.stdin.read()\n")
+    try:
+        with pytest.raises(OSError, match=r"a\.bin at 7"):
+            fota_lab.check_files(capture)
+    finally:
+        capture.close("receiver")

@@ -8,6 +8,7 @@
 
 struct Pins {
   bool routes = true;
+  bool safe = true;
   char events[16]{};
   unsigned count = 0;
 
@@ -28,7 +29,11 @@ struct Pins {
     assert(ms == 1000U);
     Record('m');
   }
-  void IdleBus() { Record('H'); }
+  bool SharedBusSafe() {
+    Record('P');
+    return safe;
+  }
+  void IdleBus(bool radio) { Record(radio ? 'H' : 'h'); }
   void CheckLoRaLiveness() { Record('V'); }
 };
 
@@ -83,43 +88,45 @@ int main() {
   FileEvidence();
   Removal();
   FileContract();
-  const char* expected[]{"Igls", "IgLusV", "IglSu", "IgRLuSuHm",
-                         "IGls", "IGLusV", "IGlSu", "IGRLuSuHm"};
+  const char* expected[]{"Igls", "IgLusV", "IglSuPRhm", "IgLuSuHmR",
+                         "IGls", "IGLusV", "IGlSuPRhm", "IGLuSuHmR"};
   for (unsigned mask = 0; mask < 8U; ++mask) {
     const sd_lab::Power power{(mask & 1U) != 0, (mask & 2U) != 0,
                               (mask & 4U) != 0};
     Pins pins;
     const auto result = sd_lab::Start(pins, power);
-    assert((result == sd_lab::Bus::kReady) == (power.lora && power.sd));
+    assert((result == sd_lab::Bus::kReady) == power.sd);
     assert(strcmp(pins.events, expected[mask]) == 0);
   }
   Pins failed;
   failed.routes = false;
   assert(sd_lab::Start(failed, {true, true, false}) ==
          sd_lab::Bus::kRouteFailed);
-  assert(strcmp(failed.events, "IgR") == 0);
+  assert(strcmp(failed.events, "IgLuSuHmR") == 0);
+  // SD-only: a clamped shared line stops the sequence before SPI1 is routed.
+  Pins unsafe;
+  unsafe.safe = false;
+  assert(sd_lab::Start(unsafe, {false, true, false}) == sd_lab::Bus::kUnsafe);
+  assert(strcmp(unsafe.events, "IglSuP") == 0);
 }
 
 void FileEvidence() {
   sd_lab::StandaloneFile standalone{};
-  assert(sd_lab::ParseStandalone("C07001", standalone));
-  assert(strcmp(standalone.path, "0:/S07001.BIN") == 0);
+  assert(sd_lab::ParseStandalone("CA", standalone));
+  assert(strcmp(standalone.path, "0:/A.BIN") == 0);
   assert(standalone.length == 512U);
-  assert(sd_lab::ParseStandalone("V14001", standalone));
-  assert(strcmp(standalone.path, "0:/S14001.BIN") == 0);
-  assert(standalone.length == 65536UL);
-  assert(sd_lab::ParseStandalone("W01099", standalone));
-  assert(standalone.length == 0U);
-  assert(!sd_lab::ParseStandalone("W07000", standalone));
-  assert(!sd_lab::ParseStandalone("W15001", standalone));
-  assert(!sd_lab::ParseStandalone("W07X01", standalone));
-  constexpr BYTE expected[]{0, 29, 58, 87};
-  constexpr BYTE corrupt[]{0, 29, 57, 87};
+  assert(sd_lab::ParseStandalone("CB", standalone));
+  assert(strcmp(standalone.path, "0:/B.BIN") == 0);
+  assert(standalone.length == 512U);
+  assert(sd_lab::ParseStandalone("CR", standalone));
+  assert(strcmp(standalone.path, "0:/R100K.BIN") == 0);
+  assert(standalone.length == 102400UL);
+  assert(!sd_lab::ParseStandalone("CX", standalone));
+  assert(!sd_lab::ParseStandalone("WA", standalone));
+  assert(!sd_lab::ParseStandalone("Ca", standalone));
   assert(sd_lab::Complete(FR_OK, 4U, 3U) == sd_lab::kShort);
   assert(sd_lab::Complete(FR_DISK_ERR, 4U, 4U) == FR_DISK_ERR);
   assert(sd_lab::Complete(FR_OK, 4U, 4U) == FR_OK);
-  assert(sd_lab::Matches(expected, 0, sizeof expected));
-  assert(!sd_lab::Matches(corrupt, 0, sizeof corrupt));
   assert(sd_lab::FirstFailure(FR_DISK_ERR, FR_OK) == FR_DISK_ERR);
   assert(sd_lab::FirstFailure(sd_lab::kShort, FR_DISK_ERR) == sd_lab::kShort);
 }

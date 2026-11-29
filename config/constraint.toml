@@ -1,7 +1,7 @@
 # GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/constraint.toml
 # Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
 # Source SHA256 (config.toml+constraint.toml): 2aec7870b0218b6e4eba8b8c28a1575db73676c2067813a2e0880e56c30dc874
-# Upstream commit: 04ea21ec7ee55ade50ad20257064381b2a8f1763
+# Upstream commit: b5186d3f3ea8f31d99b9caa241e873bdb8ee523c
 # Hardware and hard-to-change engineering constraints (primitives only).
 # Derived quantities (boot bytes, app start/pages, fuses, capacities) are computed
 # by payload.constants.load_contract; never declare them here.
