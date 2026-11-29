@@ -70,6 +70,19 @@ def test_power_and_fatfs_contracts(tmp_path: Path) -> None:
     run([str(_build(tmp_path, "sd-lab", ["tests/fota/sd_lab_test.cpp", *DRIVER]))], check=True)  # noqa: S603
 
 
+def test_sd_transport_does_not_require_application_debug_configuration(tmp_path: Path) -> None:
+    """The lab must send UPDI frames even without the production configuration header."""
+    executable = _build(
+        tmp_path,
+        "sd-transport",
+        ["tests/fota/debug_test.cpp", "src/shared/debug/debug.cpp"],
+        "-DIW_DEBUG_REQUIRED",
+        "-Isrc",
+        "-Istable_lib/updi_uart",
+    )
+    run([str(executable)], check=True)  # noqa: S603
+
+
 def test_sd_protocol_through_diskio(tmp_path: Path) -> None:
     """Drive the production SD driver through diskio against a card that speaks SPI mode."""
     executable = _build(

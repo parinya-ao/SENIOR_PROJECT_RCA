@@ -14,8 +14,8 @@ inline constexpr uint16_t kQueueBytes = 1024U;
 
 /// Queues one `[role] message` line. Strings are borrowed for the call and
 /// truncated to kRoleLimit/kMessageLimit bytes. Nothing is queued when
-/// `[debug] enabled` is false or the UPDI link is off; a record that does not
-/// fit is dropped whole and counted. Foreground only; not ISR-safe.
+/// the UPDI link is off or logging is disabled by the build. A record that
+/// does not fit is dropped whole and counted. Foreground only; not ISR-safe.
 void Log(const char* role, const char* message);
 
 /// Transmits at most one queued byte when the UPDI mailbox is ready. Call once

@@ -234,8 +234,8 @@ struct SdModel {
         break;
       case 17: {
         const uint32_t lba = block_addressed ? arg : arg / 512U;
-        const bool bad = (!block_addressed && (arg % 512U) != 0U) ||
-                         lba >= sectors;
+        const bool bad =
+            (!block_addressed && (arg % 512U) != 0U) || lba >= sectors;
         const bool injected = block_cmds++ >= fail_after;
         if (R1(17, injected ? 0x04 : bad ? 0x40 : 0x00) && LastR1() == 0U) {
           PushBlock(nullptr, lba);
@@ -244,8 +244,8 @@ struct SdModel {
       }
       case 24: {
         const uint32_t lba = block_addressed ? arg : arg / 512U;
-        const bool bad = (!block_addressed && (arg % 512U) != 0U) ||
-                         lba >= sectors;
+        const bool bad =
+            (!block_addressed && (arg % 512U) != 0U) || lba >= sectors;
         const bool injected = block_cmds++ >= fail_after;
         if (R1(24, injected ? 0x04 : bad ? 0x40 : 0x00) && LastR1() == 0U) {
           write_lba_ = lba;
@@ -270,10 +270,10 @@ struct SdModel {
         break;
       case 58:
         if (R1(58, idle_bit) && LastR1() <= 1U) {
-          const uint32_t value =
-              ocr_override ? ocr
-                           : (idle_ ? 0x00FF8000UL : 0x80FF8000UL) |
-                                 (kind == kSdhc ? 0x40000000UL : 0UL);
+          const uint32_t value = ocr_override
+                                     ? ocr
+                                     : (idle_ ? 0x00FF8000UL : 0x80FF8000UL) |
+                                           (kind == kSdhc ? 0x40000000UL : 0UL);
           Push(static_cast<uint8_t>(value >> 24U));
           Push(static_cast<uint8_t>(value >> 16U));
           Push(static_cast<uint8_t>(value >> 8U));

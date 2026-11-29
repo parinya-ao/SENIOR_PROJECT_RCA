@@ -67,24 +67,29 @@ bool Save(const char* path) {
   return fclose(image) == 0 && whole;
 }
 
-
 namespace api {
 
 bool direct = false;
 
-FRESULT Mount(FATFS& fs) { return direct ? f_mount(&fs, "0:", 1) : ff::Mount(fs); }
+FRESULT Mount(FATFS& fs) {
+  return direct ? f_mount(&fs, "0:", 1) : ff::Mount(fs);
+}
 FRESULT Unmount() { return direct ? f_mount(nullptr, "0:", 0) : ff::Unmount(); }
 FRESULT Open(FIL& f, const TCHAR* path, BYTE mode) {
   return direct ? f_open(&f, path, mode) : ff::Open(f, path, mode);
 }
 FRESULT Read(FIL& f, void* data, UINT size, UINT& actual) {
-  return direct ? f_read(&f, data, size, &actual) : ff::Read(f, data, size, actual);
+  return direct ? f_read(&f, data, size, &actual)
+                : ff::Read(f, data, size, actual);
 }
 FRESULT Write(FIL& f, const void* data, UINT size, UINT& actual) {
-  return direct ? f_write(&f, data, size, &actual) : ff::Write(f, data, size, actual);
+  return direct ? f_write(&f, data, size, &actual)
+                : ff::Write(f, data, size, actual);
 }
 FRESULT Sync(FIL& f) { return direct ? f_sync(&f) : ff::Sync(f); }
-FRESULT Seek(FIL& f, FSIZE_t offset) { return direct ? f_lseek(&f, offset) : ff::Seek(f, offset); }
+FRESULT Seek(FIL& f, FSIZE_t offset) {
+  return direct ? f_lseek(&f, offset) : ff::Seek(f, offset);
+}
 FRESULT Close(FIL& f) { return direct ? f_close(&f) : ff::Close(f); }
 
 }  // namespace api
@@ -124,7 +129,9 @@ int ReadPattern(FIL& source, uint32_t total, UINT chunk, uint32_t& read,
   return FR_OK;
 }
 
-void Name(char* path, uint32_t size) { snprintf(path, 24, "0:/S%lu.BIN", static_cast<unsigned long>(size)); }
+void Name(char* path, uint32_t size) {
+  snprintf(path, 24, "0:/S%lu.BIN", static_cast<unsigned long>(size));
+}
 
 int Create(const char* path, uint32_t size, UINT chunk, uint32_t& written) {
   int result = api::Open(file, path, FA_WRITE | FA_CREATE_NEW);
@@ -148,7 +155,6 @@ int Verify(const char* path, uint32_t size, UINT chunk, uint32_t& read,
   }
   return sd_lab::FirstFailure(result, api::Close(file));
 }
-
 
 void HelperContracts() {
   CASE("CHECK-01 Complete write");
@@ -252,7 +258,8 @@ void Partitions() {
   valid.Entry(0, 0x0C, 2048, 126976);
   valid.Entry(1, 0xDA, 129024, 2048);
   CASE("PART-01 Valid MBR");
-  CHECK(sd_lab::MountedPartition(Reader{valid.sector, boot, 2048}, scratch, kCapacity, 2048, volume));
+  CHECK(sd_lab::MountedPartition(Reader{valid.sector, boot, 2048}, scratch,
+                                 kCapacity, 2048, volume));
   CHECK(volume.start == 2048U && volume.count == total);
 
   CASE("PART-02 Invalid MBR signature, each byte alone");
@@ -261,7 +268,8 @@ void Partitions() {
     if (bad != 1U) mbr.sector[510] = 0x00;
     if (bad != 0U) mbr.sector[511] = 0x00;
     volume = {};
-    CHECK(!sd_lab::MountedPartition(Reader{mbr.sector, boot, 2048}, scratch, kCapacity, 2048, volume));
+    CHECK(!sd_lab::MountedPartition(Reader{mbr.sector, boot, 2048}, scratch,
+                                    kCapacity, 2048, volume));
   }
 
   CASE("PART-03 Failed sector-zero read");
@@ -271,20 +279,25 @@ void Partitions() {
   CHECK(!sd_lab::MountedPartition(failing, scratch, kCapacity, 2048, volume));
 
   CASE("PART-04 Invalid partition geometry");
-  const uint32_t geometry[][3]{{0x0C, 0, 100}, {0x0C, 2048, 0}, {0x00, 2048, 100},
-                               {0x0C, kCapacity, 10}, {0x0C, 2048, kCapacity}};
+  const uint32_t geometry[][3]{{0x0C, 0, 100},
+                               {0x0C, 2048, 0},
+                               {0x00, 2048, 100},
+                               {0x0C, kCapacity, 10},
+                               {0x0C, 2048, kCapacity}};
   for (const auto& g : geometry) {
     Mbr mbr;
     mbr.Entry(0, static_cast<BYTE>(g[0]), g[1], g[2]);
     volume = {};
-    CHECK(!sd_lab::MountedPartition(Reader{mbr.sector, boot, 2048}, scratch, kCapacity, 2048, volume));
+    CHECK(!sd_lab::MountedPartition(Reader{mbr.sector, boot, 2048}, scratch,
+                                    kCapacity, 2048, volume));
   }
 
   CASE("PART-05 Overlapping partitions");
   Mbr overlap = valid;
   overlap.Entry(1, 0xDA, 100000, 3072);
   volume = {};
-  CHECK(!sd_lab::MountedPartition(Reader{overlap.sector, boot, 2048}, scratch, kCapacity, 2048, volume));
+  CHECK(!sd_lab::MountedPartition(Reader{overlap.sector, boot, 2048}, scratch,
+                                  kCapacity, 2048, volume));
 
   CASE("PART-06 First and last allowed sector");
   CHECK(sd_lab::Contains({2048, total}, 2048, 1));
@@ -292,8 +305,10 @@ void Partitions() {
 
   CASE("PART-07 Mounted volume is not in the table");
   volume = {};
-  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, boot, 4096}, scratch, kCapacity, 4096, volume));
-  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, boot, 0}, scratch, kCapacity, 0, volume));
+  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, boot, 4096}, scratch,
+                                  kCapacity, 4096, volume));
+  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, boot, 0}, scratch,
+                                  kCapacity, 0, volume));
 
   CASE("PART-08 Boot sector unreadable or larger than its partition");
   Reader no_boot{valid.sector, boot, 2048};
@@ -303,17 +318,22 @@ void Partitions() {
   BYTE huge[512]{};
   huge[34] = 0xFF;
   volume = {};
-  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, huge, 2048}, scratch, kCapacity, 2048, volume));
+  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, huge, 2048}, scratch,
+                                  kCapacity, 2048, volume));
   BYTE zero_total[512]{};
   volume = {};
-  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, zero_total, 2048}, scratch, kCapacity, 2048, volume));
+  CHECK(!sd_lab::MountedPartition(Reader{valid.sector, zero_total, 2048},
+                                  scratch, kCapacity, 2048, volume));
 
   CASE("PART-09 Real formatted card");
   Restore();
   CHECK(api::Mount(filesystem) == FR_OK);
   volume = {};
-  const auto read = [](LBA_t lba, BYTE* out) { return disk_read(0, out, lba, 1) == RES_OK; };
-  CHECK(sd_lab::MountedPartition(read, scratch, kSectors, filesystem.volbase, volume));
+  const auto read = [](LBA_t lba, BYTE* out) {
+    return disk_read(0, out, lba, 1) == RES_OK;
+  };
+  CHECK(sd_lab::MountedPartition(read, scratch, kSectors, filesystem.volbase,
+                                 volume));
   CHECK(volume.start == kVolume.start && volume.count == kVolume.count);
   CHECK(api::Unmount() == FR_OK);
 }
@@ -397,7 +417,8 @@ void Lifecycle() {
   CASE("FATFS-11 Verify every byte");
   CHECK(mismatch == sd_lab::kNoMismatch);
   printf("[INTEGRATION] Verify %lu/%lu\n",
-         static_cast<unsigned long>(mismatch == sd_lab::kNoMismatch ? read : mismatch),
+         static_cast<unsigned long>(mismatch == sd_lab::kNoMismatch ? read
+                                                                    : mismatch),
          static_cast<unsigned long>(kCampaign));
 
   CASE("FATFS-12 End-of-file behavior");
@@ -422,7 +443,8 @@ void Lifecycle() {
   CHECK(read == kCampaign && mismatch == sd_lab::kNoMismatch);
   CHECK(position == kCampaign);
   printf("[INTEGRATION] Remount verify %lu/%lu\n",
-         static_cast<unsigned long>(read), static_cast<unsigned long>(kCampaign));
+         static_cast<unsigned long>(read),
+         static_cast<unsigned long>(kCampaign));
 
   CASE("FATFS-17 Append");
   CHECK(api::Open(file, path, FA_WRITE | FA_OPEN_APPEND) == FR_OK);
@@ -446,8 +468,9 @@ void InvalidFilesystem() {
 }
 
 void SizeMatrix() {
-  constexpr uint32_t kSizes[]{0,   1,   2,    127,  128,  255,  256,  511, 512,
-                              513, 1023, 1024, 1025, 4095, 4096, 4097, 12544};
+  constexpr uint32_t kSizes[]{0,    1,    2,    127,  128,  255,
+                              256,  511,  512,  513,  1023, 1024,
+                              1025, 4095, 4096, 4097, 12544};
   constexpr UINT kChunks[]{1, 37, 512};
   Restore();
   CHECK(api::Mount(filesystem) == FR_OK);
@@ -564,7 +587,8 @@ void DiskFull() {
   Restore();
   const BYTE* boot = pristine + 2048U * 512U;
   const uint32_t reserved = boot[14] | (static_cast<uint32_t>(boot[15]) << 8U);
-  const uint32_t fat_sectors = boot[36] | (static_cast<uint32_t>(boot[37]) << 8U) |
+  const uint32_t fat_sectors = boot[36] |
+                               (static_cast<uint32_t>(boot[37]) << 8U) |
                                (static_cast<uint32_t>(boot[38]) << 16U) |
                                (static_cast<uint32_t>(boot[39]) << 24U);
   const uint32_t clusters = kVolume.count - reserved - 2U * fat_sectors;
@@ -599,7 +623,8 @@ void Persistence() {
   CHECK(Verify(path, kCampaign, 512, read, mismatch, position) == FR_OK);
   CHECK(read == kCampaign && mismatch == sd_lab::kNoMismatch);
   printf("[INTEGRATION] Simulated reset persistence %lu/%lu\n",
-         static_cast<unsigned long>(read), static_cast<unsigned long>(kCampaign));
+         static_cast<unsigned long>(read),
+         static_cast<unsigned long>(kCampaign));
   CHECK(api::Unmount() == FR_OK);
 }
 
@@ -627,7 +652,8 @@ void RandomCampaign() {
     const uint32_t pick = Next() % 10U;
     if (!open) {
       if (pick < 6U) {
-        CHECK(api::Open(file, "0:/RAND.BIN", FA_READ | FA_WRITE | FA_OPEN_ALWAYS) == FR_OK);
+        CHECK(api::Open(file, "0:/RAND.BIN",
+                        FA_READ | FA_WRITE | FA_OPEN_ALWAYS) == FR_OK);
         open = true;
         position = 0;
       } else if (pick < 8U) {
@@ -649,7 +675,8 @@ void RandomCampaign() {
         model[position + i] = transfer[i % 512U];
         if (i % 512U == 511U || i + 1U == length) {
           const UINT part = i % 512U + 1U;
-          CHECK(api::Write(file, transfer, part, actual) == FR_OK && actual == part);
+          CHECK(api::Write(file, transfer, part, actual) == FR_OK &&
+                actual == part);
         }
       }
       position += length;
@@ -716,9 +743,11 @@ void Ranges() {
 
 bool OutsideVolumeUntouched() {
   const size_t volume_start = static_cast<size_t>(kVolume.start) * 512U;
-  const size_t volume_end = (static_cast<size_t>(kVolume.start) + kVolume.count) * 512U;
+  const size_t volume_end =
+      (static_cast<size_t>(kVolume.start) + kVolume.count) * 512U;
   return memcmp(medium, pristine, volume_start) == 0 &&
-         memcmp(medium + volume_end, pristine + volume_end, kImageBytes - volume_end) == 0;
+         memcmp(medium + volume_end, pristine + volume_end,
+                kImageBytes - volume_end) == 0;
 }
 
 void Campaign(const char* output) {

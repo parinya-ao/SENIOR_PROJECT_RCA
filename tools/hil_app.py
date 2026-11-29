@@ -1,10 +1,14 @@
 """Typer commands of the hardware-in-the-loop bench; every result streams to the terminal."""
 
+import json
 import os
 from argparse import Namespace
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 import typer
@@ -17,6 +21,7 @@ from tools.adapters.capture import Capture
 from tools.contract.loader import load_contract
 from tools.core.errors import FirmwareError
 from tools.device_detection.evidence import DeviceRole
+from tools.device_detection.firmware_events import CapturedLine, StreamKind
 from tools.device_detection.hardware_registry import EnrolledDevice, load_hardware_registry
 from tools.contract.schema import Contract
 from tools.firmware.deploy import (
@@ -30,6 +35,7 @@ from tools.firmware.deploy import (
 )
 from tools.firmware.domain import FirmwareFormat, FirmwareMetadata, ValidatedFirmware
 from tools.firmware.service import contract_mcu, validate
+from tools.fota_backup import BACKUP_ROOT
 from tools.fota_backup import take as take_backup
 from tools.fota_gateway import deploy_external
 from tools.fota_monitor import sink_for, watch
@@ -50,6 +56,7 @@ ROLE_KEYS = {"sender": "gateway", "receiver": "receiver"}
 CAMPAIGN_EXECUTOR = "campaign"
 EXIT_INTERRUPTED = 130
 Approval = Annotated[str | None, typer.Option("--approval", help="Approved plan digest.")]
+BackupRoot = Annotated[Path, typer.Option("--backup-root", help="Verified backup directory.")]
 Suite = Annotated[str | None, typer.Option("--suite", help="smoke|e2e|rf|recovery|security|all")]
 Case = Annotated[str | None, typer.Option("--case", help="One named scenario case.")]
 Verbosity = Annotated[str, typer.Option("--verbosity", help="INFO, DEBUG or TRACE.")]
@@ -491,11 +498,11 @@ def backup(role: str, approval: Approval = None) -> None:
 
 
 @hil_app.command("lab-flash")
-def lab_flash(approval: Approval = None) -> None:
+def lab_flash(approval: Approval = None, backup_root: BackupRoot = BACKUP_ROOT) -> None:
     """Write the lab SD probe image to the Receiver after approval."""
     out = _renderer("lab-flash")
     try:
-        plan = fota_lab.lab_plan()
+        plan = fota_lab.lab_plan(root=backup_root)
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", f"cannot prepare original Receiver image or backup: {exc}")
         raise typer.Exit(EXIT_BLOCKED) from exc
@@ -503,12 +510,8 @@ def lab_flash(approval: Approval = None) -> None:
     if approval is None:
         out.status("INFO", "LAB", f"Approval digest {fota_hil.digest(dict(plan))}")
         raise typer.Exit(EXIT_BLOCKED)
-    held = commands.check_port_owners(commands.terminal_emit)
-    if held:
-        out.status("BLOCK", "LAB", f"adapter already owned: {', '.join(held)}")
-        raise typer.Exit(EXIT_BLOCKED)
     try:
-        fota_lab.flash_lab(commands.terminal_emit, approval)
+        fota_lab.flash_lab(commands.terminal_emit, approval, root=backup_root)
     except PermissionError as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc
@@ -519,14 +522,12 @@ def lab_flash(approval: Approval = None) -> None:
 
 
 @hil_app.command("lab-backup")
-def lab_backup() -> None:
+def lab_backup(backup_root: BackupRoot = BACKUP_ROOT) -> None:
     """Verify the original Receiver and privately back up its memory without board writes."""
     out = _renderer("lab-backup")
-    if commands.check_port_owners(commands.terminal_emit):
-        raise typer.Exit(EXIT_BLOCKED)
     try:
         target = fota_lab.original_receiver()
-        hashes = fota_lab.backup_original(commands.terminal_emit, target)
+        hashes = fota_lab.backup_original(commands.terminal_emit, target, backup_root)
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc
@@ -535,36 +536,115 @@ def lab_backup() -> None:
         out.status("PASS", "BACKUP", f"{name} sha256 {value}")
 
 
+@contextmanager
+def _sd_capture(out: Renderer, target: EnrolledDevice, image: str) -> Iterator[Capture]:
+    folder = ROOT / "artifacts" / "sd-lab"
+    folder.mkdir(parents=True, exist_ok=True)
+    render = sink_for(out)
+    with (
+        NamedTemporaryFile(mode="w", dir=folder, suffix=".jsonl", delete=False) as transcript,
+        Path(transcript.name).with_suffix(".stdout").open("xb") as stdout,
+        Path(transcript.name).with_suffix(".stderr").open("xb") as stderr,
+    ):
+        out.status("INFO", "LAB", f"evidence {transcript.name}")
+
+        def record(value: object) -> None:
+            transcript.write(json.dumps(value) + "\n")
+            transcript.flush()
+
+        record(
+            {
+                "start_utc": datetime.now(UTC).isoformat(),
+                "serial": target.serial_number.hex(),
+                "port": target.port_path,
+                "image_sha256": image,
+                "attach": "AVRDUDE verification reset before the live monitor",
+            }
+        )
+        last_stage = None
+
+        def sink(line: CapturedLine) -> None:
+            nonlocal last_stage
+            record(asdict(line))
+            if line.stream is StreamKind.STDOUT and line.text.startswith("[RECEIVER] SD_"):
+                if line.text.startswith(("[RECEIVER] SD_IN ", "[RECEIVER] SD_OUT ")):
+                    return
+                last_stage = line.text
+            if line.stream is not StreamKind.HOST:
+                render(line)
+
+        def raw_sink(_role: str, kind: StreamKind, data: bytes) -> None:
+            stream = stdout if kind is StreamKind.STDOUT else stderr
+            stream.write(data)
+            stream.flush()
+
+        capture = Capture({fota_lab.ROLE: target.port_path}, sink, raw_sink=raw_sink)
+        try:
+            capture.connect(fota_lab.ROLE)
+            if not capture.wait(
+                lambda: fota_lab.BOOT_MESSAGE in capture.fresh_lines(fota_lab.ROLE, 0),
+                fota_lab.COMMAND_SECONDS,
+            ):
+                msg = "verified lab image did not report ready after programmer attach"
+                raise OSError(msg)
+            yield capture
+        finally:
+            code = capture.close(fota_lab.ROLE)
+            record(
+                {
+                    "end_utc": datetime.now(UTC).isoformat(),
+                    "monitor_exit": code,
+                    "last_stage": last_stage,
+                }
+            )
+        if code != 0 or capture.integrity(fota_lab.ROLE).overflowed:
+            msg = f"UPDI capture incomplete, monitor exit {code}"
+            raise OSError(msg)
+
+
 @hil_app.command("lab-sd")
-def lab_sd(mode: Annotated[str, typer.Argument()] = "probe", approval: Approval = None) -> None:
-    """Run probe, write, missing, power, or reference-pullup on the original Receiver."""
+def lab_sd(
+    mode: Annotated[str, typer.Argument()] = "probe",
+    approval: Approval = None,
+    trial: Annotated[int, typer.Option(min=1, max=fota_lab.MAX_TRIAL)] = 1,
+) -> None:
+    """Check 512 bytes on the original Receiver or run a named diagnostic."""
     out = _renderer("lab-sd", Level.TRACE)
+    check_mode = "check"
     write_mode = "write"
-    diagnostics = {"missing": "n", "power": "pLSGO", "reference-pullup": "R"}
-    if mode not in {"probe", write_mode, *diagnostics}:
+    stream_mode = "stream"
+    diagnostics = {"missing": "n", "power": "p", "reference-pullup": "R"}
+    if mode not in {check_mode, "probe", stream_mode, write_mode, *diagnostics}:
         msg = f"unknown SD lab mode: {mode}"
         raise typer.BadParameter(msg)
-    if commands.check_port_owners(commands.terminal_emit):
-        raise typer.Exit(EXIT_BLOCKED)
     try:
         target = fota_lab.original_receiver()
         image = fota_lab.verify_installed(commands.terminal_emit, target)
-        capture = Capture({fota_lab.ROLE: target.port_path}, sink_for(out))
-        try:
-            capture.connect(fota_lab.ROLE)
+        if mode == check_mode:
+            with _sd_capture(out, target, image) as capture:
+                fota_lab.run_sd_case(capture, fota_lab.STREAM_CASES[0], trial, power_cycle=False)
+            out.status("PASS", "LAB", "512 bytes written and read back with zero mismatches")
+            return
+        with _sd_capture(out, target, image) as capture:
             if mode in diagnostics:
                 for command in diagnostics[mode]:
                     fota_lab.sd_command(capture, command)
                 return
-            fota_lab.sd_command(capture, "r")
-            plan = fota_lab.media_plan(fota_lab.sd_command(capture, "f"), image)
-            fota_hil.note(commands.terminal_emit, "lab-media-plan", plan)
-            out.status("INFO", "LAB", f"SD write approval digest {fota_hil.digest(plan)}")
-            if mode == write_mode:
+            lines = fota_lab.sd_command(capture, "f")
+            if mode in {"probe", stream_mode}:
+                plan = fota_lab.stream_plan(lines, image, trial)
+                fota_hil.note(commands.terminal_emit, "lab-stream-plan", plan)
+                out.status("INFO", "LAB", f"SD stream approval digest {fota_hil.digest(plan)}")
+                if mode == stream_mode:
+                    fota_lab.run_sd_stream(capture, approval, plan)
+            else:
+                plan = fota_lab.media_plan(lines, image)
+                fota_hil.note(commands.terminal_emit, "lab-media-plan", plan)
+                out.status("INFO", "LAB", f"SD write approval digest {fota_hil.digest(plan)}")
                 length = fota_lab.run_sd_write(capture, approval, plan)
                 out.status("PASS", "LAB", f"{length} bytes verified after reset")
-        finally:
-            capture.close(fota_lab.ROLE)
+        if mode == stream_mode:
+            out.status("PASS", "LAB", "all five files matched after peripheral cycling")
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc

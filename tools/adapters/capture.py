@@ -25,6 +25,7 @@ PUMP_SECONDS = 0.1
 TERMINATE_WAIT_S = 2.0
 Launcher = Callable[[str, bool], list[str]]
 Sink = Callable[[CapturedLine], None]
+RawSink = Callable[[str, StreamKind, bytes], None]
 
 
 @dataclass(frozen=True)
@@ -120,12 +121,15 @@ class Capture:
         sink: Sink,
         limits: CaptureLimits | None = None,
         launcher: Launcher = upditerm_launcher,
+        *,
+        raw_sink: RawSink | None = None,
     ) -> None:
         """Prepare capture for ``ports`` without opening any adapter."""
         self.ports = dict(ports)
         self.sink = sink
         self.limits = limits or CaptureLimits()
         self.launcher = launcher
+        self.raw_sink = raw_sink
         self.incoming: queue.Queue[_Item] = queue.Queue(maxsize=self.limits.queue_size)
         self.monitors: dict[str, _Monitor] = {}
         self.generations = dict.fromkeys(self.ports, 0)
@@ -198,11 +202,16 @@ class Capture:
     def _read(self, monitor: _Monitor, stream: StreamKind, source: IO[bytes]) -> None:
         buffer = b""
         limit = self.limits.line_limit
-        with contextlib.suppress(OSError, ValueError):
+        try:
             while chunk := os.read(source.fileno(), READ_BYTES):
+                if self.raw_sink is not None:
+                    self.raw_sink(monitor.role, stream, chunk)
                 lines, buffer = frame_lines(buffer, chunk, limit)
                 for raw, truncated in lines:
                     self._offer(monitor, stream, raw, truncated=truncated)
+        except OSError, ValueError:
+            with self._lock:
+                self._stats[monitor.role].drops += 1
         if buffer:
             self._offer(monitor, stream, buffer, partial=True, truncated=len(buffer) > limit)
 
@@ -267,7 +276,11 @@ class Capture:
             delivered += 1
 
     def send(self, role: str, command: str) -> int:
-        """Write one command byte exactly once; return the sequence it follows."""
+        """Write one ASCII command or bounded payload exactly once."""
+        data = command.encode("ascii")
+        if not 0 < len(data) <= select.PIPE_BUF:
+            msg = "command must fit in one atomic pipe write"
+            raise ValueError(msg)
         self.pump(0)
         if self.disconnected(role):
             msg = f"{role}: monitor disconnected before {command}"
@@ -277,7 +290,7 @@ class Capture:
         if stdin is None or not select.select([], [stdin.fileno()], [], WRITE_SECONDS)[1]:
             msg = f"{role}: command {command} was not accepted within {WRITE_SECONDS}s"
             raise OSError(msg)
-        if os.write(stdin.fileno(), command.encode("ascii")) != 1:
+        if os.write(stdin.fileno(), data) != len(data):
             msg = f"{role}: command {command} was not fully queued"
             raise OSError(msg)
         before = self.sequence

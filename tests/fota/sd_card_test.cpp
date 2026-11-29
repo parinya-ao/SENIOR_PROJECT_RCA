@@ -69,7 +69,6 @@ uint32_t Capacity() {
   return disk_ioctl(0, GET_SECTOR_COUNT, &sectors) == RES_OK ? sectors : 0U;
 }
 
-
 void Up(SdModel::Kind kind = SdModel::kSdhc, uint32_t sectors = kCard) {
   Fresh(kind, sectors);
   CHECK(Ready());
@@ -82,7 +81,9 @@ bool AllEqual(const BYTE* data, BYTE value, unsigned size) {
   return true;
 }
 
-uint32_t ElapsedMs(uint32_t start) { return (sd_model.transfers - start) / 250U; }
+uint32_t ElapsedMs(uint32_t start) {
+  return (sd_model.transfers - start) / 250U;
+}
 
 void Fill(BYTE* data, unsigned size, uint32_t seed) {
   for (unsigned i = 0; i < size; ++i) data[i] = ExpectedByte(seed + i * 7U);
@@ -281,7 +282,6 @@ void Initialization() {
   CHECK(disk_read(0, block, 0, 1) == RES_OK);
 }
 
-
 void Addressing() {
   static BYTE blocks[1536];
   constexpr uint32_t kSdsc = 2048000UL;
@@ -394,7 +394,6 @@ void Addressing() {
   }
   CHECK(found);
 }
-
 
 void SingleSectorRead() {
   static BYTE data[1536];

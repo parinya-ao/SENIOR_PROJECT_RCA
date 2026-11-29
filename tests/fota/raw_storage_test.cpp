@@ -65,7 +65,8 @@ void Contracts() {
   CHECK(!args.write(0, nullptr, 4));
   CHECK(args.read(0, nullptr, 0));
   CHECK(!args.read((static_cast<uint64_t>(UINT32_MAX) + 1U) * 512U, out, 1));
-  CHECK(!args.write((static_cast<uint64_t>(UINT32_MAX) + 1U) * 512U - 1U, in, 2));
+  CHECK(
+      !args.write((static_cast<uint64_t>(UINT32_MAX) + 1U) * 512U - 1U, in, 2));
   CHECK(!args.write(Sd2Card::kSectors * 512U - 1U, in, 2));
   CHECK(card.writes == 1U);
 

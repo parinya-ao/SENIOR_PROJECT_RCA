@@ -11,7 +11,8 @@ inline const char* group = "UNIT";
 
 inline void End() {
   if (open_case == nullptr) return;
-  printf("[%s] %s %s\n", group, open_case, case_failures == 0U ? "PASS" : "FAIL");
+  printf("[%s] %s %s\n", group, open_case,
+         case_failures == 0U ? "PASS" : "FAIL");
   total_failures += case_failures;
   open_case = nullptr;
 }
@@ -31,12 +32,12 @@ inline int Finish() {
 
 }  // namespace sd_check
 
-#define CHECK(condition)                                                  \
-  do {                                                                    \
-    if (!(condition)) {                                                   \
-      ++sd_check::case_failures;                                          \
+#define CHECK(condition)                                                    \
+  do {                                                                      \
+    if (!(condition)) {                                                     \
+      ++sd_check::case_failures;                                            \
       printf("  check failed %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-    }                                                                     \
+    }                                                                       \
   } while (0)
 
 #define CASE(id) sd_check::Begin(id)

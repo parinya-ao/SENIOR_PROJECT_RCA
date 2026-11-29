@@ -40,6 +40,27 @@ struct Partition {
   LBA_t start, count;
 };
 
+struct StandaloneFile {
+  char path[sizeof "0:/S00000.BIN"] = "0:/S00000.BIN";
+  uint32_t length = 0;
+};
+
+inline bool ParseStandalone(const char (&command)[7], StandaloneFile& file) {
+  constexpr uint32_t kSizes[]{0,   1,    16,   255,  256,  511,   512,
+                              513, 1023, 1024, 4096, 4097, 12544, 65536};
+  if (command[0] != 'C' && command[0] != 'W' && command[0] != 'V') return false;
+  for (unsigned i = 1; i <= 5; ++i) {
+    if (command[i] < '0' || command[i] > '9') return false;
+  }
+  const unsigned index = 10U * (command[1] - '0') + (command[2] - '0');
+  if (index == 0U || index > sizeof kSizes / sizeof kSizes[0] ||
+      (command[3] == '0' && command[4] == '0' && command[5] == '0'))
+    return false;
+  file.length = kSizes[index - 1U];
+  for (unsigned i = 1; i <= 5; ++i) file.path[3U + i] = command[i];
+  return true;
+}
+
 inline bool Contains(Partition part, LBA_t start, UINT count) {
   return part.count != 0U && start >= part.start &&
          start - part.start < part.count &&
@@ -52,10 +73,9 @@ inline bool FatPartitionType(BYTE type) {
 }
 
 template <typename ReadSector>
-bool MountedPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
-                      LBA_t volbase, Partition& volume) {
-  if (volbase == 0U || !read_sector(0U, sector) || sector[510] != 0x55U ||
-      sector[511] != 0xAAU)
+bool FindPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
+                   LBA_t volbase, Partition& volume) {
+  if (!read_sector(0U, sector) || sector[510] != 0x55U || sector[511] != 0xAAU)
     return false;
 
   Partition parts[4]{};
@@ -74,7 +94,8 @@ bool MountedPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
         return false;
     }
     parts[index] = {start, count};
-    if (start == volbase && FatPartitionType(entry[4])) {
+    if ((start == volbase || (volbase == 0U && volume.count == 0U)) &&
+        FatPartitionType(entry[4])) {
       volume = parts[index];
     }
   }
@@ -85,6 +106,13 @@ bool MountedPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
   if (total == 0U || total > volume.count) return false;
   volume.count = total;
   return true;
+}
+
+template <typename ReadSector>
+bool MountedPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
+                      LBA_t volbase, Partition& volume) {
+  return volbase != 0U &&
+         FindPartition(read_sector, sector, capacity, volbase, volume);
 }
 
 }  // namespace sd_lab

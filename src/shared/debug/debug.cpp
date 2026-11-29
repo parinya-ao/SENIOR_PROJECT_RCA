@@ -1,10 +1,18 @@
 #include "shared/debug/debug.h"
 
-#include "protocol_constants.h"
 #include "updi_uart.h"
+#ifndef IW_DEBUG_REQUIRED
+#include "protocol_constants.h"
+#endif
 
 namespace debug {
 namespace {
+
+#ifdef IW_DEBUG_REQUIRED
+constexpr bool kEnabled = true;
+#else
+constexpr bool kEnabled = fota::config::kDebugEnabled;
+#endif
 
 // Only the main loop produces and drains this queue; radio ISRs do not log.
 uint8_t gQueue[kQueueBytes];
@@ -29,7 +37,7 @@ void Push(uint8_t value) {
 }  // namespace
 
 void Log(const char* role, const char* message) {
-  if (!fota::config::kDebugEnabled || !updi_uart_enabled()) {
+  if (!kEnabled || !updi_uart_enabled()) {
     return;
   }
   const uint8_t role_length = BoundedLength(role, kRoleLimit);
@@ -54,7 +62,7 @@ void Log(const char* role, const char* message) {
 }
 
 void Service() {
-  if (!fota::config::kDebugEnabled) {
+  if (!kEnabled) {
     return;
   }
   if ((gCount != 0U) && updi_uart_try_tx(gQueue[gHead])) {

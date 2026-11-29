@@ -50,6 +50,24 @@ def test_overlong_line_is_truncated_and_flagged() -> None:
     assert rest == b""
 
 
+def test_raw_capture_preserves_both_child_streams(received: list[CapturedLine]) -> None:
+    """Framing limits and decoding cannot discard bytes from the saved evidence."""
+    out = b"[GATEWAY] " + b"a" * 128 + b"\r\n"
+    err = b"last error\xff"
+    raw: dict[StreamKind, bytearray] = {}
+    cap = Capture(
+        {"gateway": "fake"},
+        received.append,
+        CaptureLimits(line_limit=LIMIT),
+        _script(f"import sys; sys.stdout.buffer.write({out!r}); sys.stderr.buffer.write({err!r})"),
+        raw_sink=lambda _role, kind, data: raw.setdefault(kind, bytearray()).extend(data),
+    )
+    cap.connect("gateway")
+    assert cap.close("gateway") == 0
+    assert raw == {StreamKind.STDOUT: out, StreamKind.STDERR: err}
+    assert any(line.truncated for line in received)
+
+
 def test_runaway_partial_line_stays_bounded() -> None:
     """Without a newline the buffered remainder never exceeds limit + 2 bytes."""
     _, rest = frame_lines(b"", b"y" * 10_000, 10)

@@ -101,6 +101,18 @@ int main() {
 }
 
 void FileEvidence() {
+  sd_lab::StandaloneFile standalone{};
+  assert(sd_lab::ParseStandalone("C07001", standalone));
+  assert(strcmp(standalone.path, "0:/S07001.BIN") == 0);
+  assert(standalone.length == 512U);
+  assert(sd_lab::ParseStandalone("V14001", standalone));
+  assert(strcmp(standalone.path, "0:/S14001.BIN") == 0);
+  assert(standalone.length == 65536UL);
+  assert(sd_lab::ParseStandalone("W01099", standalone));
+  assert(standalone.length == 0U);
+  assert(!sd_lab::ParseStandalone("W07000", standalone));
+  assert(!sd_lab::ParseStandalone("W15001", standalone));
+  assert(!sd_lab::ParseStandalone("W07X01", standalone));
   constexpr BYTE expected[]{0, 29, 58, 87};
   constexpr BYTE corrupt[]{0, 29, 57, 87};
   assert(sd_lab::Complete(FR_OK, 4U, 3U) == sd_lab::kShort);
