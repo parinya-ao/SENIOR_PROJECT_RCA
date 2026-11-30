@@ -58,7 +58,7 @@ depends_on = [
     "tools.adapters", "tools.contract", "tools.device_detection",
     "tools.fota_backup", "tools.fota_doctor", "tools.fota_hil", "tools.fota_lab",
     "tools.fota_monitor", "tools.fota_render", "tools.fota_scenarios",
-    "tools.fota_smoke", "tools.mailbox_hil",
+    "tools.fota_smoke", "tools.mailbox_hil", "tools.fota_card",
 ]
 
 [[modules]]
@@ -77,6 +77,12 @@ depends_on = ["tools.adapters", "tools.device_detection"]
 path = "tools.fota_lab"
 depends_on = [
     "tools.fota_backup", "tools.adapters", "tools.contract", "tools.device_detection", "tools.firmware", "tools.fota_hil",
+]
+
+[[modules]]
+path = "tools.fota_card"
+depends_on = [
+    "tools.adapters", "tools.firmware", "tools.fota_hil", "tools.fota_media", "tools.generation",
 ]
 
 [[modules]]

@@ -3,7 +3,7 @@
 import binascii
 import hmac
 import struct
-from typing import Any, BinaryIO
+from typing import Any, Protocol
 
 SECTOR_BYTES = 512
 FAT32_TYPES = (0x0B, 0x0C)
@@ -18,6 +18,16 @@ HEADER_BYTES = struct.calcsize("<BBIIII32sH")
 GOLDEN_SHORT_NAME = b"GOLDEN  HDR"
 FAT32_END = 0x0FFFFFF8
 FAT_ENTRY_BYTES = 4
+
+
+class Stream(Protocol):
+    """Seekable bytes: a card block device, or the card served by the Receiver's own firmware."""
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        """Move the position."""
+
+    def read(self, size: int, /) -> bytes:
+        """Read up to ``size`` bytes."""
 
 
 def receiver_eeprom(active: bytes, golden: bytes, config: dict[str, Any]) -> bytes:
@@ -35,7 +45,7 @@ def receiver_eeprom(active: bytes, golden: bytes, config: dict[str, Any]) -> byt
     return record.ljust(config["hardware"]["eeprom_bytes"], b"\xff")
 
 
-def _fat_link(stream: BinaryIO, start: int, cluster: int) -> int:
+def _fat_link(stream: Stream, start: int, cluster: int) -> int:
     stream.seek(start * SECTOR_BYTES + cluster * FAT_ENTRY_BYTES)
     link = stream.read(FAT_ENTRY_BYTES)
     if len(link) != FAT_ENTRY_BYTES:
@@ -43,7 +53,7 @@ def _fat_link(stream: BinaryIO, start: int, cluster: int) -> int:
     return int(struct.unpack("<I", link)[0] & 0x0FFFFFFF)
 
 
-def golden_header_offset(stream: BinaryIO, capacity: int, config: dict[str, Any]) -> int:
+def golden_header_offset(stream: Stream, capacity: int, config: dict[str, Any]) -> int:
     """Locate an existing single-cluster GOLDEN.HDR without changing the FAT."""
     inspect_sd(stream, capacity, config)
     fat, *_ = _partition_entries(_sector(stream, 0), capacity)
@@ -109,7 +119,7 @@ def golden_key(key: bytes, device: int, key_version: int) -> bytes:
     return hmac.digest(key, b"\0\0\0\1" + GOLDEN_LABEL + b"\0" + context + b"\0\0\1\0", "sha256")
 
 
-def _sector(stream: BinaryIO, index: int) -> bytes:
+def _sector(stream: Stream, index: int) -> bytes:
     stream.seek(index * SECTOR_BYTES)
     data = stream.read(SECTOR_BYTES)
     if len(data) != SECTOR_BYTES or data[-2:] != SECTOR_SIGNATURE:
@@ -169,7 +179,7 @@ def _fat32_extent(bpb: bytes, extent: int) -> None:
         raise ValueError(msg)
 
 
-def inspect_sd(stream: BinaryIO, capacity: int, config: dict[str, Any]) -> int:
+def inspect_sd(stream: Stream, capacity: int, config: dict[str, Any]) -> int:
     """Return a validated partition-2 physical byte base."""
     fat, raw, *_ = _partition_entries(_sector(stream, 0), capacity)
     storage = config["fota"]["storage"]

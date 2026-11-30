@@ -15,8 +15,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from tools import fota_doctor, fota_hil, fota_lab, mailbox_hil
-from tools.adapters import board_discovery, commands
+from tools import fota_card, fota_doctor, fota_hil, fota_lab, mailbox_hil
+from tools.adapters import board_discovery, commands, sd_link
 from tools.adapters.avrdude import read_identity
 from tools.adapters.capture import Capture
 from tools.adapters.updi_mailbox import TransportFailure, open_mailbox
@@ -333,6 +333,49 @@ def provision(
     status, reason = fota_hil.execute(commands.terminal_emit, args)
     typer.echo(f"{status} {reason}")
     raise typer.Exit(0 if status == fota_doctor.Verdict.PASSED else EXIT_BLOCKED)
+
+
+@hil_app.command("sd-inspect")
+def sd_inspect() -> None:
+    """Read-only: validate the Receiver's SD layout through the MCU's own SD driver."""
+    out = _renderer("sd-inspect")
+    try:
+        for level, text in fota_hil.inspect_board_sd():
+            out.status(level, "SD", text)
+    except (OSError, ValueError) as exc:
+        out.status("BLOCK", "SD", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+
+
+@hil_app.command("sd-prepare")
+def sd_prepare(
+    apply: Annotated[bool, typer.Option("--apply", help="Write after approval.")] = False,
+    approval: Approval = None,
+) -> None:
+    """Back up, then (with the digest) rewrite the card's MBR and FAT32 metadata on the MCU."""
+    out = _renderer("sd-prepare")
+    serial = load_hardware_registry()[DeviceRole.TRACKER].serial_number.hex()
+    folder = ROOT / "artifacts/sd-media" / serial
+
+    def emit(text: str) -> None:
+        out.status("INFO", "SD", text)
+
+    try:
+        with sd_link.open_card(board_discovery.port_for(DeviceRole.TRACKER)) as card:
+            if apply:
+                fota_card.apply(card, approval, folder, emit)
+                out.status("PASS", "SD", "canonical MBR, FAT32 and GOLDEN.HDR verified on the card")
+                return
+            image = folder / "canonical.img"
+            folder.mkdir(parents=True, exist_ok=True)
+            fota_card.canonical_image(image)
+            plan = fota_card.prepare(card, serial, image, folder, emit)
+    except (OSError, ValueError, PermissionError) as exc:
+        out.status("BLOCK", "SD", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    out.status("INFO", "SD", f"old sectors saved to {folder / plan['backup']}")
+    out.status("INFO", "SD", f"Approval digest {fota_card.plan_digest(plan)}")
+    raise typer.Exit(EXIT_BLOCKED)
 
 
 @hil_app.command("provision-gateway")

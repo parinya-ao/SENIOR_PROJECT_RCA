@@ -22,6 +22,8 @@ from tools.adapters.avrdude import (
     same_target_args,
 )
 from tools.adapters.commands import Command, Emit
+from tools.adapters.sd_link import open_card
+from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_identity import normalize_ihex_region
 from tools.device_detection.hardware_registry import EnrolledDevice
 from tools.firmware.adapters.intel_hex import parse_intel_hex
@@ -517,6 +519,24 @@ def _provision(
 
 
 Oracle = TransferOracle | BootOracle
+
+
+def inspect_board_sd() -> list[tuple[str, str]]:
+    """Validate the card's canonical layout through the Receiver's own SD driver (read-only)."""
+    config = fota_config.load(CONFIG)
+    with open_card(board_discovery.port_for(DeviceRole.TRACKER)) as card:
+        card.seek(0)
+        mbr = card.read(SECTOR_BYTES)
+        rows = [
+            ("INFO", f"sectors={card.sectors}"),
+            ("INFO", f"MBR signature {mbr[510:].hex()} table {mbr[446:510].hex()}"),
+        ]
+        base = inspect_sd(card, card.sectors, config)
+        rows.append(("PASS", f"canonical layout, raw partition at byte {base}"))
+        rows.append(
+            ("PASS", f"GOLDEN.HDR at byte {golden_header_offset(card, card.sectors, config)}")
+        )
+    return rows
 
 
 def provision_gateway(emit: Emit, args: argparse.Namespace) -> None:

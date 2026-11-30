@@ -71,6 +71,16 @@ def test_power_and_fatfs_contracts(tmp_path: Path) -> None:
     run([str(_build(tmp_path, "sd-lab", ["tests/fota/sd_lab_test.cpp", *DRIVER]))], check=True)  # noqa: S603
 
 
+def test_sd_link_serves_sectors_through_the_mailbox(tmp_path: Path) -> None:
+    """The on-board raw sector service: bounded writes, CRC-checked, verified by readback."""
+    sources = [
+        "tests/fota/sd_link_test.cpp",
+        "stable_lib/crc/crc32.cpp",
+        "stable_lib/crc/crc16.cpp",
+    ]
+    run([str(_build(tmp_path, "sd-link", sources, "-Isrc", "-Istable_lib/crc"))], check=True)  # noqa: S603
+
+
 def test_sd_transport_does_not_require_application_debug_configuration(tmp_path: Path) -> None:
     """The lab must send UPDI frames even without the production configuration header."""
     executable = _build(

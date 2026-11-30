@@ -15,6 +15,10 @@
 #include "receiver/app/sd_roundtrip.h"
 #include "sd_file_check.h"
 #include "sd_power.h"
+#ifdef SD_LAB_LINK
+#include "sd_link.h"
+#include "sender/updi_block.h"
+#endif
 #include "shared/debug/debug.h"
 
 using avr128da28::ConfigureSpiRoute;
@@ -511,6 +515,35 @@ int AppPathTest() {
   return result.ok ? FR_OK : kSequence;
 }
 
+#ifdef SD_LAB_LINK
+// Raw sector service for the host over the SRAM mailbox: the card is brought up
+// with the same rails, SPI route and diskio as the FatFs checks, and writes are
+// confined by diskio to the window the host armed.
+struct LinkDisk {
+  LBA_t sectors = 0;
+  uint32_t Sectors() const { return static_cast<uint32_t>(sectors); }
+  bool Read(uint32_t lba, uint8_t* out) { return disk_read(0, out, lba, 1) == RES_OK; }
+  bool Write(uint32_t lba, const uint8_t* in) { return disk_write(0, in, lba, 1) == RES_OK; }
+  void Allow(uint32_t start, uint32_t count) { writable = {start, count}; }
+};
+
+fota::UpdiBlock mailbox;
+LinkDisk link_disk;
+sd_lab::SdLink<fota::UpdiBlock, LinkDisk> link{mailbox, link_disk, sector};
+
+void LinkOpen() {
+  mailbox.Init();
+  const uintptr_t address = reinterpret_cast<uintptr_t>(&mailbox.mailbox());
+  GPIOR0 = static_cast<uint8_t>(address & 0xFFU);
+  GPIOR1 = static_cast<uint8_t>(address >> 8U);
+  if (!Start('T', kPower)) return link.Error("power");
+  if ((disk_initialize(0) & STA_NOINIT) != 0U) return link.Error("init");
+  if (disk_ioctl(0, GET_SECTOR_COUNT, &link_disk.sectors) != RES_OK || link_disk.sectors == 0U)
+    return link.Error("size");
+  link.Announce();
+}
+#endif
+
 }  // namespace
 
 void sd_lab_command(uint8_t command, uint8_t response) {
@@ -543,11 +576,18 @@ void setup() {
   snprintf(line, sizeof line, "SDLAB_RESET flags=%02X", GPIOR0);
   Emit(line);
   Emit("SDLAB_READY f_cpu=4000000");
+#ifdef SD_LAB_LINK
+  LinkOpen();
+#endif
 }
 
 void loop() {
   digitalWrite(LORA_PIN_LED1, millis() % 1000U < 100U ? LOW : HIGH);
   debug::Service();
+#ifdef SD_LAB_LINK
+  link.Service();
+  return;
+#endif
   if (!updi_uart_rx_poll()) return;
   const char phase = static_cast<char>(updi_uart_rx());
   char command[3]{phase};

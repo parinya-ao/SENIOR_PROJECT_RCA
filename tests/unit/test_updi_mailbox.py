@@ -122,3 +122,12 @@ def test_attach_restarts_a_cpu_left_stopped_by_an_earlier_reset() -> None:
     _recording(serial, calls)
     attach(serial)
     assert calls.index("recv1") < calls.index("attach_block")
+
+
+def test_memory_access_reaches_absolute_sram_addresses() -> None:
+    """A firmware buffer published in a reply is read and filled by absolute address."""
+    target = Target()
+    port = _port(target)
+    port.write_memory(0x6000, bytes(range(200)))
+    assert bytes(target.mem[0x6000 + i] for i in range(200)) == bytes(range(200))
+    assert port.read_memory(0x6000, 200) == bytes(range(200))

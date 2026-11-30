@@ -110,6 +110,16 @@ class UpdiMailbox:
         """Write one mailbox byte."""
         self._guard(self._link.updi.sts8, self._link.base + offset, value)
 
+    def read_memory(self, address: int, length: int) -> bytes:
+        """Read SRAM at an absolute address (a buffer the firmware published in a reply)."""
+        load = self._link.get.__globals__["ld_block"]
+        return bytes(self._guard(load, self._link.updi, address, length))
+
+    def write_memory(self, address: int, data: bytes) -> None:
+        """Write SRAM at an absolute address; the protocol on top checks the bytes with a CRC."""
+        store = self._link.get.__globals__["st_block"]
+        self._guard(store, self._link.updi, address, data)
+
     def reset(self, timeout: float = RESET_TIMEOUT_SECONDS) -> Recovery:
         """Reset once, resume the core halted by OCD stop-on-reset, wait for the mailbox.
 
