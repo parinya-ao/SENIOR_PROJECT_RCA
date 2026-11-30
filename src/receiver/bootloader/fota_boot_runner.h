@@ -264,6 +264,7 @@ class BootRunner {
           memcmp(choice.header.bytes, image_header_.bytes,
                  config::kHeaderSize) == 0 &&
           AuthenticateFlash()) {
+        hw_.Notice("Application verified");
         BootEvent event{};
         event.kind = BootEventKind::kHandoffReady;
         event.ticket = action.ticket;
@@ -272,6 +273,7 @@ class BootRunner {
         Done(action.ticket, false, false);
       }
     } else if (kind == ActionKind::kJumpApp) {
+      hw_.Notice("Handoff to APPCODE");
       hw_.JumpToApplication(action.arg0);
     } else if (kind == ActionKind::kHoldUpdi) {
       hw_.HoldForUpdi();

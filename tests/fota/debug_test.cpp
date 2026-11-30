@@ -83,6 +83,20 @@ int main() {
   assert(gWireLength == 0U);
   gEnabled = true;
 
+  // Flush sends a queued record before a reset or jump, within a bounded wait.
+  ClearWire();
+  debug::Log("APPCODE", "Software restart requested");
+  debug::Flush(4096U);
+  assert(WireIs("[APPCODE] Software restart requested\r\n"));
+  ClearWire();
+  gReady = false;
+  debug::Log("R", "stuck");
+  debug::Flush(100U);  // returns although the mailbox never accepts a byte
+  assert(gWireLength == 0U);
+  gReady = true;
+  debug::Flush(4096U);
+  assert(WireIs("[R] stuck\r\n"));
+
   char hex[9];
   debug::FormatHex(hex, 0x0A1B2C3DU, 8U);
   assert(strcmp(hex, "0A1B2C3D") == 0);

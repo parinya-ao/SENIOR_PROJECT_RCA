@@ -13,6 +13,7 @@
 #include "receiver/app/sd_roundtrip.h"
 #include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
+#include "shared/fota/zone.h"
 // clang-format off: needs the SD library headers avr_sdk.h pulls in.
 #include "receiver/app/sd_file_io.h"
 // clang-format on
@@ -141,7 +142,12 @@ class TrackerHw {
 
   bool RestoreRx() { return rearm_ok_; }
   bool SyncStorage() { return raw.sync(); }
-  void SoftwareReset() { _PROTECTED_WRITE(RSTCTRL.SWRR, 1); }
+  void SoftwareReset() {
+    // Reset vector 0 is in BOOT, so this restarts into the bootloader.
+    debug::Log("APPCODE", "Software restart requested");
+    debug::Flush(debug::kFlushAttempts);
+    _PROTECTED_WRITE(RSTCTRL.SWRR, 1);
+  }
 
   void WatchdogReset() {
     wdt_enable(WDT_PERIOD_8CLK_gc);
@@ -219,6 +225,9 @@ void Initialize() {
   digitalWriteFast(LORA_PIN_LED1, HIGH);
   pinModeFast(LORA_PIN_LED1, OUTPUT);
   led.Begin(millis());
+  debug::Log("APPCODE",
+             fota::ZoneEntered(fota::ZoneOfCodeWord(
+                 reinterpret_cast<uintptr_t>(&fota_app::Initialize))));
   debug::Log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
   uint8_t key[avr128da28::kHmacKeyBytes];
   ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
@@ -237,6 +246,7 @@ void Initialize() {
   }
   debug::Log("RECEIVER",
              ready ? "FOTA_READY " LORA_BUILD_ID : "FOTA_INIT_FAILED");
+  if (ready) debug::Log("APPCODE", "System ready");
 }
 
 void Poll() {

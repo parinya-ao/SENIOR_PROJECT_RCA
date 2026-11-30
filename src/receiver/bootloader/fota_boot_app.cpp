@@ -8,7 +8,9 @@
 #include "board_config.h"
 #include "receiver/app/fota_storage.h"
 #include "receiver/bootloader/fota_boot_runner.h"
+#include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
+#include "shared/fota/zone.h"
 
 using avr128da28::EraseApplicationPage;
 using avr128da28::ProgramApplicationPage;
@@ -73,6 +75,12 @@ class BootHw {
 
   void Log(const char*, uint32_t, uint32_t) {}
 
+  // Flushed at once: the next step may be a jump that leaves this image.
+  void Notice(const char* message) {
+    debug::Log("BOOTLOADER", message);
+    debug::Flush(debug::kFlushAttempts);
+  }
+
  private:
   bool storage_ready_ = false;
 };
@@ -86,6 +94,8 @@ fota::BootRunner<BootHw, decltype(storage)> runner(hardware, storage,
 namespace fota_boot_app {
 
 void Initialize() {
+  hardware.Notice(fota::ZoneEntered(fota::ZoneOfCodeWord(
+      reinterpret_cast<uintptr_t>(&fota_boot_app::Initialize))));
   uint8_t key[avr128da28::kHmacKeyBytes];
   const bool ready = ReadHmacKey(key) == avr128da28::ProvisioningResult::kOk &&
                      runner.Begin(key) == fota::FotaStatus::kOk;

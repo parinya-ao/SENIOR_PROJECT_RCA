@@ -291,6 +291,14 @@ class BootHw {
   }
   void HoldForUpdi() { held = true; }
   void Log(const char*, uint32_t, uint32_t) {}
+  void Notice(const char* message) {
+    // The handoff notice must precede the jump, which never returns.
+    assert(notice_count < 4U);
+    assert(!jumped || strcmp(message, "Handoff to APPCODE") != 0);
+    notices[notice_count++] = message;
+  }
+  const char* notices[4] = {};
+  unsigned notice_count = 0U;
   bool jumped = false;
   bool storage_available = true;
   unsigned storage_opens = 0U;
@@ -339,6 +347,9 @@ void Provision(SdCard& sd) {
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
   assert(hw.jumped && !hw.held);
+  assert(hw.notice_count == 2U &&
+         strcmp(hw.notices[0], "Application verified") == 0 &&
+         strcmp(hw.notices[1], "Handoff to APPCODE") == 0);
 }
 
 bool AppliedUpdateMatches() {
@@ -649,6 +660,8 @@ void ActiveFlashBootsWithoutSd() {
   assert(recovery.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   recovery.Poll();
   assert(!damaged.jumped && damaged.held && damaged.erases == 0U);
+  // A failed verification never announces a verified application or handoff.
+  assert(damaged.notice_count == 0U);
 }
 
 // An authenticated image that does not raise the active version never starts.

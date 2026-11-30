@@ -71,6 +71,12 @@ void Service() {
   }
 }
 
+void Flush(uint16_t attempts) {
+  for (uint16_t i = 0U; (i < attempts) && (gCount != 0U); ++i) {
+    Service();
+  }
+}
+
 uint16_t Dropped() { return gDropped; }
 
 void FormatHex(char* output, uint32_t value, uint8_t width) {

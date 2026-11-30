@@ -11,6 +11,8 @@ namespace debug {
 inline constexpr uint8_t kRoleLimit = 12U;
 inline constexpr uint8_t kMessageLimit = 120U;
 inline constexpr uint16_t kQueueBytes = 1024U;
+/// Flush bound used before a reset or jump; unmeasured on hardware.
+inline constexpr uint16_t kFlushAttempts = 60000U;
 
 /// Queues one `[role] message` line. Strings are borrowed for the call and
 /// truncated to kRoleLimit/kMessageLimit bytes. Nothing is queued when
@@ -21,6 +23,11 @@ void Log(const char* role, const char* message);
 /// Transmits at most one queued byte when the UPDI mailbox is ready. Call once
 /// per main-loop pass.
 void Service();
+
+/// Calls Service() up to `attempts` times, stopping once the queue is empty.
+/// Use before a reset or jump so the last record is not lost. Bounded, so a
+/// monitor that stops reading cannot hang the caller.
+void Flush(uint16_t attempts);
 
 /// Returns the saturating count of records dropped because the queue was full.
 uint16_t Dropped();
