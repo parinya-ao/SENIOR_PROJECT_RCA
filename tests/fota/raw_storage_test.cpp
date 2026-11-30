@@ -134,7 +134,8 @@ DRESULT disk_read(BYTE, BYTE* data, LBA_t sector, UINT count) {
 DRESULT disk_write(BYTE, const BYTE* data, LBA_t sector, UINT count) {
   if (count != 1U) return RES_PARERR;
   ++card.writes;
-  if (sector >= Card::kSectors || sector == card.fail_write_at) return RES_ERROR;
+  if (sector >= Card::kSectors || sector == card.fail_write_at)
+    return RES_ERROR;
   memcpy(card.medium[sector], data, 512);
   return RES_OK;
 }

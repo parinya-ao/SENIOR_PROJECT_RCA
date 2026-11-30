@@ -17,7 +17,8 @@ struct Card {
   uint8_t data[kSectors][512]{};
   uint32_t window_start = 0U, window_count = 0U;
   bool fail_write = false, corrupt_write = false, fail_read = false;
-  // Last SD command, its R1 response and the driver status, as the firmware reports them.
+  // Last SD command, its R1 response and the driver status, as the firmware
+  // reports them.
   uint32_t Detail() const { return 0x0011FF02U; }
 
   uint32_t Sectors() const { return kSectors; }
@@ -73,9 +74,9 @@ void AnnounceReportsCapacityAndBufferAddress() {
   Rig rig;
   rig.link.Announce();
   char expected[64];
-  snprintf(expected, sizeof expected, "SD READY 00000040 %04X",
-           static_cast<unsigned>(reinterpret_cast<uintptr_t>(rig.buffer) &
-                                 0xFFFFU));
+  snprintf(
+      expected, sizeof expected, "SD READY 00000040 %04X",
+      static_cast<unsigned>(reinterpret_cast<uintptr_t>(rig.buffer) & 0xFFFFU));
   fota::UpdiMailbox& box = rig.block.mailbox();
   assert(box.tx_full == 1U);
   assert(strncmp(reinterpret_cast<const char*>(box.tx), expected,
@@ -120,8 +121,8 @@ void WriteNeedsAnArmedWindow() {
 
 void ArmedWriteIsVerifiedByReadback() {
   Rig rig;
-  assert(strcmp(rig.Ask("@A 00000003 00000002"), "SD ARMED 00000003 00000002") ==
-         0);
+  assert(strcmp(rig.Ask("@A 00000003 00000002"),
+                "SD ARMED 00000003 00000002") == 0);
   memset(rig.buffer, 0xA5, sizeof rig.buffer);
   const uint32_t crc = rig.Crc();
   char frame[40], expected[40];

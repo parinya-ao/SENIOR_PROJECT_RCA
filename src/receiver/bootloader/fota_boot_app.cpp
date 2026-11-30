@@ -53,8 +53,7 @@ class BootHw {
     RampRailOn(PORTD, PIN6_bm);
     delay(50);
     uint32_t sectors = 0U;
-    storage_ready_ = SPI.swap(LORA_SPI_ROUTE) &&
-                     (sectors = raw.open()) != 0U &&
+    storage_ready_ = SPI.swap(LORA_SPI_ROUTE) && (sectors = raw.open()) != 0U &&
                      storage.OpenRaw(layout, sectors);
     return storage_ready_;
   }
