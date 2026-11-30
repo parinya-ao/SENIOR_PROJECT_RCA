@@ -8,7 +8,7 @@ from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import load_hardware_registry
 
 GATEWAY = "42032240221023150129012600000000"
-RECEIVER = "42032240221041150120010500000000"
+RECEIVER = "42032240221092150158013400000000"
 FUSES = "0000f0ffffd2f80000ffffffffffffff"
 
 

@@ -12,8 +12,8 @@ from tools.adapters import avrdude
 from tools.adapters.commands import CommandResult
 
 FakeFactory = Callable[..., None]
-RECEIVER_SERIAL = bytes.fromhex("42032240221041150120010500000000")
-ENROLLED_FUSES = bytes.fromhex("005400ffffc906002cffffffffffffff")
+RECEIVER_SERIAL = bytes.fromhex("42032240221092150158013400000000")
+ENROLLED_FUSES = bytes.fromhex("0000f0ffffd2f80000ffffffffffffff")
 UNLOCKED = bytes.fromhex("5cc5c55c")
 FAKE = """#!{python}
 import sys
@@ -132,7 +132,7 @@ def test_same_target_args_are_immediate_not_files() -> None:
     assert args[0] == "-U"
     assert args[1].startswith("sernum:v:0x42,0x03,0x22,0x40")
     assert args[1].endswith(":m")
-    assert args[3].startswith("fuses:v:0x00,0x54,0x00,0xff")
+    assert args[3].startswith("fuses:v:0x00,0x00,0xf0,0xff")
 
 
 def test_changes_outside_the_approved_range_are_rejected() -> None:

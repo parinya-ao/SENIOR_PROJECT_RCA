@@ -7,6 +7,6 @@ fuses_hex = "0000f0ffffd2f80000ffffffffffffff"
 design = "Gateway"
 
 [receiver]
-device_serial_hex = "42032240221041150120010500000000"
-fuses_hex = "005400ffffc906002cffffffffffffff"
+device_serial_hex = "42032240221092150158013400000000"
+fuses_hex = "0000f0ffffd2f80000ffffffffffffff"
 design = "Tracker"

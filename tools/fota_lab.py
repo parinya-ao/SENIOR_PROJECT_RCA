@@ -4,7 +4,6 @@ import hashlib
 import re
 import secrets
 import time
-import tomllib
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -18,7 +17,7 @@ from tools.contract.loader import load_contract
 from tools.adapters import board_discovery
 from tools.device_detection.board_identity import require
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.hardware_registry import EnrolledDevice
+from tools.device_detection.hardware_registry import load_hardware_registry
 from tools.device_detection.firmware_events import StreamKind
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.fota_backup import BACKUP_ROOT, baseline, take
@@ -35,7 +34,6 @@ from tools.fota_hil import (
 
 LAB_HEX = ROOT / "lab/sd_lab/.pio/build/sd_lab/firmware.hex"
 ROLE = "receiver"
-ORIGINAL_SERIAL = "42032240221092150158013400000000"
 LAB_PAGES = 60
 # (command id, file on the card, size, first line): ASCII files for the SD check.
 SD_FILES = (
@@ -56,16 +54,10 @@ _OFF = "[RECEIVER] SD_OFF disk=01"
 
 
 def original_receiver() -> LabTarget:
-    """Resolve only the original board named in the approved SD experiment, by its AVR serial."""
-    with (ROOT / "hardware/retired.toml").open("rb") as source:
-        entries = tomllib.load(source)[ROLE]
-    for entry in entries:
-        if entry["device_serial_hex"] == ORIGINAL_SERIAL:
-            serial, fuses = bytes.fromhex(ORIGINAL_SERIAL), bytes.fromhex(entry["fuses_hex"])
-            found = board_discovery.discover({DeviceRole.TRACKER: EnrolledDevice(serial, fuses)})
-            return LabTarget(serial, fuses, require(found, DeviceRole.TRACKER))
-    msg = "original Receiver is absent from the retired hardware inventory"
-    raise ValueError(msg)
+    """Resolve the enrolled Receiver by its AVR serial; the lab image is written only to it."""
+    receiver = load_hardware_registry()[DeviceRole.TRACKER]
+    found = board_discovery.discover({DeviceRole.TRACKER: receiver})
+    return LabTarget(receiver.serial_number, receiver.fuses, require(found, DeviceRole.TRACKER))
 
 
 def identify_original(emit: Emit, target: LabTarget) -> avrdude.Identity:
