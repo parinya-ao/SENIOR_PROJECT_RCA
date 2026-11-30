@@ -7,6 +7,7 @@
 #include "avr128da28_provisioning.h"
 #include "avr128da28_rail.h"
 #include "board_config.h"
+#include "fatfs_file.h"
 #include "receiver/app/fota_runner.h"
 #include "receiver/app/fota_storage.h"
 #include "receiver/app/sd_roundtrip.h"
@@ -26,23 +27,22 @@ using avr128da28::ReadHmacKey;
 namespace {
 
 constexpr uint64_t kStageBase = fota::config::kStorageStageBaseOffset;
-Sd2Card card;
-RawStorage raw(card);
+RawStorage raw;
 fota::FotaStorage<RawStorage> storage(raw);
 
 bool CheckLayout() {
-  SdVolume volume;
-  SdFile root;
-  SdFile file;
+  FATFS volume;
+  FIL file;
   fota::HeaderImage golden{};
-  if (!volume.init(card, 1U) || !root.openRoot(volume) ||
-      !file.open(&root, "GOLDEN.HDR", O_READ))
-    return false;
-  const bool read = file.fileSize() == sizeof golden.bytes &&
-                    file.read(golden.bytes, sizeof golden.bytes) ==
-                        static_cast<int16_t>(sizeof golden.bytes);
-  file.close();
-  root.close();
+  UINT got = 0U;
+  const bool read =
+      fatfs::Mount(volume) == FR_OK &&
+      fatfs::Open(file, "GOLDEN.HDR", FA_READ) == FR_OK &&
+      f_size(&file) == sizeof golden.bytes &&
+      fatfs::Read(file, golden.bytes, sizeof golden.bytes, got) == FR_OK &&
+      got == sizeof golden.bytes;
+  (void)fatfs::Close(file);
+  (void)fatfs::Unmount();
   fota::SlotStore slots;
   fota::Slot slot{};
   bool present = false;
@@ -57,14 +57,13 @@ bool CheckLayout() {
 
 #ifdef FOTA_SD_FILE_CHECK
 bool CheckSdFile() {
-  SdVolume volume;
-  SdFile root;
+  FATFS volume;
   uint8_t buffer[512];
-  if (!volume.init(card, 1U) || !root.openRoot(volume)) return false;
-  fota::SdFileIo io(root);
+  if (fatfs::Mount(volume) != FR_OK) return false;
+  fota::SdFileIo io;
   const fota::RoundTripResult result =
       fota::RoundTrip(io, buffer, sizeof buffer, 2048U);
-  root.close();
+  (void)fatfs::Unmount();
   char message[] = "SD_FILE OK 00000000 00000000 00000000";
   if (!result.ok) memcpy(message + 8, "ER", 2U);
   debug::FormatHex(message + 11, result.written, 8U);
@@ -230,11 +229,12 @@ void Initialize() {
                  reinterpret_cast<uintptr_t>(&fota_app::Initialize))));
   debug::Log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
   uint8_t key[avr128da28::kHmacKeyBytes];
-  ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
+  uint32_t sectors = 0U;
+  ready = hardware.Start() && (sectors = raw.open()) != 0U &&
 #ifdef FOTA_SD_FILE_CHECK
           CheckSdFile() &&
 #endif
-          storage.Open(card.cardSize()) && CheckLayout() &&
+          storage.Open(sectors) && CheckLayout() &&
           (ReadHmacKey(key) == avr128da28::ProvisioningResult::kOk) &&
           (runner.Begin(key) == fota::FotaStatus::kOk);
   memset(key, 0, sizeof key);

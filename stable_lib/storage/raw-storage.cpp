@@ -20,17 +20,25 @@ bool RangeFits(uint64_t offset, uint16_t length) {
 }
 }  // namespace
 
+uint32_t RawStorage::open() {
+  LBA_t sectors = 0;
+  if ((disk_initialize(0) & STA_NOINIT) != 0 ||
+      disk_ioctl(0, GET_SECTOR_COUNT, &sectors) != RES_OK)
+    return 0U;
+  return static_cast<uint32_t>(sectors);
+}
+
 bool RawStorage::_cache_read(uint32_t sector) {
   if (sector == _cached_pos) return true;
   _cached_pos = RAW_INVALID_VALUE;
-  if (!_card.readBlock(sector, _cached_block)) return false;
+  if (disk_read(0, _cached_block, sector, 1) != RES_OK) return false;
   _cached_pos = sector;
   return true;
 }
 
 bool RawStorage::_cache_write(uint32_t sector) {
   _cached_pos = RAW_INVALID_VALUE;
-  _write_ok = _card.writeBlock(sector, _cached_block);
+  _write_ok = disk_write(0, _cached_block, sector, 1) == RES_OK;
   if (!_write_ok) return false;
   _cached_pos = sector;
   return true;

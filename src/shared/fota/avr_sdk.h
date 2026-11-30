@@ -10,7 +10,6 @@
 #include <Arduino.h>
 #include <SPI.h>
 #if defined(LORA_ROLE_RECEIVER)
-#include <SD.h>
 #include <raw-storage.h>
 #endif
 #include <lora.h>

@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <SD.h>
 #include <SPI.h>
 #include <avr128da28_device.h>
 #include <avr128da28_rail.h>
@@ -68,7 +67,6 @@ Registers Snapshot() {
 }
 
 char line[debug::kMessageLimit];
-Sd2Card card;
 FATFS filesystem;
 FIL file;
 BYTE sector[512];
@@ -487,32 +485,30 @@ int SelfTest() {
   return sd_lab::FirstFailure(result, unmounted);
 }
 
-// The Receiver application's own SD path (Sd2Card + SdFile + fota::RoundTrip),
+// The Receiver application's own SD file path (FatFs + fota::RoundTrip),
 // identical to fota_app's CheckSdFile, on the same rails and SPI route.
 int AppPathTest() {
   if (!Start('T', kPower)) return kSequence;
-  SPI.end();
-  const bool routed = SPI.swap(LORA_SPI_ROUTE);
-  SdVolume volume;
-  SdFile root;
+  Partition volume{};
   uint8_t buffer[512];
   fota::RoundTripResult result{};
-  const bool ready = routed && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
-                     volume.init(card, 1U) && root.openRoot(volume);
-  if (ready) {
-    fota::SdFileIo io(root);
+  const int mounted = Mount(volume);
+  if (mounted == FR_OK) {
+    writable = volume;  // diskio refuses writes outside the mounted FAT volume
+    fota::SdFileIo io;
     result = fota::RoundTrip(io, buffer, sizeof buffer, kSelfBytes);
-    root.close();
+    writable = {};
   }
+  const FRESULT unmounted = SD_UNMOUNT();
   snprintf(
       line, sizeof line,
-      "SD_APP routed=%u ready=%u ok=%u written=%lu read=%lu mismatches=%lu",
-      routed ? 1U : 0U, ready ? 1U : 0U, result.ok ? 1U : 0U,
-      static_cast<unsigned long>(result.written),
+      "SD_APP mount=%d ok=%u written=%lu read=%lu mismatches=%lu unmount=%u",
+      mounted, result.ok ? 1U : 0U, static_cast<unsigned long>(result.written),
       static_cast<unsigned long>(result.read),
-      static_cast<unsigned long>(result.mismatches));
+      static_cast<unsigned long>(result.mismatches),
+      static_cast<unsigned>(unmounted));
   Emit(line);
-  return result.ok ? FR_OK : kSequence;
+  return result.ok && unmounted == FR_OK ? FR_OK : kSequence;
 }
 
 #ifdef SD_LAB_LINK

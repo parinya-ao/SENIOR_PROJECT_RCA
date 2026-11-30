@@ -108,7 +108,6 @@ def test_raw_storage_contracts(tmp_path: Path) -> None:
         tmp_path,
         "raw-storage",
         ["tests/fota/raw_storage_test.cpp", "stable_lib/storage/raw-storage.cpp"],
-        "-Itests/fota/raw_fakes",
         "-Istable_lib/storage",
     )
     run([str(executable)], check=True)  # noqa: S603

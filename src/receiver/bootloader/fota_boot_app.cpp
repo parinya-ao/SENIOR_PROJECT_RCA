@@ -23,8 +23,7 @@ namespace {
 constexpr uint64_t kStageBase = fota::config::kStorageStageBaseOffset;
 constexpr uint64_t kGoldenBase = fota::config::kStorageGoldenBaseOffset;
 
-Sd2Card card;
-RawStorage raw(card);
+RawStorage raw;
 fota::FotaStorage<RawStorage> storage(raw);
 
 class BootHw {
@@ -53,9 +52,10 @@ class BootHw {
                   "the SD rail enable is active-low PD6");
     RampRailOn(PORTD, PIN6_bm);
     delay(50);
+    uint32_t sectors = 0U;
     storage_ready_ = SPI.swap(LORA_SPI_ROUTE) &&
-                     card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
-                     storage.OpenRaw(layout, card.cardSize());
+                     (sectors = raw.open()) != 0U &&
+                     storage.OpenRaw(layout, sectors);
     return storage_ready_;
   }
 

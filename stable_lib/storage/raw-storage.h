@@ -8,9 +8,10 @@
 #ifndef SENIOR_PROJECT_RCA_STABLE_LIB_RAW_STORAGE_RAW_STORAGE_H_
 #define SENIOR_PROJECT_RCA_STABLE_LIB_RAW_STORAGE_RAW_STORAGE_H_
 
-#include <SD.h>
-#include <SPI.h>
 #include <stdint.h>
+
+#include "ff.h"
+#include "diskio.h"
 
 #define BLOCK_POSITION(bytepos) (bytepos / 512)
 #define BLOCK_OFFSET(bytepos) (bytepos % 512)
@@ -18,8 +19,12 @@
 
 class RawStorage {
  public:
-  // Borrows `card`; it must remain alive while this object is used.
-  RawStorage(Sd2Card& card) : _card(card) { _cached_pos = RAW_INVALID_VALUE; }
+  // Raw sectors of the one SD card behind the FatFs disk driver
+  // (stable_lib/fatfs), the only SD protocol driver in the firmware.
+  RawStorage() { _cached_pos = RAW_INVALID_VALUE; }
+  // Initializes the card and returns its capacity in 512-byte sectors, or 0
+  // when no usable card answers.
+  uint32_t open();
   // Reads `len` bytes at an absolute byte offset. `data` must provide `len`
   // writable bytes and the range must be within the card. Returns false on
   // invalid ranges or card errors; a failed read may have copied a prefix.
@@ -35,7 +40,6 @@ class RawStorage {
   }
 
  private:
-  Sd2Card& _card;
   uint64_t _cached_pos;
   uint8_t _cached_block[512];
   bool _write_ok = true;
