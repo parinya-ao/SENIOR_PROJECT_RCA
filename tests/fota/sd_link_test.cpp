@@ -16,11 +16,13 @@ constexpr uint32_t kSectors = 64U;
 struct Card {
   uint8_t data[kSectors][512]{};
   uint32_t window_start = 0U, window_count = 0U;
-  bool fail_write = false, corrupt_write = false;
+  bool fail_write = false, corrupt_write = false, fail_read = false;
+  // Last SD command, its R1 response and the driver status, as the firmware reports them.
+  uint32_t Detail() const { return 0x0011FF02U; }
 
   uint32_t Sectors() const { return kSectors; }
   bool Read(uint32_t lba, uint8_t* out) {
-    if (lba >= kSectors) return false;
+    if (lba >= kSectors || fail_read) return false;
     memcpy(out, data[lba], 512U);
     return true;
   }
@@ -96,6 +98,12 @@ void ReadReturnsTheSectorInTheBufferWithItsCrc() {
   assert(rig.buffer[10] == uint8_t(30U));
 }
 
+void DiskFailureReportsTheLastSdCommandAndResponse() {
+  Rig rig;
+  rig.card.fail_read = true;
+  assert(strcmp(rig.Ask("@R 00000005"), "SD ERROR read 0011FF02") == 0);
+}
+
 void ReadBeyondTheCardIsRefused() {
   Rig rig;
   assert(strcmp(rig.Ask("@R 00000040"), "SD ERROR range") == 0);
@@ -143,10 +151,10 @@ void WriteFailureAndReadbackMismatchAreReported() {
   char frame[40];
   snprintf(frame, sizeof frame, "@W 00000003 %08X", rig.Crc());
   rig.card.fail_write = true;
-  assert(strcmp(rig.Ask(frame), "SD ERROR write") == 0);
+  assert(strcmp(rig.Ask(frame), "SD ERROR write 0011FF02") == 0);
   rig.card.fail_write = false;
   rig.card.corrupt_write = true;
-  assert(strcmp(rig.Ask(frame), "SD ERROR verify") == 0);
+  assert(strcmp(rig.Ask(frame), "SD ERROR verify 0011FF02") == 0);
 }
 
 void WindowMustFitTheCard() {
@@ -171,6 +179,7 @@ int main() {
   AnnounceReportsCapacityAndBufferAddress();
   StatusRepeatsTheAnnouncement();
   ReadReturnsTheSectorInTheBufferWithItsCrc();
+  DiskFailureReportsTheLastSdCommandAndResponse();
   ReadBeyondTheCardIsRefused();
   WriteNeedsAnArmedWindow();
   ArmedWriteIsVerifiedByReadback();

@@ -525,6 +525,11 @@ struct LinkDisk {
   bool Read(uint32_t lba, uint8_t* out) { return disk_read(0, out, lba, 1) == RES_OK; }
   bool Write(uint32_t lba, const uint8_t* in) { return disk_write(0, in, lba, 1) == RES_OK; }
   void Allow(uint32_t start, uint32_t count) { writable = {start, count}; }
+  // Last SD command, its R1 response and the driver status, for failure reports.
+  uint32_t Detail() const {
+    return (static_cast<uint32_t>(trace.command) << 16U) |
+           (static_cast<uint32_t>(trace.response) << 8U) | disk_status(0);
+  }
 };
 
 fota::UpdiBlock mailbox;

@@ -15,12 +15,12 @@ namespace sd_lab {
 //
 // Frames (uppercase 8-digit hex fields, one line each):
 //   @S            -> SD READY sectors buffer
-//   @R lba        -> SD R lba crc   | SD ERROR range|read
+//   @R lba        -> SD R lba crc   | SD ERROR range | SD ERROR read detail
 //   @A lba count  -> SD ARMED lba count | SD ERROR range
 //   @W lba crc    -> SD W lba crc   | SD ERROR crc|window|write|verify
 // Anything else answers SD ERROR frame.
 //
-// Disk: Sectors(), Read(lba, out), Write(lba, in), Allow(start, count).
+// Disk: Sectors(), Read(lba, out), Write(lba, in), Allow(start, count), Detail().
 template <typename Block, typename Disk>
 class SdLink {
  public:
@@ -110,7 +110,7 @@ class SdLink {
 
   void Read(uint32_t lba) {
     if (lba >= disk_.Sectors()) return Error("range");
-    if (!disk_.Read(lba, buffer_)) return Error("read");
+    if (!disk_.Read(lba, buffer_)) return Failure("read");
     Reply("SD R ", lba, BufferCrc());
   }
 
@@ -127,9 +127,20 @@ class SdLink {
     if (BufferCrc() != crc) return Error("crc");
     if (window_count_ == 0U || lba < window_start_ || lba - window_start_ >= window_count_)
       return Error("window");
-    if (!disk_.Write(lba, buffer_)) return Error("write");
-    if (!disk_.Read(lba, buffer_) || BufferCrc() != crc) return Error("verify");
+    if (!disk_.Write(lba, buffer_)) return Failure("write");
+    if (!disk_.Read(lba, buffer_) || BufferCrc() != crc) return Failure("verify");
     Reply("SD W ", lba, crc);
+  }
+
+  // A card or driver failure: the host also gets the last SD command, its R1 response
+  // and the driver status (Disk::Detail) so the cause is visible, not guessed.
+  void Failure(const char* what) {
+    char text[40];
+    size_t end = Append(text, 0U, "SD ERROR ");
+    end = Append(text, end, what);
+    text[end++] = ' ';
+    end = Hex(text, end, disk_.Detail(), 8U);
+    Send(text, end);
   }
 
   void Reply(const char* head, uint32_t first, uint32_t second) {

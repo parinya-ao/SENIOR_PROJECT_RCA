@@ -618,10 +618,15 @@ def _sd_capture(out: Renderer, target: fota_hil.LabTarget, image: str) -> Iterat
 
 
 BUS_MODE = "bus"
+SD_APP_LINE = "SD_APP"
 
 
 @hil_app.command("lab-sd")
-def lab_sd(mode: Annotated[str, typer.Argument()] = "check") -> None:
+def lab_sd(
+    mode: Annotated[str, typer.Argument()] = "check",
+    repeat: Annotated[int, typer.Option("--repeat", help="Bus mode: attempts in one session.")] = 1,
+    idle: Annotated[float, typer.Option("--idle", help="Bus mode: idle seconds mid-run.")] = 0.0,
+) -> None:
     """Write and verify a.bin, b.bin and a 100 KiB ASCII file (check), or run the bus gate (bus)."""
     out = _renderer("lab-sd", Level.TRACE)
     if mode not in {"check", BUS_MODE}:
@@ -632,7 +637,13 @@ def lab_sd(mode: Annotated[str, typer.Argument()] = "check") -> None:
         image = fota_lab.verify_installed(commands.terminal_emit, target)
         with _sd_capture(out, target, image) as capture:
             if mode == BUS_MODE:
-                fota_lab.sd_command(capture, "S")
+                for attempt in range(repeat):
+                    if idle and attempt == repeat // 2:
+                        out.status("INFO", "LAB", f"idle {idle:.0f} s before attempt {attempt + 1}")
+                        capture.wait(lambda: False, idle)
+                    lines = fota_lab.sd_command(capture, "S")
+                    result = next((x for x in lines if SD_APP_LINE in x), "no SD_APP line")
+                    out.status("INFO", "LAB", f"attempt {attempt + 1}/{repeat}: {result}")
                 return
             report = fota_lab.check_files(capture)
         for item in report["files"]:
