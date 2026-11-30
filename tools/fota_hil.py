@@ -519,6 +519,30 @@ def _provision(
 Oracle = TransferOracle | BootOracle
 
 
+def provision_gateway(emit: Emit, args: argparse.Namespace) -> None:
+    """Write the lab key into the enrolled Gateway's erased USERROW; nothing else is touched."""
+    key = _key_file(args.key_file)
+    before = read_snapshot(
+        emit, "gateway", expected_fuses=enrolled_fuses("gateway"), label="gateway-before"
+    )
+    row = _read_userrow(emit, "gateway", before)
+    writes = userrow_actions({"gateway": row}, key)
+    plan = {
+        "operation": "provision-gateway",
+        "gateway_serial": before.sernum.hex(),
+        "mcu_before_sha256": {name: sha(data) for name, data in asdict(before).items()},
+        "userrow_writes": {role: sha(key) for role in writes},
+    }
+    note(emit, "provision-gateway-plan", plan)
+    if args.mode == PREPARE_PROVISION:
+        emit("hil", "stdout", f"Approval digest {digest(plan)}")
+        return
+    authorize(args.approval, plan)
+    if writes:
+        _write_userrows(emit, key, {"gateway": before}, writes)
+    emit("hil", "stdout", "PASS Gateway USERROW verified by readback")
+
+
 def execute(emit: Emit, args: argparse.Namespace) -> tuple[str, str]:
     """Run one operator mode and return its status and reason."""
     manifest, manifest_hash = verified_artifacts()

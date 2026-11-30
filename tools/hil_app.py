@@ -317,6 +317,25 @@ def provision(
     raise typer.Exit(0 if status == fota_doctor.Verdict.PASSED else EXIT_BLOCKED)
 
 
+@hil_app.command("provision-gateway")
+def provision_gateway(
+    key_file: Annotated[Path, typer.Option("--key-file")],
+    apply: Annotated[bool, typer.Option("--apply", help="Write after approval.")] = False,
+    approval: Approval = None,
+) -> None:
+    """Prepare (default) or apply the Gateway-only USERROW key write."""
+    args = Namespace(
+        mode="provision" if apply else fota_hil.PREPARE_PROVISION,
+        approval=approval,
+        key_file=key_file,
+    )
+    try:
+        fota_hil.provision_gateway(commands.terminal_emit, args)
+    except (OSError, ValueError, PermissionError) as exc:
+        typer.echo(f"BLOCKED {exc}")
+        raise typer.Exit(EXIT_BLOCKED) from exc
+
+
 def _verdict(item: Scenario, smoke: dict[str, SmokeResult], receiver_blocked: bool) -> SmokeResult:
     reason = blocked_reason(item, _capabilities())
     if reason is not None:
