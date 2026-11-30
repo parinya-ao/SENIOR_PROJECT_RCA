@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from tools.adapters.board_discovery import port_for
 from tools.adapters.commands import ROOT, port_unowned
 from tools.adapters.sender_uart import PENDING, READY, GatewayUart
 from tools.contract.loader import load_contract
@@ -67,14 +68,17 @@ def _arguments() -> argparse.Namespace:
     return args
 
 
-def _check_adapter(gateway: EnrolledDevice) -> None:
-    port = Path(gateway.port_path)
+def _gateway_port() -> str:
+    """Find the enrolled Gateway by its AVR serial and prove the adapter is usable."""
+    name = port_for(DeviceRole.GATEWAY)
+    port = Path(name)
     if not port.is_char_device() or not os.access(port, os.R_OK | os.W_OK):
         msg = f"enrolled Gateway adapter is absent or inaccessible at {port}"
         raise OSError(msg)
-    if not port_unowned(gateway.port_path):
+    if not port_unowned(name):
         msg = f"cannot establish exclusive access to the enrolled Gateway adapter at {port}"
         raise OSError(msg)
+    return name
 
 
 def _physical(
@@ -84,8 +88,7 @@ def _physical(
     *,
     recover: bool = False,
 ) -> bool:
-    _check_adapter(gateway)
-    with GatewayUart(gateway.port_path) as uart:
+    with GatewayUart(_gateway_port()) as uart:
         readiness = uart.handshake(gateway.serial_number)
         print(f"Gateway UART identity and adapter verified readiness={readiness}", flush=True)
         if readiness == "BUSY":  # noqa: PLR2004 -- UART readiness label

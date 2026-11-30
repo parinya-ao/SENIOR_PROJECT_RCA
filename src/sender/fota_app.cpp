@@ -5,16 +5,19 @@
 #include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
 #include "board_config.h"
-#include "firmware_image.h"
 #include "sender/fota_uart.h"
+#include "sender/gateway_leds.h"
+#include "sender/updi_block.h"
 #include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
 #include "updi_uart.h"
 
-using avr128da28::ReadFlash;
 using avr128da28::ReadHmacKey;
 
 namespace {
+
+// Block-mode mailbox (see updi_block.h). Used only after the host enables it.
+fota::UpdiBlock mailbox;
 
 class GatewayUartIo {
  public:
@@ -31,21 +34,27 @@ class GatewayUartIo {
   const char* Identity() const { return serial_; }
   uint32_t NowMs() const { return millis(); }
   bool Connected() const { return updi_uart_enabled(); }
-  int Get() const { return updi_uart_rx_poll() ? updi_uart_rx() : -1; }
+  int Get() const {
+    const int block_byte = mailbox.Get();
+    if (block_byte >= 0) return block_byte;
+    return updi_uart_rx_poll() ? updi_uart_rx() : -1;
+  }
 
   bool Send(const char* line) const {
     const uint32_t started = NowMs();
+    mailbox.Restart();  // drop a partial line left by a failed send
     // Resynchronize after any partial legacy debug record.
-    if (!SendByte('\n', started)) return false;
-    for (; *line != '\0'; ++line)
-      if (!SendByte(static_cast<uint8_t>(*line), started)) return false;
-    return true;
+    bool sent = SendByte('\n', started);
+    for (; sent && *line != '\0'; ++line)
+      sent = SendByte(static_cast<uint8_t>(*line), started);
+    return sent;
   }
 
  private:
   bool SendByte(uint8_t byte, uint32_t started) const {
     while (Connected() && NowMs() - started < kOutputWaitMs) {
-      if (updi_uart_try_tx(byte)) return true;
+      if (mailbox.Active() ? mailbox.PutByte(byte) : updi_uart_try_tx(byte))
+        return true;
     }
     return false;
   }
@@ -62,14 +71,28 @@ class GatewayHw {
   uint32_t NowMs() const { return millis(); }
 
   bool RadioSend(const uint8_t* packet, uint8_t length) {
-    return lora_.send(LORA_RECEIVER_ADDRESS, packet, length) >= 0;
+    const bool sent = lora_.send(LORA_RECEIVER_ADDRESS, packet, length) >= 0;
+    if (sent) {
+      transmit_led_.Started();
+      WriteTransmitLed();
+    }
+    return sent;
   }
 
   bool RadioSendDone() {
     bool done = false;
     int16_t rearm = 0;
     (void)lora_.send_done(&done, &rearm);
+    if (done) {
+      transmit_led_.Done();
+      WriteTransmitLed();
+    }
     return done;
+  }
+
+  /// Non-blocking: toggles LED1 once per heartbeat deadline.
+  void PollHeartbeat() {
+    if (heartbeat_.Poll(millis())) WriteHeartbeat();
   }
 
   bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) {
@@ -79,66 +102,55 @@ class GatewayHw {
            (lora_.recv(&source, &destination, packet, capacity, &length) >= 0);
   }
 
-  uint32_t ImageSize() const {
-    return uart_image.size() != 0U ? uart_image.size() : kFotaImageSize;
-  }
-  uint32_t FirmwareVersion() const {
-    return uart_image.size() != 0U ? uart_image.version() : kFotaImageVersion;
-  }
+  uint32_t ImageSize() const { return uart_image.size(); }
+  uint32_t FirmwareVersion() const { return uart_image.version(); }
 
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
-    if (uart_image.size() != 0U) return uart_image.Read(offset, out, length);
-    return offset <= kFotaImageSize && length <= kFotaImageSize - offset &&
-           (ReadFlash(fota::config::kImageFlashAddress + offset, out, length) ==
-            avr128da28::NvmResult::kOk);
+    return uart_image.Read(offset, out, length);
   }
 
-  void Log(const char* tag, uint32_t action, uint32_t ticket) {
-    if (uart_image.size() != 0U) return;
-    if (action == static_cast<uint32_t>(fota::ActionKind::kFirstInstall)) {
-      debug::Log("GATEWAY", "FOTA_INSTALL_REQUEST");
-    }
-    char message[16];
-    debug::FormatHex(message, action, 2U);
-    message[2] = ' ';
-    debug::FormatHex(&message[3], ticket, 4U);
-    debug::Log(tag, message);
-  }
+  void Log(const char*, uint32_t, uint32_t) {}
 
   bool Start() {
     pinModeFast(LORA_PIN_IRQ, INPUT);
     pinModeFast(LORA_PIN_DIO1, INPUT);
     digitalWriteFast(LORA_PIN_CS, HIGH);
     pinModeFast(LORA_PIN_CS, OUTPUT);
+    digitalWriteFast(LORA_PIN_LED1, HIGH);  // active low: off
+    digitalWriteFast(LORA_PIN_LED2, HIGH);
+    pinModeFast(LORA_PIN_LED1, OUTPUT);
+    pinModeFast(LORA_PIN_LED2, OUTPUT);
+    heartbeat_.Begin(millis());
     return SPI.swap(LORA_SPI_ROUTE) && (lora_.init(LORA_SENDER_ADDRESS) == 0);
   }
 
  private:
+  void WriteHeartbeat() {
+    digitalWriteFast(LORA_PIN_LED1, heartbeat_.on() ? LOW : HIGH);
+  }
+  void WriteTransmitLed() {
+    digitalWriteFast(LORA_PIN_LED2, transmit_led_.on() ? LOW : HIGH);
+  }
+
   LoRa lora_{LORA_PIN_CS, LORA_PIN_IRQ, LORA_PIN_RST, LORA_PIN_DIO1};
+  fota::PeriodicLed heartbeat_{fota::kHeartbeatMs};
+  fota::TransmitLed transmit_led_;
 };
 
 GatewayHw hardware;
 fota::SenderRunner<GatewayHw> runner(hardware);
 fota::SenderUart<GatewayUartIo, GatewayHw> uart(uart_io, uart_image, runner);
-bool ready = false;
-bool started = false;
-bool running = false;
-
-void LogSession(const char* tag, uint32_t session) {
-  char encoded[9];
-  debug::FormatHex(encoded, session, 8U);
-  char message[32];
-  char* out = fota::AppendText(message, tag);
-  *out++ = ' ';
-  *fota::AppendText(out, encoded) = '\0';
-  debug::Log("GATEWAY", message);
-}
 
 }  // namespace
 
 namespace fota_app {
 
 void Initialize() {
+  // Publish the mailbox address for the UPDI host; zero means no mailbox.
+  mailbox.Init();
+  const uintptr_t address = reinterpret_cast<uintptr_t>(&mailbox.mailbox());
+  GPR_GPR0 = static_cast<uint8_t>(address & 0xFFU);
+  GPR_GPR1 = static_cast<uint8_t>(address >> 8U);
   uint8_t key[avr128da28::kHmacKeyBytes];
   const bool opened =
       hardware.Start() &&
@@ -146,34 +158,14 @@ void Initialize() {
       (runner.Open(key) == fota::FotaStatus::kOk);
   const bool identified = uart_io.Identify();
   uart.Ready(opened && identified);
-  ready = opened && runner.PrepareEmbedded() == fota::FotaStatus::kOk &&
-          runner.context().state == fota::SenderState::kIdle;
   memset(key, 0, sizeof key);
 }
 
 void Poll() {
   const int command = uart_io.Get();
-  if (command >= 0 && !uart.Feed(command, running) && !uart.claimed()) {
-    if (command == '?') {
-      debug::Log("GATEWAY", ready && !started ? "FOTA_READY " LORA_BUILD_ID
-                                              : "FOTA_BLOCKED");
-    } else if (command == 'F' && ready && !started) {
-      started = true;
-      running = runner.StartUpdate() == fota::FotaStatus::kOk;
-      LogSession(running ? "FOTA_START" : "FOTA_FAILED",
-                 runner.context().session);
-    }
-  }
+  if (command >= 0) (void)uart.Feed(command, false);
   uart.Poll();
-  if (running) {
-    runner.Poll();
-    if (runner.confirmed() ||
-        runner.context().state == fota::SenderState::kError) {
-      LogSession(runner.confirmed() ? "FOTA_SUCCESS" : "FOTA_FAILED",
-                 runner.context().session);
-      running = false;
-    }
-  }
+  hardware.PollHeartbeat();
   debug::Service();
 }
 

@@ -73,14 +73,13 @@ def render_board(contract: Contract) -> str:
 def render_ini(contract: Contract) -> str:
     """Return the PlatformIO settings parsed before the pre-build hook runs."""
     receiver, sender = contract.receiver, contract.gateway
-    if sender.image_source is None or receiver.boot_region is None:
-        msg = "contract lacks the Sender image window or the Receiver bootloader"
+    if receiver.boot_region is None:
+        msg = "contract lacks the Receiver bootloader"
         raise ContractError(msg)
     return (
         banner(contract.fingerprint, contract.upstream_commit, ";")
         + "[fota_layout]\n"
         + f"sender_app_start = {sender.app_region.start:#x}\n"
-        + f"sender_image_address = {sender.image_source.start:#X}\n"
         + f"receiver_boot_start = {receiver.boot_region.start:#x}\n"
         + f"receiver_app_start = {receiver.app_region.start:#x}\n"
         + f"receiver_bootsize = {receiver.bootsize_fuse:#04x}\n"

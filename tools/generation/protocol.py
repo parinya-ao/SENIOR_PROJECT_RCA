@@ -120,7 +120,6 @@ def _policy(lines: list[str], config: dict[str, Any]) -> None:
         (BOOTLOADER, "uint32_t"),
         ("timing", "uint32_t"),
         ("control", "uint32_t"),
-        ("image", "uint32_t"),
         ("storage", "uint32_t"),
         ("application", "uint32_t"),
         ("policy", "bool"),
@@ -180,7 +179,7 @@ def load(path: Path) -> dict[str, Any]:
     config["upstream_commit"] = commit
     page = constraint["flash"]["page_bytes"]
     flash = constraint["flash"]["bytes"]
-    receiver, gateway = constraint["roles"]["receiver"], constraint["roles"]["gateway"]
+    receiver = constraint["roles"]["receiver"]
     config["hardware"] = {
         "flash_bytes": flash,
         "flash_page_bytes": page,
@@ -199,11 +198,7 @@ def load(path: Path) -> dict[str, Any]:
         msg = "invalid FOTA BOOT or APPCODE geometry"
         raise ValueError(msg)
     boot.update(app_start=boot_bytes, app_end=flash)
-    config["fota"]["image"] = {"flash_address": gateway["embedded_image_address"]}
-    config["flash"] = {
-        "page_bytes": page,
-        "gateway_end": gateway["embedded_image_end_exclusive"],
-    }
+    config["flash"] = {"page_bytes": page}
     storage = config["fota"]["storage"] = dict(constraint["sd"])
     sector = storage["sector_bytes"]
     if (

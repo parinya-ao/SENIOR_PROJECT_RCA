@@ -10,13 +10,13 @@ from typing import Annotated
 import typer
 
 from tools import bootstrap
-from tools.hil_app import external_metadata, hil_app
+from tools.hil_app import hil_app
 from tools.core.errors import ContractError, FirmwareError
 from tools.core.identity import DeviceRole
-from tools.device_detection.hardware_registry import hardware_ports
+from tools.adapters.board_discovery import enrolled_ports
 from tools.firmware import artifacts, manifest
 from tools.firmware.domain import FirmwareImage, FirmwareTarget
-from tools.firmware.service import prepare_firmware, validate
+from tools.firmware.service import prepare_firmware
 from tools.generation import service as generation
 from tools.quality import gate, host_tests
 
@@ -103,7 +103,6 @@ def contract_check() -> None:
             "codesize_fuse": receiver.codesize_fuse,
         },
         "gateway": {
-            "image_capacity": gateway.image_source.size if gateway.image_source else 0,
             "has_bootloader": gateway.has_bootloader,
             "has_sd": gateway.has_sd,
         },
@@ -123,25 +122,6 @@ def _prepare(source: Path, role: DeviceRole) -> FirmwareImage:
 def firmware_inspect(source: Path, role: RoleOption = DeviceRole.RECEIVER) -> None:
     """Validate a HEX file and print its derived facts; writes nothing."""
     typer.echo(json.dumps(manifest.facts(_prepare(source, role)), indent=2))
-
-
-@firmware_app.command("validate")
-def firmware_validate(
-    source: Path,
-    version: Annotated[int, typer.Option("--version", help="Firmware version.")],
-    base: Annotated[str | None, typer.Option("--base", help="BIN base address.")] = None,
-    build_id: Annotated[str | None, typer.Option("--build-id", help="Image build id.")] = None,
-) -> None:
-    """Validate an external HEX or BIN for the Receiver and Gateway; writes nothing."""
-    try:
-        contract = bootstrap.contract()
-        metadata = external_metadata(
-            source, version, build_id, None if base is None else int(base, 0), contract
-        )
-        firmware = validate(source, metadata, contract)
-    except (ContractError, FirmwareError, OSError, ValueError) as error:
-        raise _fail(error) from error
-    typer.echo(json.dumps(manifest.facts(firmware.image), indent=2))
 
 
 @firmware_app.command("prepare")
@@ -195,10 +175,10 @@ def check() -> None:
 @app.command("debug")
 def debug(board: Annotated[Board, typer.Argument(help="Board to monitor.")]) -> None:
     """Open the read-only UPDI serial monitor of the enrolled board."""
-    ports = hardware_ports(bootstrap.PROJECT_ROOT / "hardware" / "enrollment.toml")
+    ports = enrolled_ports()
     key = ENROLLED_KEY[board]
     if key not in ports:
-        msg = f"no enrolled port for {board.value}"
+        msg = f"enrolled {board.value} board is not attached (matched by AVR serial)"
         raise _fail(ContractError(msg))
     monitor = bootstrap.PROJECT_ROOT / "third_party/upditerm/upditerm.py"
     argv = ["uv", "run", "--locked", "--no-project", "python", str(monitor), ports[key], "38400"]

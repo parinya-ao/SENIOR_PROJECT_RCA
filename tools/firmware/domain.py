@@ -40,20 +40,15 @@ class FirmwareTarget:
 
     @classmethod
     def for_role(cls, contract: Contract, role: DeviceRole) -> FirmwareTarget:
-        """Return the target for the Receiver application or the Gateway-embedded copy.
-
-        Both carry the Receiver application, so both are linked at the Receiver
-        origin; the Gateway differs only in how many bytes its image window holds.
-        """
+        """Return the target for a Receiver application image carried by ``role``."""
         receiver = contract.receiver
-        capacity = receiver.app_region.size
-        if role is DeviceRole.GATEWAY:
-            window = contract.gateway.image_source
-            if window is None:
-                msg = "gateway contract has no embedded image window"
-                raise ValueError(msg)
-            capacity = window.size
-        return cls(role, receiver.app_region, receiver.boot_region, contract.geometry, capacity)
+        return cls(
+            role,
+            receiver.app_region,
+            receiver.boot_region,
+            contract.geometry,
+            receiver.app_region.size,
+        )
 
 
 @dataclass(frozen=True)

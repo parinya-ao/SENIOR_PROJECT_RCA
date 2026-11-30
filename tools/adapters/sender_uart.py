@@ -15,11 +15,18 @@ READY = "READY"
 PENDING = "PENDING"
 
 
+def mailbox_launcher(port: str, reset: bool) -> list[str]:
+    """Return the upditerm argv that uses the Gateway's SRAM mailbox when it is present."""
+    argv = upditerm_launcher(port, reset)
+    argv.insert(argv.index(port), "-b")
+    return argv
+
+
 class GatewayUart:
     """Exchange bounded ASCII frames with one Gateway process."""
 
     def __init__(
-        self, port: str, launcher: Launcher = upditerm_launcher, *, timeout: float = WAIT_SECONDS
+        self, port: str, launcher: Launcher = mailbox_launcher, *, timeout: float = WAIT_SECONDS
     ) -> None:
         """Prepare a process connection without opening the port."""
         limits = CaptureLimits(line_limit=320)

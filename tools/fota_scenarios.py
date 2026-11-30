@@ -96,15 +96,15 @@ _SMOKE: list[Row] = [
     ("clean_shutdown", UPDI, ("port ownership check",), "smoke", None),
 ]
 _E2E: list[Row] = [
-    ("happy_path", CAMPAIGN, RF, "campaign", None),
-    ("three_consecutive", CAMPAIGN, RF, "campaign", None),
+    ("happy_path", CAMPAIGN, RF, None, None),
+    ("three_consecutive", CAMPAIGN, RF, None, None),
     ("multi_page_image", CAMPAIGN, RF, "geometry", None),
     ("partial_last_fragment", CAMPAIGN, RF, "geometry", None),
     ("partial_last_page", CAMPAIGN, RF, "geometry", None),
-    ("persistence_after_reboot", CAMPAIGN, RF, "campaign", None),
+    ("persistence_after_reboot", CAMPAIGN, RF, None, None),
     ("e2e_duplicate_data", FAULTS, RF, None, HOST_RF),
     ("duplicate_install", CAMPAIGN, RF, "rollback", None),
-    ("external_image", CAMPAIGN, RF, "campaign", None),
+    ("external_image", CAMPAIGN, RF, None, None),
     ("application_readback", CAMPAIGN, RF, "geometry", None),
 ]
 _RF: list[Row] = [
@@ -177,7 +177,6 @@ _INFRA = [
     "test_a_truncated_chain_never_passes",
     "test_unknown_action_ordinal_is_kept_not_dropped",
     "test_nothing_observed_is_unavailable_not_zero",
-    "test_any_change_to_the_plan_invalidates_an_earlier_approval",
     "test_empty_selection_is_an_error_not_a_pass",
     "test_changes_outside_the_approved_range_are_rejected",
     "test_offline_result_fails_when_artifacts_change_during_the_gate",

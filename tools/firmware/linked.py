@@ -16,8 +16,6 @@ from tools.firmware.adapters.avr_elf import (
     validate_loads,
 )
 
-IMAGE_SECTION = ".fota_image"
-
 
 class Target(StrEnum):
     """The three firmware images and the PlatformIO environments that build them."""
@@ -48,11 +46,8 @@ def region(contract: Contract, target: Target) -> tuple[int, int]:
     if target is Target.RECEIVER:
         app = contract.receiver.app_region
         return app.start, app.end
-    source = contract.gateway.image_source
-    if source is None:
-        msg = "contract has no Sender embedded-image window"
-        raise FirmwareError(msg)
-    return contract.gateway.app_region.start, source.end
+    app = contract.gateway.app_region
+    return app.start, app.end
 
 
 def _objdump(elf: Path, option: str, command: str) -> str:

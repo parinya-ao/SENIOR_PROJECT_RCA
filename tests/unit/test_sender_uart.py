@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.adapters import sender_uart
 from tools.adapters.sender_uart import GatewayUart
 from tools.contract.loader import load_contract
 from tools.firmware.domain import FirmwareFormat, FirmwareImage, FirmwareMetadata, ValidatedFirmware
@@ -132,3 +133,10 @@ def test_native_gateway_checks_chunk_crc_and_sequence_then_reports_history(tmp_p
         assert uart.handshake(bytes.fromhex(SERIAL)) == "READY"
         assert transfer(uart, firmware, 128, output.append, recover=True)
     assert output[-1] == "historical verified result session=00000001"
+
+
+def test_gateway_terminal_requests_the_sram_mailbox() -> None:
+    """The streaming session asks upditerm for block transfers before the port argument."""
+    argv = sender_uart.mailbox_launcher("/dev/ttyUSB9", False)
+    assert argv.index("-b") < argv.index("/dev/ttyUSB9")
+    assert "-r" not in argv

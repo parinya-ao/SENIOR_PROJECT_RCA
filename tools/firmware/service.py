@@ -100,14 +100,13 @@ def _memory(data: bytes, metadata: FirmwareMetadata) -> dict[int, int]:
 def validate(
     source: bytes | BinaryIO | Path, metadata: FirmwareMetadata, contract: Contract
 ) -> ValidatedFirmware:
-    """Check metadata, format, origin and both Receiver and Gateway capacity; never relocate."""
+    """Check metadata, format, origin and Receiver capacity of a HEX or BIN image."""
     _check_metadata(metadata, contract)
     flash = contract.geometry.flash_bytes
     limit = flash * HEX_EXPANSION + HEX_SLACK if metadata.format is FirmwareFormat.HEX else flash
     memory = _memory(_read(source, limit), metadata)
-    _image(memory, FirmwareTarget.for_role(contract, DeviceRole.RECEIVER))
-    gateway = _image(memory, FirmwareTarget.for_role(contract, DeviceRole.GATEWAY))
-    return ValidatedFirmware(gateway, metadata)
+    target = FirmwareTarget.for_role(contract, DeviceRole.RECEIVER)
+    return ValidatedFirmware(_image(memory, target), metadata)
 
 
 def validate_receiver(

@@ -52,13 +52,9 @@ def test_stale_generated_files_fail_the_build(tmp_path: Path) -> None:
         plan(tmp_path, "receiver", {})
 
 
-def test_sender_requires_the_embedded_image(tmp_path: Path) -> None:
-    """The Sender build identity covers the embedded payload, which must exist first."""
+def test_sender_build_needs_no_receiver_image(tmp_path: Path) -> None:
+    """The transport-only Sender builds without any payload and has no version or behavior."""
     shutil.copytree(ROOT / "config", tmp_path / "config")
     service.write(tmp_path)
-    with pytest.raises(ContractError, match=r"firmware_image\.bin"):
-        plan(tmp_path, "sender", {})
-    (tmp_path / "generated/firmware_image.bin").write_bytes(b"one")
-    first = plan(tmp_path, "sender", {}).build_id
-    (tmp_path / "generated/firmware_image.bin").write_bytes(b"two")
-    assert plan(tmp_path, "sender", {}).build_id != first
+    result = plan(tmp_path, "sender", {})
+    assert (result.version, result.behavior, result.led_interval_ms) == (None, None, None)

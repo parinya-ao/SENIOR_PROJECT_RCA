@@ -18,6 +18,9 @@ import atexit
 import threading
 import serial
 import serial.tools.list_ports
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling module, also when loaded by path
+import block_link
 
 VERSION         = '1.1'
 TRACING         = False
@@ -46,6 +49,8 @@ UART_RX         = 0x1f          # GPIOR3
 # bit masks for the UART_FLAGS register
 FLAG_ENABLE     = 0x01          # UART is enabled
 FLAG_RX         = 0x02          # RX buffer full
+
+SIGROW_SERNUM = 0x1110 # AVR DA SIGROW 0x1100, SERNUM0 at offset 0x10 (confirmed on hardware)
 
 # UPDI characters
 SYNCH           = 0x55
@@ -217,7 +222,11 @@ class UPDI:
         self.send([value])
         self.recv(1, bytes([ACK]))
     def lds8(self, address):
-        self.instr([LDS | (0 << 2), address])
+        "Always use the 16-bit address form: the 8-bit form inherits the previous high byte"
+        return self.lds(address)
+    def lds(self, address):
+        "Load one byte from a 16-bit data-space address (local patch for -s)"
+        self.instr([LDS | (1 << 2), address & 0xff, address >> 8])
         return self.recv(1)[0]
     def sib(self):
         self.instr([KEY | (1 << 2) | 2])
@@ -236,16 +245,28 @@ class UPDI:
 
 class SerialUPDI:
     "Virtual serial port over UPDI"
-    def __init__(self, port, baudrate=BAUDRATE, reset=False):
+    def __init__(self, port, baudrate=BAUDRATE, reset=False, block=False):
         self.updi = None
+        self.block = None
         self.updi = UPDI(port, baudrate)
         self.updi.key(KEY_OCD)  # switch to OCD mode to enable stop on reset
         if reset:
             self.updi.reset()
         self.updi.sts8(UART_FLAGS, FLAG_ENABLE)
+        self.attach_block(block)
+    def attach_block(self, wanted):
+        "Use the firmware's SRAM mailbox when asked and published; otherwise switch it off"
+        link = block_link.BlockLink.probe(self.updi)
+        if link and wanted:
+            link.enable()
+            self.block = link
+        elif link:
+            link.disable()  # a crashed earlier session may have left it on
     def __del__(self):
         if self.updi:
             try:
+                if self.block:
+                    self.block.disable()
                 self.updi.sts8(UART_FLAGS, 0)
             except (SystemExit, TransportError):
                 pass
@@ -325,6 +346,7 @@ class Terminal:
     def __init__(self, console, serport, escape=None, logfile=None):
         self.console = console
         self.serport = serport
+        self.block = serport.block if isinstance(serport.block, block_link.BlockLink) else None
         self.escape = escape
         try:
             self.log = logfile and open(logfile, 'a', encoding='ascii', buffering=1)
@@ -356,13 +378,26 @@ class Terminal:
                             self.serport.reset()
                     if key2 != self.escape:
                         continue
+                if self.block:
+                    line = bytearray([key])
+                    while key != 0x0a and len(line) < block_link.RX_BYTES:
+                        key = self.console.get()
+                        if key is None:
+                            break
+                        line.append(key)
+                    with self.serport_lock:
+                        self.block.put(bytes(line))
+                    if key is None:
+                        with self.reader_busy:  # wait until the reader is idle
+                            break
+                    continue
                 while True:
                     with self.serport_lock:
                         status = self.serport.send1(key, blocking=False)
                     if status or interactive:
                         break
                     time.sleep(0.010)
-            except TransportError as cause:
+            except (TransportError, block_link.BlockError) as cause:
                 self.failure = cause
                 return
             except SystemExit:
@@ -374,22 +409,27 @@ class Terminal:
         while self.writer_thread.is_alive():
             try:
                 with self.serport_lock:
-                    byte = self.serport.recv1(blocking=False)
-                if byte:
-                    self.console.put(byte)
-                    last_byte = byte
-                    if self.log:
-                        self.log.write(chr(byte))
+                    if self.block:
+                        chunk = self.block.get()
+                    else:
+                        byte = self.serport.recv1(blocking=False)
+                        chunk = bytes([byte]) if byte else b''
+                if chunk:
+                    for byte in chunk:
+                        self.console.put(byte)
+                        if self.log:
+                            self.log.write(chr(byte))
+                    last_byte = chunk[-1]
                     last_time = time.time()
                     if not self.reader_busy.locked():
                         self.reader_busy.acquire()
                     continue
-                time.sleep(0.010)
+                time.sleep(0.002 if self.block else 0.010)
                 idle = time.time() - last_time
                 if idle > IDLE_TIMEOUT:
                     if self.reader_busy.locked():
                         self.reader_busy.release()  # reader is idle
-            except TransportError as cause:
+            except (TransportError, block_link.BlockError) as cause:
                 self.failure = cause
                 if self.reader_busy.locked():self.reader_busy.release()
                 return
@@ -435,6 +475,10 @@ def parse_arguments():
         help='reset the AVR device before connecting')
     parser.add_argument('-i', action='store_true',
         help='show the AVR System Information Block (SIB)')
+    parser.add_argument('-s', action='store_true',
+        help='print the 16-byte AVR serial number (SIGROW.SERNUM) as hex; no reset')
+    parser.add_argument('-b', action='store_true',
+        help='use the firmware SRAM mailbox for block transfers when it is available')
     parser.add_argument('-t', action='store_true',
         help='enable a trace of the serial communication')
     parser.add_argument('-v', action='store_true',
@@ -455,6 +499,9 @@ def main(arg):
         elif arg.i:
             updi = UPDI(arg.port, arg.baudrate)
             print(updi.sib())
+        elif arg.s:
+            updi = UPDI(arg.port, arg.baudrate)
+            print(bytes(updi.lds(SIGROW_SERNUM + i) for i in range(16)).hex())
         else:
             if sys.stdin.isatty():
                 escape = arg.e
@@ -464,14 +511,14 @@ def main(arg):
                 escape = None
                 mapkeys = False
                 showhelp = False
-            serport = SerialUPDI(arg.port, arg.baudrate, arg.r)
+            serport = SerialUPDI(arg.port, arg.baudrate, arg.r, arg.b)
             console = Console(mapkeys=mapkeys)
             if showhelp:
                 esc = f'^{0x40+arg.e:c}'
                 print(f'>>>  Exit: {esc}+e  Reset: {esc}+r  {esc}: {esc}+{esc}', file=sys.stderr)
             terminal = Terminal(console, serport, escape=escape, logfile=arg.l)
             terminal.wait()
-    except TransportError as cause:
+    except (TransportError, block_link.BlockError) as cause:
         print(str(cause), file=sys.stderr)
         sys.exit(1)
     except SystemExit:

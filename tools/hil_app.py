@@ -15,29 +15,15 @@ import typer
 from rich.console import Console
 
 from tools import fota_doctor, fota_hil, fota_lab
-from tools.adapters import commands
+from tools.adapters import board_discovery, commands
 from tools.adapters.avrdude import read_identity
 from tools.adapters.capture import Capture
 from tools.contract.loader import load_contract
-from tools.core.errors import FirmwareError
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_events import CapturedLine, StreamKind
 from tools.device_detection.hardware_registry import EnrolledDevice, load_hardware_registry
-from tools.contract.schema import Contract
-from tools.firmware.deploy import (
-    DeploymentPlan,
-    DeploymentTarget,
-    DeployProgress,
-    DeployStatus,
-    plan_digest,
-    prepare,
-    require_approval,
-)
-from tools.firmware.domain import FirmwareFormat, FirmwareMetadata, ValidatedFirmware
-from tools.firmware.service import contract_mcu, validate
 from tools.fota_backup import BACKUP_ROOT
 from tools.fota_backup import take as take_backup
-from tools.fota_gateway import deploy_external
 from tools.fota_monitor import sink_for, watch
 from tools.fota_render import Level, Renderer
 from tools.fota_smoke import SmokeResult, layout_blocked, smoke_results
@@ -53,7 +39,6 @@ ROOT = Path(__file__).resolve().parents[1]
 EXIT_BLOCKED = 2
 WRITE_RANGE = "write_range"
 ROLE_KEYS = {"sender": "gateway", "receiver": "receiver"}
-CAMPAIGN_EXECUTOR = "campaign"
 EXIT_INTERRUPTED = 130
 Approval = Annotated[str | None, typer.Option("--approval", help="Approved plan digest.")]
 BackupRoot = Annotated[Path, typer.Option("--backup-root", help="Verified backup directory.")]
@@ -82,8 +67,9 @@ def _accessible(path: str) -> bool:
 
 def _capabilities() -> frozenset[Capability]:
     registry = load_hardware_registry()
+    ports = board_discovery.live().ports
     return default_capabilities(
-        uart_access=all(_accessible(e.port_path) for e in registry.values())
+        uart_access=all(role in ports and _accessible(ports[role]) for role in registry)
     )
 
 
@@ -110,12 +96,13 @@ def _static_checks() -> list[fota_doctor.Check]:
             f"flash {contract.geometry.flash_bytes} page {contract.geometry.page_bytes}",
         )
     )
-    held = commands.check_port_owners(commands.terminal_emit)
-    by_path = {
-        entry.port_path: fota_doctor.PROGRAMMER_ROLE[role] for role, entry in registry.items()
-    }
+    held = board_discovery.check_port_owners(commands.terminal_emit)
+    ports = board_discovery.live().ports
+    by_path = {port: fota_doctor.PROGRAMMER_ROLE[role] for role, port in ports.items()}
     checks.extend(
-        fota_doctor.adapter_checks(registry, _accessible, lambda path: by_path[path] not in held)
+        fota_doctor.adapter_checks(
+            registry, ports, _accessible, lambda path: by_path[path] not in held
+        )
     )
     return checks
 
@@ -169,7 +156,7 @@ def identify(role: str, approval: Approval = None) -> None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
     fota_hil.authorize_session(approval, content, _serials(registry))
-    held = commands.check_port_owners(commands.terminal_emit)
+    held = board_discovery.check_port_owners(commands.terminal_emit)
     if held:
         out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
         raise typer.Exit(EXIT_BLOCKED)
@@ -216,16 +203,9 @@ def plan(suite: Suite = None, case: Case = None) -> None:
     out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
 
 
-def _is_campaign(chosen: tuple[Scenario, ...]) -> bool:
-    return bool(chosen) and all(item.executor == CAMPAIGN_EXECUTOR for item in chosen)
-
-
 def run_plan(chosen: tuple[Scenario, ...]) -> dict[str, object]:
     """Describe what a run approval covers: bench evidence or the full FOTA campaign."""
     ids = tuple(item.id for item in chosen)
-    if _is_campaign(chosen):
-        manifest, manifest_hash = fota_hil.verified_artifacts()
-        return fota_hil.hil_plan(manifest, manifest_hash, ids)
     content = fota_doctor.probe_plan(load_hardware_registry())
     return content | {"scenarios": list(ids)}
 
@@ -274,11 +254,11 @@ def monitor(
         raise typer.Exit(EXIT_BLOCKED)
     fota_hil.authorize_session(approval, content, _serials(load_hardware_registry()))
     roles = tuple(ROLE_KEYS.values()) if role is None else (ROLE_KEYS[role],)
-    held = commands.check_port_owners(commands.terminal_emit)
+    held = board_discovery.check_port_owners(commands.terminal_emit)
     if held:
         out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
         raise typer.Exit(EXIT_BLOCKED)
-    capture = Capture(commands.enrolled_ports(), sink_for(out))
+    capture = Capture(board_discovery.enrolled_ports(), sink_for(out))
     try:
         code = watch(capture, roles, seconds, reset=reset)
     except OSError as exc:
@@ -327,26 +307,6 @@ def _verdict(item: Scenario, smoke: dict[str, SmokeResult], receiver_blocked: bo
     )
 
 
-def _campaign(out: Renderer, chosen: tuple[Scenario, ...], approval: str) -> int:
-    ids = tuple(item.id for item in chosen)
-    args = Namespace(
-        mode=fota_hil.RUN, bench_ready=True, approval=approval, led_capture=None, scenarios=ids
-    )
-    try:
-        status, reason = fota_hil.execute(commands.terminal_emit, args)
-    except KeyboardInterrupt:
-        out.status("WARN", "HIL", "interrupted; check for an active session")
-        return EXIT_INTERRUPTED
-    except (FileNotFoundError, PermissionError, BlockingIOError) as exc:
-        status, reason = fota_doctor.Verdict.BLOCKED, str(exc)
-    except (OSError, ValueError, KeyError, TimeoutError) as exc:
-        status, reason = fota_doctor.Verdict.FAIL, str(exc)
-    out.status(str(status), "HIL", f"campaign {reason} log_files=0")
-    if status == fota_doctor.Verdict.PASSED:
-        return 0
-    return EXIT_BLOCKED if status == fota_doctor.Verdict.BLOCKED else 1
-
-
 @hil_app.command("run")
 def run(suite: Suite = None, case: Case = None, approval: Approval = None) -> None:
     """Gather read-only bench evidence, or run the FOTA campaign, for the selected scenarios."""
@@ -361,8 +321,6 @@ def run(suite: Suite = None, case: Case = None, approval: Approval = None) -> No
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
     fota_hil.authorize(approval, content)
-    if _is_campaign(chosen):
-        raise typer.Exit(_campaign(out, chosen, approval))
     checks = _static_checks()
     _report(out, checks)
     if any(check.status != fota_doctor.Verdict.PASSED for check in checks):
@@ -370,7 +328,7 @@ def run(suite: Suite = None, case: Case = None, approval: Approval = None) -> No
     bench = fota_doctor.Bench(load_hardware_registry(), load_contract(ROOT), _images())
     probed = fota_doctor.read_bench(commands.terminal_emit, bench)
     _report(out, probed)
-    owners = commands.check_port_owners(commands.terminal_emit)
+    owners = board_discovery.check_port_owners(commands.terminal_emit)
     smoke = {item.id: item for item in smoke_results([*checks, *probed], owners)}
     receiver_blocked = layout_blocked(probed)
     results = [_verdict(item, smoke, receiver_blocked) for item in chosen]
@@ -387,83 +345,6 @@ def run(suite: Suite = None, case: Case = None, approval: Approval = None) -> No
         else (0 if set(worst) <= {fota_doctor.Verdict.PASSED} else EXIT_BLOCKED)
     )
     raise typer.Exit(code)
-
-
-def external_metadata(
-    source: Path, version: int, build_id: str | None, base: int | None, contract: Contract
-) -> FirmwareMetadata:
-    """Describe an external image; the suffix names the container and a BIN base defaults to APP."""
-    form = {".hex": FirmwareFormat.HEX, ".bin": FirmwareFormat.BIN}.get(source.suffix.lower())
-    if form is None:
-        msg = "firmware must be a .hex or .bin file"
-        raise FirmwareError(msg)
-    origin = contract.receiver.app_region.start
-    return FirmwareMetadata(
-        version=version,
-        format=form,
-        mcu=contract_mcu(contract) or "",
-        base_address=(origin if base is None else base) if form is FirmwareFormat.BIN else None,
-        build_id=build_id,
-    )
-
-
-def _deploy(out: Renderer, firmware: ValidatedFirmware, plan: DeploymentPlan, approval: str) -> int:
-    try:
-        require_approval(plan, firmware, approval)
-        held = commands.check_port_owners(commands.terminal_emit)
-        if held:
-            out.status("BLOCK", "DEPLOY", f"adapter already owned: {', '.join(held)}")
-            return EXIT_BLOCKED
-
-        def show(progress: DeployProgress) -> None:
-            out.status("INFO", progress.stage.name, progress.detail)
-
-        result = deploy_external(commands.terminal_emit, firmware, plan, approval, show)
-    except PermissionError as exc:
-        out.status("BLOCK", "DEPLOY", str(exc))
-        return EXIT_BLOCKED
-    except KeyboardInterrupt:
-        out.status("WARN", "DEPLOY", "interrupted; check for an active session")
-        return EXIT_INTERRUPTED
-    except (OSError, ValueError, KeyError) as exc:
-        out.status("FAIL", "DEPLOY", str(exc))
-        return 1
-    out.status(
-        result.status.value, "DEPLOY", result.reason or f"sender build {result.sender_build_id}"
-    )
-    return 0 if result.status is DeployStatus.PASSED else 1
-
-
-@hil_app.command("deploy")
-def deploy_command(
-    source: Path,
-    version: Annotated[int, typer.Option("--version", help="Firmware version to install.")],
-    active_version: Annotated[int, typer.Option("--active-version", help="Version now installed.")],
-    build_id: Annotated[str | None, typer.Option("--build-id", help="Image build id.")] = None,
-    approval: Approval = None,
-) -> None:
-    """Install an external HEX/BIN through the Gateway after approval; the Receiver is read back."""
-    out = _renderer("deploy")
-    contract = load_contract(ROOT)
-    registry = load_hardware_registry()
-    try:
-        firmware = validate(
-            source, external_metadata(source, version, build_id, None, contract), contract
-        )
-        target = DeploymentTarget(
-            active_version,
-            registry[DeviceRole.TRACKER].serial_number.hex(),
-            registry[DeviceRole.GATEWAY].serial_number.hex(),
-        )
-        plan = prepare(firmware, target, contract)
-    except (FirmwareError, OSError) as exc:
-        out.status("BLOCK", "DEPLOY", str(exc))
-        raise typer.Exit(EXIT_BLOCKED) from exc
-    fota_hil.note(commands.terminal_emit, "deploy-plan", asdict(plan))
-    if approval is None:
-        out.status("INFO", "DEPLOY", f"Approval digest {plan_digest(plan)}")
-        raise typer.Exit(EXIT_BLOCKED)
-    raise typer.Exit(_deploy(out, firmware, plan, approval))
 
 
 @hil_app.command("backup")
@@ -484,7 +365,7 @@ def backup(role: str, approval: Approval = None) -> None:
         out.status("INFO", "HIL", f"Approval digest {fota_hil.digest(content)}")
         raise typer.Exit(EXIT_BLOCKED)
     fota_hil.authorize_session(approval, content, _serials(registry))
-    held = commands.check_port_owners(commands.terminal_emit)
+    held = board_discovery.check_port_owners(commands.terminal_emit)
     if held:
         out.status("BLOCK", "HIL", f"adapter already owned: {', '.join(held)}")
         raise typer.Exit(EXIT_BLOCKED)
@@ -495,6 +376,35 @@ def backup(role: str, approval: Approval = None) -> None:
         raise typer.Exit(1) from exc
     for name, value in hashes.items():
         out.status("PASS", "BACKUP", f"{name} sha256 {value}")
+
+
+@hil_app.command("flash-gateway")
+def flash_gateway(
+    approval: Approval = None,
+) -> None:
+    """Flash the enrolled Gateway with a built Sender image, page-scoped and digest-gated."""
+    out = _renderer("flash-gateway")
+    serial = load_hardware_registry()[DeviceRole.GATEWAY].serial_number
+    try:
+        manifest, _ = fota_hil.verified_artifacts()
+        row = manifest["sender"]
+    except (OSError, ValueError, KeyError) as exc:
+        out.status("BLOCK", "FLASH", f"no verified Sender build: {exc}")
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    plan = fota_hil.gateway_flash_plan(row, serial)
+    if approval is None:
+        out.status("INFO", "FLASH", f"Approval digest {fota_hil.digest(plan)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    held = board_discovery.check_port_owners(commands.terminal_emit)
+    if held:
+        out.status("BLOCK", "FLASH", f"adapter already owned: {', '.join(held)}")
+        raise typer.Exit(EXIT_BLOCKED)
+    try:
+        fota_hil.flash_gateway(commands.terminal_emit, row, serial, approval)
+    except (OSError, ValueError, PermissionError) as exc:
+        out.status("FAIL", "FLASH", str(exc))
+        raise typer.Exit(1) from exc
+    out.status("PASS", "FLASH", "Gateway sender written and read back")
 
 
 @hil_app.command("lab-flash")
@@ -537,7 +447,7 @@ def lab_backup(backup_root: BackupRoot = BACKUP_ROOT) -> None:
 
 
 @contextmanager
-def _sd_capture(out: Renderer, target: EnrolledDevice, image: str) -> Iterator[Capture]:
+def _sd_capture(out: Renderer, target: fota_hil.LabTarget, image: str) -> Iterator[Capture]:
     folder = ROOT / "artifacts" / "sd-lab"
     folder.mkdir(parents=True, exist_ok=True)
     render = sink_for(out)

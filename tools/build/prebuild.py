@@ -8,10 +8,9 @@ from pathlib import Path
 
 from tools.contract.loader import load_contract
 from tools.core.errors import ContractError
-from tools.generation import application, image, service
+from tools.generation import application, service
 
 RECEIVER = "receiver"
-SENDER = "sender"
 DEFAULT_VERSION = 1
 VERSION_VARIABLE = "FOTA_VERSION"
 BEHAVIOR_VARIABLE = "FOTA_BEHAVIOR"
@@ -44,24 +43,17 @@ def plan(root: Path, environment: str, environ: Mapping[str, str]) -> BuildPlan:
         msg = "generated files out of date, run `python -m tools generate`: " + "; ".join(problems)
         raise ContractError(msg)
     contract = load_contract(root)
-    version = behavior = interval = payload = None
+    version = behavior = interval = None
     if environment == RECEIVER:
         version, behavior = _receiver_identity(environ)
         interval = application.led_interval_ms(
             contract.led_slow_ms, contract.led_fast_ms, version, behavior
         )
-    elif environment == SENDER:
-        binary = root / "generated" / image.BINARY
-        if not binary.exists():
-            msg = f"missing {binary.name}; build the Receiver image first: python -m tools build"
-            raise ContractError(msg)
-        payload = hashlib.sha256(binary.read_bytes()).hexdigest()
     identity = {
         "environment": environment,
         "fingerprint": contract.fingerprint,
         "version": version,
         "behavior": behavior,
-        "payload_sha256": payload,
     }
     build_id = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return BuildPlan(build_id, version, behavior, interval)

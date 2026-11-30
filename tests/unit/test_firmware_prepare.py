@@ -19,7 +19,6 @@ from tools.firmware.service import prepare_firmware
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = load_contract(ROOT)
 RECEIVER = FirmwareTarget.for_role(CONTRACT, DeviceRole.RECEIVER)
-GATEWAY = FirmwareTarget.for_role(CONTRACT, DeviceRole.GATEWAY)
 START = 0x6000
 PAGE = 512
 
@@ -47,9 +46,8 @@ def test_valid_hex(tmp_path: Path) -> None:
 
 
 def test_target_capacities_come_from_the_contract() -> None:
-    """Receiver and Gateway windows differ and are not literals."""
+    """The Receiver application window is not a literal."""
     assert RECEIVER.capacity == 106496
-    assert GATEWAY.capacity == 78848
     assert RECEIVER.region.start == START
 
 
@@ -172,16 +170,6 @@ def test_partial_final_page(tmp_path: Path) -> None:
     assert len(image.programming_bytes) == PAGE * 2
     assert image.programming_bytes[PAGE + 1 :] == b"\xff" * (PAGE - 1)
     assert image.programming_bytes[: image.size] == image.payload
-
-
-def test_gateway_capacity_exceeded(tmp_path: Path) -> None:
-    """A Receiver-sized image can exceed what the Gateway window can carry."""
-    path = _file(tmp_path, hexbuilder.image(_span(START, 78849)))
-    assert prepare_firmware(path, RECEIVER).size == 78849
-    with pytest.raises(FirmwareError, match="capacity"):
-        prepare_firmware(path, GATEWAY)
-    ok = _file(tmp_path, hexbuilder.image(_span(START, 78848)))
-    assert prepare_firmware(ok, GATEWAY).size == 78848
 
 
 def test_over_receiver_capacity(tmp_path: Path) -> None:

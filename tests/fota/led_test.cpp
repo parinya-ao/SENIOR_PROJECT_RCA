@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdint.h>
 
-#include "receiver/app/fota_led.h"
+#include "shared/fota/periodic_led.h"
 
 int main() {
   fota::PeriodicLed slow(2000U);

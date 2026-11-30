@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from tools.adapters.board_discovery import port_for
 from tools.adapters.commands import ROOT, Command, CommandResult, Emit, run_command
 from tools.device_detection.evidence import DeviceRole
-from tools.device_detection.hardware_registry import hardware_ports, load_hardware_registry
+from tools.device_detection.hardware_registry import load_hardware_registry
 
 AVRDUDE = Path.home() / ".platformio/packages/tool-avrdude/avrdude"
 AVRDUDE_CONF = AVRDUDE.with_name("avrdude.conf")
@@ -60,11 +61,19 @@ SIZES = {
 }
 
 
+def _live_port(role: str) -> str:
+    canonical = DeviceRole.from_legacy(role)
+    if canonical is None:
+        msg = "unknown programming target"
+        raise ValueError(msg)
+    return port_for(canonical)
+
+
 def programmer_args(role: str, baud: int = BAUD, *, port: str | None = None) -> list[str]:
     """Return the page-scoped serialupdi programmer prefix for an enrolled role."""
     return [
         str(AVRDUDE), "-N", "-C", str(AVRDUDE_CONF), "-p", "avr128da28", "-c", "serialupdi",
-        "-P", port if port is not None else hardware_ports(ENROLLMENT)[role], "-b", str(baud), "-D",
+        "-P", port if port is not None else _live_port(role), "-b", str(baud), "-D",
     ]  # fmt: skip
 
 
@@ -151,14 +160,10 @@ def read_snapshot(
 ) -> Snapshot:
     """Capture and validate protected memories of the enrolled target for ``role``."""
     canonical = DeviceRole.from_legacy(role)
-    ports = hardware_ports(ENROLLMENT)
-    if role not in ports or canonical is None:
+    if canonical is None:
         msg = "unknown programming target"
         raise ValueError(msg)
     enrolled = load_hardware_registry(ENROLLMENT)[canonical]
-    if enrolled.port_path != ports[role]:
-        msg = "current target port differs from inventory"
-        raise ValueError(msg)
     result = _read(f"{label}-{role}", role, emit)
     if failed(result) or len(result.stdout) != sum(SIZES.values()):
         msg = "snapshot failed; no further write permitted"

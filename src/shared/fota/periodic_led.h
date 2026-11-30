@@ -1,5 +1,5 @@
-#ifndef FOTA_RECEIVER_FOTA_LED_H_
-#define FOTA_RECEIVER_FOTA_LED_H_
+#ifndef FOTA_SHARED_FOTA_PERIODIC_LED_H_
+#define FOTA_SHARED_FOTA_PERIODIC_LED_H_
 
 #include <stdint.h>
 

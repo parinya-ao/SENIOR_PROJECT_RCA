@@ -20,17 +20,14 @@ GOOD_FUSES[CONTRACT.fuses.bootsize_offset] = CONTRACT.receiver.bootsize_fuse
 GOOD_FUSES[CONTRACT.fuses.codesize_offset] = CONTRACT.receiver.codesize_fuse
 UNLOCKED = bytes.fromhex("5cc5c55c")
 SERIALS = {DeviceRole.GATEWAY: bytes([1]) * 16, DeviceRole.TRACKER: bytes([2]) * 16}
+PORTS = {DeviceRole.GATEWAY: "/dev/ttyUSB7", DeviceRole.TRACKER: "/dev/ttyUSB2"}
 
 
 def registry(receiver_fuses: bytes = bytes(GOOD_FUSES)) -> dict[DeviceRole, EnrolledDevice]:
     """A two-board enrollment."""
     return {
-        DeviceRole.GATEWAY: EnrolledDevice(
-            "/dev/serial/by-path/a-port0", SERIALS[DeviceRole.GATEWAY], bytes(16)
-        ),
-        DeviceRole.TRACKER: EnrolledDevice(
-            "/dev/serial/by-path/b-port0", SERIALS[DeviceRole.TRACKER], receiver_fuses
-        ),
+        DeviceRole.GATEWAY: EnrolledDevice(SERIALS[DeviceRole.GATEWAY], bytes(16)),
+        DeviceRole.TRACKER: EnrolledDevice(SERIALS[DeviceRole.TRACKER], receiver_fuses),
     }
 
 
@@ -140,13 +137,22 @@ def test_active_version_is_the_manifest_application_matching_the_readback(tmp_pa
 
 def test_passive_blocks_when_an_adapter_is_not_accessible() -> None:
     """Unreadable adapters block before any active step."""
-    checks = fota_doctor.adapter_checks(registry(), lambda _path: False, lambda _path: True)
+    checks = fota_doctor.adapter_checks(registry(), PORTS, lambda _path: False, lambda _path: True)
     assert [check.status for check in checks] == ["BLOCKED", "BLOCKED"]
+
+
+def test_passive_blocks_a_board_that_was_not_found_by_serial() -> None:
+    """A single attached board passes while the absent one is blocked."""
+    only_receiver = {DeviceRole.TRACKER: PORTS[DeviceRole.TRACKER]}
+    checks = fota_doctor.adapter_checks(
+        registry(), only_receiver, lambda _path: True, lambda _path: True
+    )
+    assert [check.status for check in checks] == ["BLOCKED", "PASS"]
 
 
 def test_passive_passes_with_accessible_distinct_adapters() -> None:
     """Accessible locators pass."""
-    checks = fota_doctor.adapter_checks(registry(), lambda _path: True, lambda _path: True)
+    checks = fota_doctor.adapter_checks(registry(), PORTS, lambda _path: True, lambda _path: True)
     assert [check.status for check in checks] == ["PASS", "PASS"]
 
 

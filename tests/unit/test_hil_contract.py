@@ -18,7 +18,7 @@ ACTION_KIND_COUNT = 54
 def test_contract_facts() -> None:
     """Contract values the HIL depends on match the canonical numbers."""
     contract = load_contract(ROOT)
-    receiver, gateway = contract.receiver, contract.gateway
+    receiver = contract.receiver
     assert (contract.geometry.flash_bytes, contract.geometry.page_bytes) == (131072, 512)
     assert receiver.boot_region is not None
     assert receiver.boot_region.size == 24576
@@ -26,9 +26,6 @@ def test_contract_facts() -> None:
     assert (receiver.app_region.start, receiver.app_region.end) == (0x6000, 0x20000)
     assert contract.geometry.pages(receiver.app_region.size) == 208
     assert (receiver.bootsize_fuse, receiver.codesize_fuse) == (0x30, 0x00)
-    assert gateway.image_source is not None
-    assert (gateway.image_source.start, gateway.image_source.end) == (0xC800, 0x1FC00)
-    assert gateway.image_source.size == 78848
     assert contract.anti_rollback is True
     protocol = contract.raw_config["protocol"]
     assert isinstance(protocol, dict)
@@ -43,7 +40,7 @@ def _manifest(folder: Path, schema: int) -> bytes:
     payload = b"boot image"
     (folder / "boot.hex").write_bytes(payload)
     row = {"files": {"hex": {"file": "boot.hex", "sha256": hashlib.sha256(payload).hexdigest()}}}
-    manifest = {"schema_version": schema, "applications": {}, "senders": {}, "boot": row}
+    manifest = {"schema_version": schema, "applications": {}, "sender": row, "boot": row}
     data = json.dumps(manifest).encode()
     (folder / "manifest.json").write_bytes(data)
     return data
