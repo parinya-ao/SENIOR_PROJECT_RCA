@@ -39,6 +39,7 @@ BUSY_PROBE_SECONDS = 6.0
 SPACE = " "
 GET_FIELDS = 4
 BUSY_FIELDS = 3
+PHASE_A = "A"
 FAULT_CRC, FAULT_SEQ, FAULT_SILENT = "crc", "seq", "silent"
 OP_GET, OP_ERROR, STATE_BUSY = "GET", "ERROR", "BUSY"
 STATE_PENDING, STATE_READY = "PENDING", "READY"
@@ -218,8 +219,10 @@ class Bench:
         return len(fields) == 3 and fields[1] == self.serial  # noqa: PLR2004
 
 
-def _out(bench: Bench, ident: str, ok: bool, detail: str, **metrics: float) -> Outcome:
-    return Outcome(ident, Verdict.PASS if ok else Verdict.FAIL, bench.source, detail, dict(metrics))
+def _out(bench: Bench, ident: str, passed: bool, detail: str, **metrics: float) -> Outcome:
+    return Outcome(
+        ident, Verdict.PASS if passed else Verdict.FAIL, bench.source, detail, dict(metrics)
+    )
 
 
 def mbx01_probe(bench: Bench) -> Outcome:
@@ -587,6 +590,88 @@ def mbx33_reset_mid_run(bench: Bench) -> Outcome:
     )  # fmt: skip
 
 
+def _stats(  # noqa: PLR0913, PLR0917
+    bench: Bench,
+    ident: str,
+    ok: int,
+    total: int,
+    latencies: list[float],
+    detail: str,
+    **extra: float,
+) -> Outcome:
+    metrics = {
+        **percentiles(latencies),
+        "ok": float(ok),
+        "success_rate": ok / max(total, 1),
+        **extra,
+    }
+    return _out(bench, ident, ok == total, f"{ok}/{total} {detail}", **metrics)
+
+
+def stress_handshakes(bench: Bench, n: int = 1000) -> Outcome:
+    """N sequential handshakes: success count and round-trip latency percentiles."""
+    latencies, ok = [], 0
+    for _ in range(n):
+        _, fields, latency = bench.handshake()
+        if len(fields) == BUSY_FIELDS and fields[1] == bench.serial:
+            ok += 1
+            latencies.append(latency)
+    return _stats(bench, "STRESS-HS", ok, n, latencies, "handshakes")
+
+
+def stress_junk_blocks(bench: Bench, n: int = 200) -> Outcome:
+    """N full 255-byte junk blocks, each followed by a handshake."""
+    latencies, ok = [], 0
+    for _ in range(n):
+        bench.send("x" * 254)
+        _, fields, latency = bench.handshake()
+        if len(fields) == BUSY_FIELDS:
+            ok += 1
+            latencies.append(latency)
+    return _stats(bench, "STRESS-JUNK", ok, n, latencies, "junk+handshake")
+
+
+def soak(bench: Bench, seconds: float = 600.0, period_s: float = 0.5) -> Outcome:
+    """One handshake every ``period_s`` for ``seconds`` (scaled)."""
+    latencies, ok, total = [], 0, 0
+    end = time.monotonic() + seconds * bench.scale
+    while time.monotonic() < end:
+        tick = time.monotonic()
+        _, fields, latency = bench.handshake()
+        total += 1
+        if len(fields) == BUSY_FIELDS:
+            ok += 1
+            latencies.append(latency)
+        bench.sleep(max(0.0, period_s - (time.monotonic() - tick) / max(bench.scale, 1e-9)))
+    return _stats(bench, "STRESS-SOAK", ok, total, latencies, f"over {seconds:.0f}s")
+
+
+def stress_resets(bench: Bench, n: int = 50) -> Outcome:
+    """N reset/recover cycles: recovery time from reset to the first answered handshake."""
+    times, ok = [], 0
+    for _ in range(n):
+        started = time.monotonic()
+        bench.port.reset()
+        deadline = started + 5.0 * max(bench.scale, 0.2)
+        while time.monotonic() < deadline:
+            try:
+                bench.port.reattach()
+                if bench.serves():
+                    ok += 1
+                    times.append((time.monotonic() - started) * 1000.0)
+                    break
+            except OSError, TransportFailure:
+                bench.sleep(0.05)
+    extra = {
+        "recovery_mean_ms": statistics.fmean(times) if times else 0.0,
+        "recovery_max_ms": max(times, default=0.0),
+    }
+    return _stats(bench, "STRESS-RESET", ok, n, times, "reset cycles", **extra)
+
+
+STRESS = (stress_handshakes, stress_junk_blocks, soak, stress_resets)
+
+
 def _na(ident: str, text: str, reason: str) -> Requirement:
     return Requirement(ident, text, None, None, reason)
 
@@ -647,6 +732,7 @@ def run_phase(  # noqa: PLR0913
     emit: Callable[[str], None],
     scale: float = 1.0,
     image: Image | None = None,
+    stress: bool = False,
 ) -> Report:
     """Run every check of ``phase``; abort first if the answering board is not ``serial``."""
     bench = Bench(port, serial, scale=scale, image=image)
@@ -676,11 +762,15 @@ def run_phase(  # noqa: PLR0913
         else:
             try:
                 outcome = row.check(bench)
-            except TransportFailure as failure:
-                lost = f"{failure.kind}: {failure}"
+            except (TransportFailure, OSError) as failure:
+                lost = f"{getattr(failure, 'kind', 'os')}: {failure}"
                 outcome = Outcome(row.id, Verdict.BLOCKED, "blocked", lost)
         report.outcomes.append(outcome)
         emit(f"{outcome.id} {outcome.verdict.value} {outcome.source} {outcome.detail}")
+    for run_stress in STRESS if stress and phase == PHASE_A and lost is None else ():
+        outcome = run_stress(bench)
+        report.outcomes.append(outcome)
+        emit(f"{outcome.id} {outcome.verdict.value} {outcome.detail} {outcome.metrics}")
     report.ended = datetime.now(UTC).isoformat()
     evidence.mkdir(parents=True, exist_ok=True)
     stamp = report.started.replace(":", "").replace("+", "Z")[:19]

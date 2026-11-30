@@ -283,3 +283,48 @@ def test_image_start_frame_uses_hex_words() -> None:
     image = hil.Image(b"abc", 2)
     assert image.start("0000000A") == "@S 0000000A 00000003 00000002 352441C2"
     assert image.start("0000000A", "R", crc=1).endswith("00000001")
+
+
+def test_missing_mailbox_after_reset_blocks_that_row_not_the_run(tmp_path: Path) -> None:
+    """An OSError from reattach is a typed BLOCKED row; the run still writes evidence."""
+
+    class Gone(FakeGateway):
+        def reattach(self) -> None:
+            raise OSError("Gateway firmware publishes no mailbox")
+
+    report = hil.run_phase(
+        Gone(), "A", serial=SERIAL, evidence=tmp_path, emit=lambda _l: None, scale=0.001
+    )
+    row = {o.id: o for o in report.outcomes}["MBX-10"]
+    assert row.verdict is hil.Verdict.BLOCKED
+    assert list(tmp_path.glob("*.json"))
+
+
+def test_stress_handshakes_report_success_rate_and_latency(bench: hil.Bench) -> None:
+    """N sequential handshakes give a success count and latency percentiles."""
+    outcome = hil.stress_handshakes(bench, 25)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert outcome.metrics["ok"] == 25
+    assert outcome.metrics["n"] == 25
+    assert {"p50", "p95", "p99", "max"} <= set(outcome.metrics)
+
+
+def test_stress_junk_blocks_keep_the_parser_alive(bench: hil.Bench) -> None:
+    """Full-size junk blocks each followed by a handshake never wedge the mailbox."""
+    outcome = hil.stress_junk_blocks(bench, 10)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert outcome.metrics["ok"] == 10
+
+
+def test_stress_resets_report_recovery_times(bench: hil.Bench) -> None:
+    """Repeated reset/recover cycles report mean and max recovery."""
+    outcome = hil.stress_resets(bench, 4)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert outcome.metrics["recovery_max_ms"] >= outcome.metrics["recovery_mean_ms"]
+
+
+def test_soak_runs_for_its_period(bench: hil.Bench) -> None:
+    """The soak handshakes on a fixed period and counts failures."""
+    outcome = hil.soak(bench, seconds=2.0, period_s=0.5)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert outcome.metrics["n"] >= 3

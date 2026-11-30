@@ -59,7 +59,7 @@ class Target:
         if not self.ctrla & block_link.RSD:
             self.out.append(ACK)
 
-    def _step(self) -> bool:  # noqa: C901, PLR0911, PLR0912
+    def _step(self) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915
         s = self.stream
         if self.store_to is not None:  # the data byte of an STS has no SYNCH
             if not s:
@@ -105,6 +105,10 @@ class Target:
                 self.pointer += 1
             del s[:2]
             self.repeat = 0
+        elif op & 0xE0 == 0x80:  # LDCS: OCD status and message read as idle
+            self.out.append(0)
+            del s[:2]
+            return True
         elif op == 0x04:  # LDS, 16-bit address
             if len(s) < 4:
                 return False

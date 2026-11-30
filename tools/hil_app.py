@@ -153,6 +153,9 @@ def mailbox(
         Path | None, typer.Option("--image", help="Receiver .hex for B and C.")
     ] = None,
     version: Annotated[int, typer.Option("--version", help="Firmware version of --image.")] = 2,
+    stress: Annotated[
+        bool, typer.Option("--stress", help="Add stress, soak and reset cycles.")
+    ] = False,
 ) -> None:
     """Run the Mailbox requirement checks on the enrolled Gateway (SRAM and UPDI reset only)."""
     out = _renderer("mailbox")
@@ -169,6 +172,7 @@ def mailbox(
             evidence=ROOT / "hardware/evidence/mailbox",
             emit=lambda line: out.status("INFO", "MBX", line),
             image=staged,
+            stress=stress,
         )
     except (OSError, TransportFailure, PermissionError, ValueError) as exc:
         out.status("BLOCK", "MBX", str(exc))

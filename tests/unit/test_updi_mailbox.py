@@ -1,5 +1,7 @@
 """Mailbox HIL adapter: production BlockLink behind a small host-testable port."""
 
+from typing import Any
+
 import pytest
 from tests.unit.test_block_link import BASE, Target, _serial_updi, block_link
 
@@ -56,3 +58,35 @@ def test_reattach_without_mailbox_raises_oserror() -> None:
     target.mem[0x1C], target.mem[0x1D] = 0, 0
     with pytest.raises(OSError, match="mailbox"):
         port.reattach()
+
+
+def _recording(serial: Any, calls: list[str]) -> None:
+    """Record reset/recv1/attach_block calls on a session while keeping their behavior."""
+    originals = {name: getattr(serial, name) for name in ("reset", "recv1", "attach_block")}
+    for name, original in originals.items():
+
+        def wrapper(*args: Any, _n: str = name, _o: Any = original, **kwargs: Any) -> Any:
+            calls.append(_n)
+            return _o(*args, **kwargs)
+
+        setattr(serial, name, wrapper)
+
+
+def test_reset_restarts_a_cpu_stopped_by_ocd() -> None:
+    """OCD stop-on-reset halts the core; the port must let it run before probing again."""
+    serial = _serial_updi(Target())
+    port = attach(serial)
+    calls: list[str] = []
+    _recording(serial, calls)
+    serial.updi.reset = lambda: calls.append("updi-reset")
+    port.reset()
+    assert calls == ["reset", "updi-reset", "recv1"]
+
+
+def test_attach_restarts_a_cpu_left_stopped_by_an_earlier_reset() -> None:
+    """A new session first releases a halted core, then probes the mailbox."""
+    serial = _serial_updi(Target())
+    calls: list[str] = []
+    _recording(serial, calls)
+    attach(serial)
+    assert calls.index("recv1") < calls.index("attach_block")

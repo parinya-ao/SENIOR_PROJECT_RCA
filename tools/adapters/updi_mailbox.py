@@ -99,8 +99,9 @@ class UpdiMailbox:
         self._guard(self._link.updi.sts8, self._link.base + offset, value)
 
     def reset(self) -> None:
-        """Reset the target."""
+        """Reset the target and let the core run (OCD stop-on-reset halts it)."""
         self._guard(self._serial.reset)
+        self._guard(self._serial.recv1, False)
 
     def reattach(self) -> None:
         """Probe again (the base is re-read, never cached) and enable block mode."""
@@ -140,6 +141,7 @@ class UpdiMailbox:
 
 def attach(serial: Any) -> UpdiMailbox:
     """Enable the mailbox on an open session, or raise OSError when none is published."""
+    serial.recv1(False)  # a core halted by an earlier reset must run before the probe
     serial.attach_block(True)
     if serial.block is None:
         msg = "Gateway firmware publishes no mailbox"
