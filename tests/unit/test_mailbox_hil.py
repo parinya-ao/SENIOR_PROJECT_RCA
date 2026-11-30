@@ -372,7 +372,13 @@ def test_link_loss_during_stress_still_writes_evidence(tmp_path: Path) -> None:
     port = FakeGateway()
     port.fail_after = probe.calls + 60  # the link drops inside the stress rows
     report = hil.run_phase(
-        port, "A", serial=SERIAL, evidence=tmp_path, emit=lambda _l: None, scale=0.001, stress=True
+        port,
+        "A",
+        serial=SERIAL,
+        evidence=tmp_path,
+        emit=lambda _l: None,
+        scale=0.001,
+        stress=hil.STRESS,
     )
     assert report.outcomes[-1].id == "STRESS_HANDSHAKES"
     assert report.outcomes[-1].verdict is hil.Verdict.BLOCKED

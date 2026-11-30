@@ -6,6 +6,7 @@ from argparse import Namespace
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
+from functools import partial
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -156,6 +157,7 @@ def mailbox(
     stress: Annotated[
         bool, typer.Option("--stress", help="Add stress, soak and reset cycles.")
     ] = False,
+    resets: Annotated[int, typer.Option("--resets", help="Only N reset-and-recovery cycles.")] = 0,
 ) -> None:
     """Run the Mailbox requirement checks on the enrolled Gateway (SRAM and UPDI reset only)."""
     out = _renderer("mailbox")
@@ -172,7 +174,9 @@ def mailbox(
             evidence=ROOT / "hardware/evidence/mailbox",
             emit=lambda line: out.status("INFO", "MBX", line),
             image=staged,
-            stress=stress,
+            stress=(partial(mailbox_hil.stress_resets, n=resets),)
+            if resets
+            else (mailbox_hil.STRESS if stress else ()),
         )
     except (OSError, TransportFailure, PermissionError, ValueError) as exc:
         out.status("BLOCK", "MBX", str(exc))

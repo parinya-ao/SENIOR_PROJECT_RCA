@@ -6,7 +6,7 @@ import json
 import secrets
 import statistics
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -662,6 +662,12 @@ def stress_resets(bench: Bench, n: int = 100) -> Outcome:
     return _stats(bench, "STRESS-RESET", ok, n, times, "reset cycles", **extra)
 
 
+def _stress_id(check: Callable[[Bench], Outcome]) -> str:
+    """Upper-case name of a stress function, also when it is a functools.partial."""
+    target = getattr(check, "func", check)
+    return target.__name__.upper()
+
+
 STRESS = (stress_handshakes, stress_junk_blocks, soak, stress_resets)
 
 
@@ -725,7 +731,7 @@ def run_phase(  # noqa: PLR0913
     emit: Callable[[str], None],
     scale: float = 1.0,
     image: Image | None = None,
-    stress: bool = False,
+    stress: Sequence[Callable[[Bench], Outcome]] = (),
 ) -> Report:
     """Run every check of ``phase``; abort first if the answering board is not ``serial``."""
     bench = Bench(port, serial, scale=scale, image=image)
@@ -760,11 +766,11 @@ def run_phase(  # noqa: PLR0913
                 outcome = Outcome(row.id, Verdict.BLOCKED, "blocked", lost)
         report.outcomes.append(outcome)
         emit(f"{outcome.id} {outcome.verdict.value} {outcome.source} {outcome.detail}")
-    for run_stress in STRESS if stress and phase == PHASE_A and lost is None else ():
+    for run_stress in stress if phase == PHASE_A and lost is None else ():
         try:
             outcome = run_stress(bench)
         except (TransportFailure, OSError) as failure:
-            outcome = Outcome(run_stress.__name__.upper(), Verdict.BLOCKED, "blocked", str(failure))
+            outcome = Outcome(_stress_id(run_stress), Verdict.BLOCKED, "blocked", str(failure))
             report.outcomes.append(outcome)
             emit(f"{outcome.id} BLOCKED {outcome.detail}")
             break
