@@ -63,7 +63,7 @@ depends_on = [
 
 [[modules]]
 path = "tools.mailbox_hil"
-depends_on = ["tools.adapters"]
+depends_on = ["tools.adapters", "tools.contract", "tools.firmware"]
 
 [[modules]]
 path = "tools.fota_doctor"

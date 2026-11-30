@@ -1,5 +1,7 @@
 """Mailbox HIL requirements (MBX-xx): one check per requirement, run through a MailboxPort."""
 
+import binascii
+import itertools
 import json
 import secrets
 import statistics
@@ -11,7 +13,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
+from tools.adapters.commands import ROOT
 from tools.adapters.updi_mailbox import MailboxPort, TransportFailure, UpdiMailbox
+from tools.contract.loader import load_contract
+from tools.firmware.domain import FirmwareFormat, FirmwareMetadata
+from tools.firmware.service import contract_mcu, validate_receiver
 
 PREFIX = "[GATEWAY] UART1 "
 OFF_MAGIC, OFF_MODE, OFF_RX_FULL, OFF_TX_FULL, OFF_TX_LEN, OFF_RX_LEN, OFF_RX, OFF_TX = (
@@ -29,7 +35,15 @@ CLEAR = b"\x00"
 KIND_BLOCK = "block"
 NOT_CONSUMED = "did not consume"
 BLOCKED_LABEL = "BLOCKED"
+BUSY_PROBE_SECONDS = 6.0
 SPACE = " "
+GET_FIELDS = 4
+BUSY_FIELDS = 3
+FAULT_CRC, FAULT_SEQ, FAULT_SILENT = "crc", "seq", "silent"
+OP_GET, OP_ERROR, STATE_BUSY = "GET", "ERROR", "BUSY"
+STATE_PENDING, STATE_READY = "PENDING", "READY"
+READY_STATES = ("READY", "PENDING")
+INVALID_IMAGE = ["ERROR", "sealing", "invalid-image"]
 Source = Literal["hardware", "host-model", "blocked"]
 
 
@@ -79,11 +93,39 @@ def percentiles(samples: list[float]) -> dict[str, float]:
     }
 
 
+@dataclass(frozen=True)
+class Image:
+    """The Receiver image the Gateway is asked to stage; only its bytes and version are used."""
+
+    payload: bytes
+    version: int
+
+    @property
+    def crc(self) -> int:
+        """Whole-image CRC-32 as the firmware computes it."""
+        return binascii.crc32(self.payload) & 0xFFFFFFFF
+
+    def start(self, run: str, op: str = "S", *, crc: int | None = None) -> str:
+        """Return the `@S`/`@R` frame for this image."""
+        crc = self.crc if crc is None else crc
+        return f"@{op} {run} {len(self.payload):08X} {self.version:08X} {crc:08X}"
+
+
+def load_image(path: Path, version: int) -> Image:
+    """Validate a Receiver .hex against the contract and return its transferable payload."""
+    contract = load_contract(ROOT)
+    metadata = FirmwareMetadata(version, FirmwareFormat.HEX, contract_mcu(contract) or "")
+    return Image(validate_receiver(path, metadata, contract).image.payload, version)
+
+
 class Bench:
     """One Gateway session: framing, run-ID filtering, transcript and time scaling."""
 
-    def __init__(self, port: MailboxPort, serial: str, *, scale: float = 1.0) -> None:
+    def __init__(
+        self, port: MailboxPort, serial: str, *, scale: float = 1.0, image: Image | None = None
+    ) -> None:
         """Bind a port; ``scale`` shrinks every wait for host-model runs."""
+        self.image = image
         self.port = port
         self.serial = serial.upper()
         self.scale = scale
@@ -139,6 +181,30 @@ class Bench:
         self.send(f"@H {run}")
         fields = self.expect(run) or []
         return run, fields, (time.monotonic() - started) * 1000.0
+
+    def serve(
+        self, run: str, image: Image, *, fault: str | None = None, seconds: float = 150.0
+    ) -> list[tuple[float, list[str]]]:
+        """Answer the Gateway's GET requests for ``run`` until an ERROR/VERIFIED line or timeout.
+
+        ``fault`` is None (good data), "crc" (bad chunk CRC), "seq" (wrong sequence) or "silent".
+        """
+        seen: list[tuple[float, list[str]]] = []
+        deadline = time.monotonic() + seconds * self.scale
+        while time.monotonic() < deadline:
+            fields = self.expect(run, 0.5)
+            if fields is None:
+                continue
+            seen.append((time.monotonic(), fields))
+            if fields[0] == OP_GET and len(fields) == GET_FIELDS and fault != FAULT_SILENT:
+                seq, offset, length = (int(value, 16) for value in fields[1:])
+                data = image.payload[offset : offset + length]
+                crc = binascii.crc32(data) ^ (1 if fault == FAULT_CRC else 0)
+                seq += 1 if fault == FAULT_SEQ else 0
+                self.send(f"@D {run} {seq:08X} {crc & 0xFFFFFFFF:08X} {data.hex().upper()}")
+            elif fields[0] in ("ERROR", "VERIFIED", "HISTORICAL"):
+                break
+        return seen
 
     def silent(self, line: str, seconds: float = SILENCE_SECONDS) -> bool:
         """True when ``line`` draws no reply for its own run ID within ``seconds``."""
@@ -338,6 +404,189 @@ def mbx24_not_ready(bench: Bench) -> Outcome:
     return _out(bench, "MBX-24", state == BLOCKED_LABEL and quiet, f"state={state} silent={quiet}")
 
 
+def _ready(bench: Bench) -> tuple[str, str]:
+    """Return a fresh handshake run and its readiness label."""
+    run, fields, _ = bench.handshake()
+    return run, fields[2] if len(fields) == 3 else "?"  # noqa: PLR2004
+
+
+def _need_image(bench: Bench, ident: str) -> Image | Outcome:
+    if bench.image is None:
+        return Outcome(ident, Verdict.BLOCKED, "blocked", "no --image given")
+    return bench.image
+
+
+def mbx25_ready_after_key(bench: Bench) -> Outcome:
+    """With the key provisioned the handshake reports READY (or PENDING for a pending install)."""
+    _, state = _ready(bench)
+    return _out(bench, "MBX-25", state in READY_STATES, f"state={state}")
+
+
+def mbx26_single_use(bench: Bench) -> Outcome:
+    """S needs a fresh handshake: none, a superseded run, and a reused run are all ignored."""
+    image = _need_image(bench, "MBX-26")
+    if isinstance(image, Outcome):
+        return image
+    stranger = bench.silent(image.start(bench.new_run()), 1.0)
+    old, _ = _ready(bench)
+    _ready(bench)  # supersedes ``old``
+    superseded = bench.silent(image.start(old), 1.0)
+    run, _ = _ready(bench)
+    bench.send(f"@S {run} 00000000 {image.version:08X} 00000000")
+    first = bench.expect(run)
+    reused = bench.silent(f"@S {run} 00000000 {image.version:08X} 00000000", 1.0)
+    ok = stranger and superseded and first is not None and reused
+    return _out(bench, "MBX-26", ok, f"stranger={stranger} superseded={superseded} reused={reused}")
+
+
+def mbx27_invalid_image(bench: Bench) -> Outcome:
+    """Size 0, oversize and version 0 are refused with `ERROR sealing invalid-image`."""
+    image = _need_image(bench, "MBX-27")
+    if isinstance(image, Outcome):
+        return image
+    cases = {
+        "size0": f"00000000 {image.version:08X} 00000000",
+        "oversize": f"FFFFFFFF {image.version:08X} 00000000",
+        "version0": f"{len(image.payload):08X} 00000000 {image.crc:08X}",
+    }
+    bad = []
+    for name, tail in cases.items():
+        run, _ = _ready(bench)
+        bench.send(f"@S {run} {tail}")
+        reply = bench.expect(run)
+        if reply is None or reply[:3] != INVALID_IMAGE:
+            bad.append(f"{name}={reply}")
+    return _out(bench, "MBX-27", not bad, f"mismatches={bad}")
+
+
+def mbx28_chunk_failure(bench: Bench) -> Outcome:
+    """Bad chunk CRC, wrong sequence or silence end in `ERROR sealing uart-chunk-failed`."""
+    image = _need_image(bench, "MBX-28")
+    if isinstance(image, Outcome):
+        return image
+    bad = []
+    for fault in (FAULT_CRC, FAULT_SEQ, FAULT_SILENT):
+        run, _ = _ready(bench)
+        bench.send(image.start(run))
+        seen = bench.serve(run, image, fault=fault, seconds=60.0)
+        last = seen[-1][1] if seen else []
+        if last[:3] != ["ERROR", "sealing", "uart-chunk-failed"]:
+            bad.append(f"{fault}={last}")
+    return _out(bench, "MBX-28", not bad, f"mismatches={bad}")
+
+
+def mbx29_crc_mismatch(bench: Bench) -> Outcome:
+    """Good chunks but a wrong declared whole-image CRC end in `ERROR sealing invalid-image`."""
+    image = _need_image(bench, "MBX-29")
+    if isinstance(image, Outcome):
+        return image
+    run, _ = _ready(bench)
+    bench.send(image.start(run, crc=image.crc ^ 1))
+    seen = bench.serve(run, image, seconds=300.0)
+    last = seen[-1][1] if seen else []
+    return _out(bench, "MBX-29", last[:3] == INVALID_IMAGE, f"last={last}")
+
+
+def mbx30_recover_no_match(bench: Bench) -> Outcome:
+    """R with no matching journal entry is refused with `ERROR journal no-matching-install`."""
+    image = _need_image(bench, "MBX-30")
+    if isinstance(image, Outcome):
+        return image
+    run, _ = _ready(bench)
+    bench.send(image.start(run, "R"))
+    reply = bench.expect(run)
+    ok = reply is not None and reply[:3] == ["ERROR", "journal", "no-matching-install"]
+    return _out(bench, "MBX-30", ok, f"reply={reply}")
+
+
+def _staged(bench: Bench, image: Image) -> tuple[str, list[tuple[float, list[str]]]]:
+    """Start a transfer and serve it until the first STAGE/ERROR after sealing."""
+    run, _ = _ready(bench)
+    bench.send(image.start(run))
+    seen: list[tuple[float, list[str]]] = []
+    deadline = time.monotonic() + 300.0 * bench.scale
+    while time.monotonic() < deadline:
+        seen += bench.serve(run, image, seconds=2.0)
+        if any(f[:2] == ["STAGE", "starting"] or f[0] == OP_ERROR for _, f in seen):
+            break
+    return run, seen
+
+
+def mbx31_start_no_receiver(bench: Bench) -> Outcome:
+    """RF START with no Receiver: STAGE, HEARTBEATs, BUSY to a new handshake, then no-reply."""
+    image = _need_image(bench, "MBX-31")
+    if isinstance(image, Outcome):
+        return image
+    run, seen = _staged(bench, image)
+    staged = next((t for t, f in seen if f[:2] == ["STAGE", "starting"]), None)
+    if staged is None:
+        return _out(bench, "MBX-31", False, f"no STAGE starting: {seen[-1:]}")
+    busy_run = bench.new_run()
+    sent_busy = False
+    busy_state = ""
+    last: list[str] = []
+    beats = [staged]
+    deadline = time.monotonic() + 40.0 * bench.scale
+    while time.monotonic() < deadline and last[:1] != ["ERROR"]:
+        if not sent_busy and time.monotonic() - staged > BUSY_PROBE_SECONDS * bench.scale:
+            bench.send(f"@H {busy_run}")
+            sent_busy = True
+        for line_run in (run, busy_run):
+            fields = bench.expect(line_run, 0.3)
+            if fields and line_run == busy_run:
+                busy_state = fields[2] if len(fields) == BUSY_FIELDS else ""
+            elif fields:
+                last = fields
+                if fields == ["HEARTBEAT"]:
+                    beats.append(time.monotonic())
+    ended = time.monotonic()
+    gaps = [b - a for a, b in itertools.pairwise(beats)]
+    timeout_s = (ended - staged) / max(bench.scale, 1e-9)
+    ok = last[:3] == ["ERROR", "start", "no-reply"] and busy_state == STATE_BUSY
+    return _out(
+        bench, "MBX-31", ok, f"last={last} heartbeats={len(gaps)}",
+        start_timeout_s=timeout_s, heartbeat_gap_s=statistics.fmean(gaps) if gaps else 0.0,
+    )  # fmt: skip
+
+
+def mbx32_after_no_reply(bench: Bench) -> Outcome:
+    """After the failed start the readiness label decides what S does next."""
+    image = _need_image(bench, "MBX-32")
+    if isinstance(image, Outcome):
+        return image
+    run, state = _ready(bench)
+    if state == STATE_PENDING:
+        bench.send(image.start(run))
+        reply = bench.expect(run)
+        ok = reply is not None and reply[:3] == ["ERROR", "journal", "pending-install"]
+        return _out(bench, "MBX-32", ok, f"state=PENDING reply={reply}")
+    _, seen = _staged(bench, image)
+    ok = state == STATE_READY and any(f[:2] == ["STAGE", "starting"] for _, f in seen)
+    return _out(bench, "MBX-32", ok, f"state={state} seen={[f for _, f in seen][-2:]}")
+
+
+def mbx33_reset_mid_run(bench: Bench) -> Outcome:
+    """A UPDI reset in the middle of a start restarts the firmware and a handshake answers."""
+    image = _need_image(bench, "MBX-33")
+    if isinstance(image, Outcome):
+        return image
+    _staged(bench, image)
+    started = time.monotonic()
+    bench.port.reset()
+    state = "?"
+    deadline = started + 10.0 * max(bench.scale, 0.2)
+    while time.monotonic() < deadline and state not in READY_STATES:
+        try:
+            bench.port.reattach()
+            _, state = _ready(bench)
+        except OSError, TransportFailure:
+            bench.sleep(0.05)
+    recovery_ms = (time.monotonic() - started) * 1000.0
+    return _out(
+        bench, "MBX-33", state in READY_STATES, f"state={state}", recovery_ms=recovery_ms
+    )  # fmt: skip
+
+
 def _na(ident: str, text: str, reason: str) -> Requirement:
     return Requirement(ident, text, None, None, reason)
 
@@ -360,6 +609,15 @@ CATALOG: tuple[Requirement, ...] = (
     Requirement("MBX-22", "malformed frames ignored", "A", mbx22_malformed),
     Requirement("MBX-23", "@ resynchronizes", "A", mbx23_resync),
     Requirement("MBX-24", "S/R ignored when not ready", "A", mbx24_not_ready),
+    Requirement("MBX-25", "READY after key", "B", mbx25_ready_after_key),
+    Requirement("MBX-26", "S needs a fresh single-use handshake", "B", mbx26_single_use),
+    Requirement("MBX-27", "invalid image refused", "B", mbx27_invalid_image),
+    Requirement("MBX-28", "chunk failure ends sealing", "B", mbx28_chunk_failure),
+    Requirement("MBX-29", "declared CRC mismatch refused", "B", mbx29_crc_mismatch),
+    Requirement("MBX-30", "R without journal refused", "B", mbx30_recover_no_match),
+    Requirement("MBX-31", "start with no Receiver", "C", mbx31_start_no_receiver),
+    Requirement("MBX-32", "state after no-reply", "C", mbx32_after_no_reply),
+    Requirement("MBX-33", "reset mid-run recovers", "C", mbx33_reset_mid_run),
     _na("MBX-34", "successful install path", "BLOCKED: needs a Receiver"),
 )
 
@@ -388,9 +646,10 @@ def run_phase(  # noqa: PLR0913
     evidence: Path,
     emit: Callable[[str], None],
     scale: float = 1.0,
+    image: Image | None = None,
 ) -> Report:
     """Run every check of ``phase``; abort first if the answering board is not ``serial``."""
-    bench = Bench(port, serial, scale=scale)
+    bench = Bench(port, serial, scale=scale, image=image)
     report = Report(phase, bench.serial, bench.source, datetime.now(UTC).isoformat())
     _, fields, _ = bench.handshake()
     if len(fields) != 3 or fields[1] != bench.serial:  # noqa: PLR2004

@@ -146,12 +146,21 @@ def session(approval: Approval = None) -> None:
 
 @hil_app.command("mailbox")
 def mailbox(
-    phase: Annotated[str, typer.Option("--phase", help="A (pre-key), B or C.")] = "A",
+    phase: Annotated[
+        str, typer.Option("--phase", help="A (pre-key), B (key) or C (key + RF).")
+    ] = "A",
+    image: Annotated[
+        Path | None, typer.Option("--image", help="Receiver .hex for B and C.")
+    ] = None,
+    version: Annotated[int, typer.Option("--version", help="Firmware version of --image.")] = 2,
 ) -> None:
     """Run the Mailbox requirement checks on the enrolled Gateway (SRAM and UPDI reset only)."""
     out = _renderer("mailbox")
     gateway = load_hardware_registry()[DeviceRole.GATEWAY]
     try:
+        staged = None
+        if image is not None:
+            staged = mailbox_hil.load_image(image, version)
         port = open_mailbox(board_discovery.port_for(DeviceRole.GATEWAY))
         report = mailbox_hil.run_phase(
             port,
@@ -159,8 +168,9 @@ def mailbox(
             serial=gateway.serial_number.hex(),
             evidence=ROOT / "hardware/evidence/mailbox",
             emit=lambda line: out.status("INFO", "MBX", line),
+            image=staged,
         )
-    except (OSError, TransportFailure, PermissionError) as exc:
+    except (OSError, TransportFailure, PermissionError, ValueError) as exc:
         out.status("BLOCK", "MBX", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc
     counts = report.counts()

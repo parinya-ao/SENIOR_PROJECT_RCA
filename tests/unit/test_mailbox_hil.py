@@ -28,6 +28,7 @@ class FakeGateway:
         self.fail_after: int | None = None
         self.calls = 0
         self.legacy: bytes = b""
+        self.armed: str | None = None
         self.pending: tuple[str, float] | None = None  # reply waiting for tx, with its deadline
 
     def _service(self) -> None:
@@ -74,7 +75,15 @@ class FakeGateway:
             and parts[1] != "00000000"
         )
         if valid_run:
+            self.armed = parts[1] if self.state == "READY" else None
             self._say(f"{PREFIX}{parts[1]} READY {SERIAL} {self.state}")
+        elif len(parts) == 5 and parts[0] in "SR" and parts[1] == self.armed:
+            self.armed = None
+            size, version = int(parts[2], 16), int(parts[3], 16)
+            if parts[0] == "R":
+                self._say(f"{PREFIX}{parts[1]} ERROR journal no-matching-install")
+            elif size == 0 or version == 0 or size > 0x20000:
+                self._say(f"{PREFIX}{parts[1]} ERROR sealing invalid-image")
 
     def put(self, data: bytes, timeout: float = 5.0) -> None:
         """Hand a line to the firmware."""
@@ -242,3 +251,35 @@ def test_full_phase_a_on_model_passes_and_writes_evidence(tmp_path: Path) -> Non
     data = json.loads(next(tmp_path.glob("*.json")).read_text())
     assert {row["id"] for row in data["outcomes"]} >= {"MBX-01", "MBX-20", "MBX-11"}
     assert data["source"] == "host-model"
+
+
+@pytest.fixture
+def staged_bench() -> hil.Bench:
+    """A READY Gateway model with an image to stage."""
+    image = hil.Image(bytes(range(64)), 2)
+    return hil.Bench(FakeGateway("READY"), SERIAL, scale=0.001, image=image)
+
+
+def test_phase_b_rows_pass_on_the_ready_model(staged_bench: hil.Bench) -> None:
+    """READY, single-use handshake, invalid images and R without history behave per contract."""
+    for check in (
+        hil.mbx25_ready_after_key,
+        hil.mbx26_single_use,
+        hil.mbx27_invalid_image,
+        hil.mbx30_recover_no_match,
+    ):
+        outcome = check(staged_bench)
+        assert outcome.verdict is hil.Verdict.PASS, outcome
+
+
+def test_phase_b_without_an_image_is_blocked_not_passed() -> None:
+    """A missing image never turns an S-path row into a PASS."""
+    bench = hil.Bench(FakeGateway("READY"), SERIAL, scale=0.001)
+    assert hil.mbx27_invalid_image(bench).verdict is hil.Verdict.BLOCKED
+
+
+def test_image_start_frame_uses_hex_words() -> None:
+    """S/R frames carry size, version and CRC-32 as 8-digit upper-case hex."""
+    image = hil.Image(b"abc", 2)
+    assert image.start("0000000A") == "@S 0000000A 00000003 00000002 352441C2"
+    assert image.start("0000000A", "R", crc=1).endswith("00000001")
