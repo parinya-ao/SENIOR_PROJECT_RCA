@@ -186,8 +186,18 @@ class UpdiMailbox:
         return bytes(out)
 
     def close(self) -> None:
-        """Release the session (its destructor leaves the mailbox disabled)."""
-        self._serial.__del__()
+        """End the session now: mailbox off, UPDI disabled, port closed.
+
+        upditerm ends the UPDI session in a destructor. Left to garbage collection it runs
+        while the next session is already mid-frame on the same port and corrupts it.
+        """
+        serial = self._serial
+        serial.__del__()
+        updi, serial.updi = serial.updi, None
+        if updi is not None:
+            updi.__del__()
+            updi.ser.dev.close()
+            updi.ser = None
 
 
 def attach(serial: Any) -> UpdiMailbox:

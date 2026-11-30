@@ -1,9 +1,11 @@
 """Mailbox HIL adapter: production BlockLink behind a small host-testable port."""
 
+import gc
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from tests.unit.test_block_link import BASE, Target, _serial_updi, block_link
+from tests.unit.test_block_link import BASE, Target, _serial_updi, block_link, upditerm
 
 from tools.adapters.updi_mailbox import TransportFailure, UpdiMailbox, attach
 
@@ -131,3 +133,33 @@ def test_memory_access_reaches_absolute_sram_addresses() -> None:
     port.write_memory(0x6000, bytes(range(200)))
     assert bytes(target.mem[0x6000 + i] for i in range(200)) == bytes(range(200))
     assert port.read_memory(0x6000, 200) == bytes(range(200))
+
+
+def test_close_ends_the_updi_session_before_returning() -> None:
+    """A closed session never writes to the port again: its destructor must not run later.
+
+    A deferred destructor fires while the next session is mid-frame on the same port and
+    corrupts it (an echo mismatch on the first byte of that session's next instruction).
+    """
+    target = Target()
+    serial = _serial_updi(target)
+    ser = serial.updi.ser
+    ser.closed = False
+    ser.dev = SimpleNamespace(baudrate=115200, close=lambda: setattr(ser, "closed", True))
+    sent: list[bytes] = []
+    send = ser.send
+
+    def record(data: bytes) -> None:
+        sent.append(bytes(data))
+        send(data)
+
+    ser.send = record
+    port = attach(serial)
+    port.close()
+    disable = bytes([upditerm.SYNCH, upditerm.STCS | upditerm.CTRLB, upditerm.UPDIDIS])
+    assert sent.count(disable) == 1
+    assert ser.closed
+    writes = len(sent)
+    del port, serial
+    gc.collect()
+    assert len(sent) == writes
