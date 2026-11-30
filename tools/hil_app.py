@@ -14,10 +14,11 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from tools import fota_doctor, fota_hil, fota_lab
+from tools import fota_doctor, fota_hil, fota_lab, mailbox_hil
 from tools.adapters import board_discovery, commands
 from tools.adapters.avrdude import read_identity
 from tools.adapters.capture import Capture
+from tools.adapters.updi_mailbox import TransportFailure, open_mailbox
 from tools.contract.loader import load_contract
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.firmware_events import CapturedLine, StreamKind
@@ -141,6 +142,30 @@ def session(approval: Approval = None) -> None:
         raise typer.Exit(EXIT_BLOCKED)
     fota_hil.authorize(approval, content)
     out.status("PASS", "HIL", "session covers read-only diagnostics, resets and monitoring")
+
+
+@hil_app.command("mailbox")
+def mailbox(
+    phase: Annotated[str, typer.Option("--phase", help="A (pre-key), B or C.")] = "A",
+) -> None:
+    """Run the Mailbox requirement checks on the enrolled Gateway (SRAM and UPDI reset only)."""
+    out = _renderer("mailbox")
+    gateway = load_hardware_registry()[DeviceRole.GATEWAY]
+    try:
+        port = open_mailbox(board_discovery.port_for(DeviceRole.GATEWAY))
+        report = mailbox_hil.run_phase(
+            port,
+            phase,
+            serial=gateway.serial_number.hex(),
+            evidence=ROOT / "hardware/evidence/mailbox",
+            emit=lambda line: out.status("INFO", "MBX", line),
+        )
+    except (OSError, TransportFailure, PermissionError) as exc:
+        out.status("BLOCK", "MBX", str(exc))
+        raise typer.Exit(EXIT_BLOCKED) from exc
+    counts = report.counts()
+    out.status("INFO", "MBX", " ".join(f"{k}={v}" for k, v in counts.items()))
+    raise typer.Exit(1 if counts["FAIL"] else 0)
 
 
 @hil_app.command("identify")
