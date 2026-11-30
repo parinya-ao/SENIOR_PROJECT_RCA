@@ -6,6 +6,8 @@
 #include "upstream/ff.h"
 
 namespace sd_lab {
+using core::LoadLittleEndian16;
+using core::LoadLittleEndian32;
 
 inline constexpr int kShort = 0x80;
 inline constexpr int kMismatch = 0x81;
@@ -83,8 +85,8 @@ bool FindPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
   Partition parts[4]{};
   for (uint8_t index = 0; index < 4; ++index) {
     const BYTE* entry = sector + 446U + index * 16U;
-    const auto start = iw::core::LoadLittleEndian32(entry + 8U);
-    const auto count = iw::core::LoadLittleEndian32(entry + 12U);
+    const auto start = LoadLittleEndian32(entry + 8U);
+    const auto count = LoadLittleEndian32(entry + 12U);
     if (entry[4] == 0U && start == 0U && count == 0U) continue;
     if (entry[4] == 0U || start == 0U || count == 0U || start >= capacity ||
         count > capacity - start)
@@ -102,9 +104,8 @@ bool FindPartition(ReadSector&& read_sector, BYTE* sector, LBA_t capacity,
     }
   }
   if (volume.count == 0U || !read_sector(volume.start, sector)) return false;
-  const uint16_t small = iw::core::LoadLittleEndian16(sector + 19U);
-  const uint32_t total =
-      small != 0U ? small : iw::core::LoadLittleEndian32(sector + 32U);
+  const uint16_t small = LoadLittleEndian16(sector + 19U);
+  const uint32_t total = small != 0U ? small : LoadLittleEndian32(sector + 32U);
   if (total == 0U || total > volume.count) return false;
   volume.count = total;
   return true;

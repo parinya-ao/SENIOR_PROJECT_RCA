@@ -17,10 +17,13 @@
 #include "sd_power.h"
 #include "shared/debug/debug.h"
 
+using avr128da28::ConfigureSpiRoute;
+using avr128da28::RampRailOn;
+
 namespace {
 
-using iw::core::LoadLittleEndian16;
-using iw::core::LoadLittleEndian32;
+using core::LoadLittleEndian16;
+using core::LoadLittleEndian32;
 
 // The power profile comes from the exported config ([peripherals.power]). The
 // LoRa rail is powered for the shared SPI bus only; the radio is never
@@ -139,7 +142,7 @@ struct Pins {
   }
   void LoRa(bool on) {
     if (on) {
-      iw::avr128da28::RampRailOn(LORA_PORT_ENABLE, LORA_MASK_ENABLE);
+      RampRailOn(LORA_PORT_ENABLE, LORA_MASK_ENABLE);
       return;
     }
     digitalWrite(LORA_PIN_ENABLE, HIGH);
@@ -147,7 +150,7 @@ struct Pins {
   }
   void Sd(bool on) {
     if (on) {
-      iw::avr128da28::RampRailOn(LORA_PORT_SD_ENABLE, LORA_MASK_SD_ENABLE);
+      RampRailOn(LORA_PORT_SD_ENABLE, LORA_MASK_SD_ENABLE);
     } else {
       digitalWrite(LORA_PIN_SD_ENABLE, HIGH);
       pinMode(LORA_PIN_SD_ENABLE, OUTPUT);
@@ -155,8 +158,7 @@ struct Pins {
     sd = Snapshot();
   }
   bool Route() {
-    return iw::avr128da28::ConfigureSpiRoute() ==
-           iw::avr128da28::PlatformResult::kOk;
+    return ConfigureSpiRoute() == avr128da28::PlatformResult::kOk;
   }
   void WaitUs(uint16_t value) { delayMicroseconds(value); }
   void WaitMs(uint16_t value) { delay(value); }
@@ -248,15 +250,15 @@ bool IsReady() { return (disk_status(0) & STA_NOINIT) == 0; }
 #define SD_SYNC() f_sync(&file)
 #define SD_CLOSE() f_close(&file)
 #else
-using iw::fatfs::IsReady;
-#define SD_MOUNT() iw::fatfs::Mount(filesystem)
-#define SD_UNMOUNT() iw::fatfs::Unmount()
-#define SD_OPEN(path, mode) iw::fatfs::Open(file, path, mode)
-#define SD_READ(size, actual) iw::fatfs::Read(file, sector, size, actual)
-#define SD_WRITE(size, actual) iw::fatfs::Write(file, sector, size, actual)
-#define SD_SEEK(offset) iw::fatfs::Seek(file, offset)
-#define SD_SYNC() iw::fatfs::Sync(file)
-#define SD_CLOSE() iw::fatfs::Close(file)
+using fatfs::IsReady;
+#define SD_MOUNT() fatfs::Mount(filesystem)
+#define SD_UNMOUNT() fatfs::Unmount()
+#define SD_OPEN(path, mode) fatfs::Open(file, path, mode)
+#define SD_READ(size, actual) fatfs::Read(file, sector, size, actual)
+#define SD_WRITE(size, actual) fatfs::Write(file, sector, size, actual)
+#define SD_SEEK(offset) fatfs::Seek(file, offset)
+#define SD_SYNC() fatfs::Sync(file)
+#define SD_CLOSE() fatfs::Close(file)
 #endif
 
 bool ReadSector(LBA_t lba, BYTE* data) {
@@ -340,7 +342,7 @@ int Write(uint32_t length, const char* path) {
     if (!ReadPayload(offset, size)) {
       result = kTransport;
     } else {
-        const FRESULT written = SD_WRITE(size, actual);
+      const FRESULT written = SD_WRITE(size, actual);
       result = sd_lab::Complete(written, size, actual);
     }
     offset += size;
@@ -498,12 +500,13 @@ int AppPathTest() {
     result = fota::RoundTrip(io, buffer, sizeof buffer, kSelfBytes);
     root.close();
   }
-  snprintf(line, sizeof line,
-           "SD_APP routed=%u ready=%u ok=%u written=%lu read=%lu mismatches=%lu",
-           routed ? 1U : 0U, ready ? 1U : 0U, result.ok ? 1U : 0U,
-           static_cast<unsigned long>(result.written),
-           static_cast<unsigned long>(result.read),
-           static_cast<unsigned long>(result.mismatches));
+  snprintf(
+      line, sizeof line,
+      "SD_APP routed=%u ready=%u ok=%u written=%lu read=%lu mismatches=%lu",
+      routed ? 1U : 0U, ready ? 1U : 0U, result.ok ? 1U : 0U,
+      static_cast<unsigned long>(result.written),
+      static_cast<unsigned long>(result.read),
+      static_cast<unsigned long>(result.mismatches));
   Emit(line);
   return result.ok ? FR_OK : kSequence;
 }

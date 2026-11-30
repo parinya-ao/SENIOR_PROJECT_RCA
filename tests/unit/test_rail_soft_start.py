@@ -15,7 +15,7 @@ HARD_SWITCHES = (
     "digitalWriteFast(LORA_PIN_ENABLE, LORA_POWER_ACTIVE_LEVEL)",
 )
 RAMP_INCLUDE = '#include "avr128da28_rail.h"'
-SD_RAMP = "iw::avr128da28::RampRailOn(PORTD, PIN6_bm)"
+SD_RAMP = "RampRailOn(PORTD, PIN6_bm)"
 PRODUCTION_SD_PATHS = (
     "src/receiver/app/fota_app.cpp",
     "src/receiver/bootloader/fota_boot_app.cpp",
@@ -40,6 +40,7 @@ def test_production_sd_rail_uses_library_ramp() -> None:
         text = (ROOT / relative).read_text()
         assert RAMP_INCLUDE in text, relative
         assert SD_RAMP in text, relative
+        assert "using avr128da28::RampRailOn;" in text, relative
 
 
 def test_single_ramp_owner() -> None:

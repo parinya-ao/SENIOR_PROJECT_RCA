@@ -7,6 +7,10 @@
 #include "crc16.h"
 #include "reference_vectors.h"
 
+using core::StoreLittleEndian16;
+using core::StoreLittleEndian32;
+using crc::Crc16CcittFalse;
+
 namespace {
 using fota::DataPacket;
 using fota::FeedbackPacket;
@@ -15,8 +19,8 @@ using fota::HeaderPacket;
 using namespace fota::config;
 
 void Seal(uint8_t* packet, size_t size) {
-  const uint16_t crc = iw::crc::Crc16CcittFalse(packet, size - 2U, 0xFFFFU);
-  iw::core::StoreLittleEndian16(&packet[size - 2U], crc);
+  const uint16_t crc = Crc16CcittFalse(packet, size - 2U, 0xFFFFU);
+  StoreLittleEndian16(&packet[size - 2U], crc);
 }
 
 HeaderPacket ReferenceHeader() {
@@ -74,7 +78,7 @@ void HeaderRejectsBadShapeAndFields() {
   assert(fota::DecodeHeader(buffer, kHeaderSize, decoded) ==
          FotaStatus::kInvalidPacket);
   memcpy(buffer, fota_test::kHeaderVector, kHeaderSize);
-  iw::core::StoreLittleEndian32(&buffer[kHeaderFirmwareSizeOffset], 0U);
+  StoreLittleEndian32(&buffer[kHeaderFirmwareSizeOffset], 0U);
   Seal(buffer, kHeaderSize);
   assert(fota::DecodeHeader(buffer, kHeaderSize, decoded) ==
          FotaStatus::kInvalidPacket);

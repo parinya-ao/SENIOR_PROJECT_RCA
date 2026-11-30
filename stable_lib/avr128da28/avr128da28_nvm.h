@@ -23,7 +23,7 @@
 #endif
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 [[nodiscard]] BOOT_SECTION NvmResult
 EraseApplicationPage(FlashAddress address) noexcept;
@@ -75,6 +75,6 @@ void ResetDiagnostics() noexcept;
 void SetFault(NvmFault fault) noexcept;
 #endif
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_NVM_H_

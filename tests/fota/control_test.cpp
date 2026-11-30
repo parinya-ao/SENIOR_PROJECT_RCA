@@ -7,6 +7,9 @@
 #include "crc16.h"
 #include "reference_vectors.h"
 
+using core::StoreLittleEndian16;
+using crc::Crc16CcittFalse;
+
 namespace {
 using namespace fota;
 
@@ -135,7 +138,7 @@ FotaStatus VerifyForged(const ControlContext& context,
   packet[kIdentitySize] = phase;
   packet[kIdentitySize + 1U] = code;
   packet[kIdentitySize + 2U] = reason;
-  iw::core::StoreLittleEndian16(&packet[kIdentitySize + 3U], page);
+  StoreLittleEndian16(&packet[kIdentitySize + 3U], page);
   assert(HmacSha256(context.keys.status, kKeyBytes, packet, kIdentitySize + 5U,
                     &packet[kIdentitySize + 5U]) == FotaStatus::kOk);
   StatusReport report{};
@@ -222,17 +225,15 @@ void StartReplyRejectsBadInput() {
                           page) == FotaStatus::kInvalidPacket);
   uint8_t forged[kStartReplySize];
   memcpy(forged, fota_test::kStartReplyNack, kStartReplySize);
-  iw::core::StoreLittleEndian16(&forged[3], 0U);
-  iw::core::StoreLittleEndian16(
-      &forged[kStartReplySize - 2U],
-      iw::crc::Crc16CcittFalse(forged, kStartReplySize - 2U, 0xFFFFU));
+  StoreLittleEndian16(&forged[3], 0U);
+  StoreLittleEndian16(&forged[kStartReplySize - 2U],
+                      Crc16CcittFalse(forged, kStartReplySize - 2U, 0xFFFFU));
   assert(DecodeStartReply(forged, kStartReplySize, fota_test::kHeaderVector,
                           52U, accepted, page) == FotaStatus::kInvalidPacket);
   memcpy(forged, fota_test::kStartReplyAck, kStartReplySize);
-  iw::core::StoreLittleEndian16(&forged[3], 1U);
-  iw::core::StoreLittleEndian16(
-      &forged[kStartReplySize - 2U],
-      iw::crc::Crc16CcittFalse(forged, kStartReplySize - 2U, 0xFFFFU));
+  StoreLittleEndian16(&forged[3], 1U);
+  StoreLittleEndian16(&forged[kStartReplySize - 2U],
+                      Crc16CcittFalse(forged, kStartReplySize - 2U, 0xFFFFU));
   assert(DecodeStartReply(forged, kStartReplySize, fota_test::kHeaderVector,
                           52U, accepted, page) == FotaStatus::kInvalidPacket);
 }

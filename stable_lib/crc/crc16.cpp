@@ -3,7 +3,7 @@
 
 #include <assert.h>
 
-namespace iw::crc {
+namespace crc {
 
 uint16_t crc16(const uint8_t* data, size_t len, uint16_t crc) {
   assert(data != nullptr);
@@ -41,4 +41,4 @@ uint16_t Crc16CcittFalse(const uint8_t* data, size_t length,
   return crc;
 }
 
-}  // namespace iw::crc
+}  // namespace crc

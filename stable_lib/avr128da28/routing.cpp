@@ -8,7 +8,7 @@
 #endif
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 PlatformResult ConfigureAllPinPullups() noexcept {
 #if defined(__AVR__)
@@ -60,4 +60,4 @@ PlatformResult ConfigureTwiRoute() noexcept {
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

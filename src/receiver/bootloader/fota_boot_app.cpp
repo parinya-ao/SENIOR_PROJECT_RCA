@@ -10,6 +10,12 @@
 #include "receiver/bootloader/fota_boot_runner.h"
 #include "shared/fota/avr_sdk.h"
 
+using avr128da28::EraseApplicationPage;
+using avr128da28::ProgramApplicationPage;
+using avr128da28::RampRailOn;
+using avr128da28::ReadFlash;
+using avr128da28::ReadHmacKey;
+
 namespace {
 
 constexpr uint64_t kStageBase = fota::config::kStorageStageBaseOffset;
@@ -22,20 +28,17 @@ fota::FotaStorage<RawStorage> storage(raw);
 class BootHw {
  public:
   bool FlashRead(uint32_t address, uint8_t* out, uint16_t length) {
-    return iw::avr128da28::ReadFlash(address, out, length) ==
-           iw::avr128da28::NvmResult::kOk;
+    return ReadFlash(address, out, length) == avr128da28::NvmResult::kOk;
   }
 
   bool FlashErase(uint32_t address) {
-    return iw::avr128da28::EraseApplicationPage(address) ==
-           iw::avr128da28::NvmResult::kOk;
+    return EraseApplicationPage(address) == avr128da28::NvmResult::kOk;
   }
 
   bool FlashWrite(uint32_t address, const uint8_t* page) {
-    const iw::avr128da28::NvmResult result =
-        iw::avr128da28::ProgramApplicationPage(address, page);
-    return (result == iw::avr128da28::NvmResult::kOk) ||
-           (result == iw::avr128da28::NvmResult::kUnchanged);
+    const avr128da28::NvmResult result = ProgramApplicationPage(address, page);
+    return (result == avr128da28::NvmResult::kOk) ||
+           (result == avr128da28::NvmResult::kUnchanged);
   }
 
   bool OpenStorage(const fota::RawLayout& layout) {
@@ -46,7 +49,7 @@ class BootHw {
     pinModeFast(LORA_PIN_SD_CS, OUTPUT);
     static_assert(LORA_POWER_ACTIVE_LEVEL == 0 && LORA_PIN_SD_ENABLE == PIN_PD6,
                   "the SD rail enable is active-low PD6");
-    iw::avr128da28::RampRailOn(PORTD, PIN6_bm);
+    RampRailOn(PORTD, PIN6_bm);
     delay(50);
     storage_ready_ = SPI.swap(LORA_SPI_ROUTE) &&
                      card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
@@ -83,9 +86,8 @@ fota::BootRunner<BootHw, decltype(storage)> runner(hardware, storage,
 namespace fota_boot_app {
 
 void Initialize() {
-  uint8_t key[iw::avr128da28::kHmacKeyBytes];
-  const bool ready = iw::avr128da28::ReadHmacKey(key) ==
-                         iw::avr128da28::ProvisioningResult::kOk &&
+  uint8_t key[avr128da28::kHmacKeyBytes];
+  const bool ready = ReadHmacKey(key) == avr128da28::ProvisioningResult::kOk &&
                      runner.Begin(key) == fota::FotaStatus::kOk;
   memset(key, 0, sizeof key);
   if (!ready) {

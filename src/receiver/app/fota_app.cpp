@@ -18,6 +18,10 @@
 // clang-format on
 #include "updi_uart.h"
 
+using avr128da28::RampRailOn;
+using avr128da28::ReadFlash;
+using avr128da28::ReadHmacKey;
+
 namespace {
 
 constexpr uint64_t kStageBase = fota::config::kStorageStageBaseOffset;
@@ -71,7 +75,7 @@ bool CheckSdFile() {
 #endif
 
 void CheckGolden() {
-  uint8_t device_key[iw::avr128da28::kHmacKeyBytes];
+  uint8_t device_key[avr128da28::kHmacKeyBytes];
   uint8_t key[fota::kKeyBytes];
   fota::HeaderImage image{};
   fota::HeaderPacket header{};
@@ -90,8 +94,7 @@ void CheckGolden() {
       image.present &&
       fota::DecodeHeader(image.bytes, sizeof image.bytes, header) ==
           fota::FotaStatus::kOk &&
-      iw::avr128da28::ReadHmacKey(device_key) ==
-          iw::avr128da28::ProvisioningResult::kOk &&
+      ReadHmacKey(device_key) == avr128da28::ProvisioningResult::kOk &&
       fota::DeriveGoldenKey(
           device_key, fota::config::kControlDevice,
           static_cast<uint8_t>(fota::config::kControlKeyVersion),
@@ -111,8 +114,7 @@ void CheckGolden() {
 class TrackerHw {
  public:
   bool FlashRead(uint32_t address, uint8_t* out, uint16_t length) {
-    return iw::avr128da28::ReadFlash(address, out, length) ==
-           iw::avr128da28::NvmResult::kOk;
+    return ReadFlash(address, out, length) == avr128da28::NvmResult::kOk;
   }
   uint32_t NowMs() const { return millis(); }
 
@@ -185,8 +187,8 @@ class TrackerHw {
     static_assert(LORA_POWER_ACTIVE_LEVEL == 0 && LORA_PIN_ENABLE == PIN_PA7 &&
                       LORA_PIN_SD_ENABLE == PIN_PD6,
                   "rail enables are active-low PA7 and PD6");
-    iw::avr128da28::RampRailOn(PORTA, PIN7_bm);
-    iw::avr128da28::RampRailOn(PORTD, PIN6_bm);
+    RampRailOn(PORTA, PIN7_bm);
+    RampRailOn(PORTD, PIN6_bm);
     delay(50);
     pinModeFast(LORA_PIN_IRQ, INPUT);
     pinModeFast(LORA_PIN_DIO1, INPUT);
@@ -218,14 +220,13 @@ void Initialize() {
   pinModeFast(LORA_PIN_LED1, OUTPUT);
   led.Begin(millis());
   debug::Log("RECEIVER", "FOTA_BOOT " LORA_BUILD_ID);
-  uint8_t key[iw::avr128da28::kHmacKeyBytes];
+  uint8_t key[avr128da28::kHmacKeyBytes];
   ready = hardware.Start() && card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
 #ifdef FOTA_SD_FILE_CHECK
           CheckSdFile() &&
 #endif
           storage.Open(card.cardSize()) && CheckLayout() &&
-          (iw::avr128da28::ReadHmacKey(key) ==
-           iw::avr128da28::ProvisioningResult::kOk) &&
+          (ReadHmacKey(key) == avr128da28::ProvisioningResult::kOk) &&
           (runner.Begin(key) == fota::FotaStatus::kOk);
   memset(key, 0, sizeof key);
   if (ready) {

@@ -8,7 +8,7 @@
 
 #include "avr128da28_device.h"
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 namespace {
 
@@ -54,11 +54,13 @@ void ResetRtcTicks() noexcept {
 
 void IncrementRtcTicks() noexcept { ++g_rtc_ticks; }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
+
+using avr128da28::IncrementRtcTicks;
 
 ISR(RTC_PIT_vect) {
   RTC.PITINTFLAGS = RTC_PI_bm;
-  iw::avr128da28::IncrementRtcTicks();
+  IncrementRtcTicks();
 }
 
 #endif  // defined(__AVR__)

@@ -8,7 +8,7 @@
 #include <avr/xmega.h>
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 namespace {
 
 // P10-AVR-001: the platform owner retains decoded silicon revision state.
@@ -229,4 +229,4 @@ PlatformResult EnterUsartActive(USART_t* usart) noexcept {
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

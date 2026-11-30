@@ -2,7 +2,7 @@
 
 #include "diskio_avr128da28.h"
 
-namespace iw::fatfs {
+namespace fatfs {
 
 inline bool IsReady() { return (disk_status(0) & STA_NOINIT) == 0; }
 inline bool IsPresent() { return (disk_status(0) & STA_NODISK) == 0; }
@@ -28,4 +28,4 @@ inline FRESULT Seek(FIL& file, FSIZE_t offset) {
 }
 inline FRESULT Close(FIL& file) { return f_close(&file); }
 
-}  // namespace iw::fatfs
+}  // namespace fatfs

@@ -7,7 +7,7 @@
 #include "sd_check.h"
 #include "sd_file_check.h"
 
-namespace ff = iw::fatfs;
+namespace ff = fatfs;
 
 namespace {
 

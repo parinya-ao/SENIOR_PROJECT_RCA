@@ -10,7 +10,7 @@
 #error "This project supports AVR128DA28 only."
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 // Configures UART0 for the requested baud rate and receive direction.
 [[nodiscard]] bool ConfigureUart0(uint32_t baud, bool receive_enabled) noexcept;
@@ -34,6 +34,6 @@ uint8_t Uart0Read() noexcept;
 [[nodiscard]] PlatformResult RestoreUart2(uint8_t saved_ctrla,
                                           uint8_t saved_ctrlb) noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_SERIAL_H_

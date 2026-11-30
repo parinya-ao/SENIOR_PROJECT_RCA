@@ -5,6 +5,9 @@
 #include "byte_codec.h"
 #include "shared/fota/packet.h"
 
+using core::LoadLittleEndian32;
+using core::StoreLittleEndian32;
+
 namespace fota {
 namespace {
 
@@ -27,7 +30,7 @@ bool AllZero(const uint8_t* bytes, size_t length) {
 
 void Pack(const SenderSnapshot& s, uint8_t* payload) {
   memset(payload, 0, kSenderPayloadBytes);
-  iw::core::StoreLittleEndian32(payload, s.counter);
+  StoreLittleEndian32(payload, s.counter);
   if (s.has_pending) {
     payload[kFlagsOffset] = kFlagsPending;
   } else if (s.has_result) {
@@ -96,7 +99,7 @@ FotaStatus ParseTransaction(const ControlContext& control,
 FotaStatus Parse(const ControlContext& control, const uint8_t* payload,
                  SenderSnapshot& s) {
   s = SenderSnapshot{};
-  s.counter = iw::core::LoadLittleEndian32(payload);
+  s.counter = LoadLittleEndian32(payload);
   const uint8_t flags = payload[kFlagsOffset];
   if (flags == kFlagsCounter) {
     return ParseCounter(payload);

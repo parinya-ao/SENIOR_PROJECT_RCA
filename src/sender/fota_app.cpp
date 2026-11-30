@@ -11,6 +11,9 @@
 #include "shared/fota/avr_sdk.h"
 #include "updi_uart.h"
 
+using avr128da28::ReadFlash;
+using avr128da28::ReadHmacKey;
+
 namespace {
 
 class GatewayHw {
@@ -40,9 +43,8 @@ class GatewayHw {
 
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
     return offset <= kFotaImageSize && length <= kFotaImageSize - offset &&
-           (iw::avr128da28::ReadFlash(fota::config::kImageFlashAddress + offset,
-                                      out, length) ==
-            iw::avr128da28::NvmResult::kOk);
+           (ReadFlash(fota::config::kImageFlashAddress + offset, out, length) ==
+            avr128da28::NvmResult::kOk);
   }
 
   void Log(const char* tag, uint32_t action, uint32_t ticket) {
@@ -87,10 +89,9 @@ void LogSession(const char* tag, uint32_t session) {
 namespace fota_app {
 
 void Initialize() {
-  uint8_t key[iw::avr128da28::kHmacKeyBytes];
+  uint8_t key[avr128da28::kHmacKeyBytes];
   ready = hardware.Start() &&
-          (iw::avr128da28::ReadHmacKey(key) ==
-           iw::avr128da28::ProvisioningResult::kOk) &&
+          (ReadHmacKey(key) == avr128da28::ProvisioningResult::kOk) &&
           (runner.Begin(key) == fota::FotaStatus::kOk) &&
           runner.context().state == fota::SenderState::kIdle;
   memset(key, 0, sizeof key);

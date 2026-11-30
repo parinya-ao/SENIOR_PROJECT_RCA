@@ -8,6 +8,9 @@
 #include "reference_vectors.h"
 #include "sender/fota_runner.h"
 
+using crc::crc32_finalize;
+using crc::crc32_update;
+
 namespace {
 using namespace fota;
 
@@ -118,19 +121,19 @@ HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session,
                        uint32_t version,
                        const uint8_t* key = fota_test::kDeviceKey) {
   uint8_t chunk[config::kChunkSizeBytes];
-  uint32_t crc = iw::crc::CRC32_INITIAL;
+  uint32_t crc = crc::CRC32_INITIAL;
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
     const uint32_t length = ((size - offset) < config::kChunkSizeBytes)
                                 ? (size - offset)
                                 : config::kChunkSizeBytes;
     memcpy(chunk, image + offset, static_cast<size_t>(length));
-    crc = iw::crc::crc32_update(chunk, length, crc);
+    crc = crc32_update(chunk, length, crc);
   }
   HeaderPacket header{};
   header.session_id = session;
   header.firmware_size = size;
   header.firmware_version = version;
-  header.image_crc32 = iw::crc::crc32_finalize(crc);
+  header.image_crc32 = crc32_finalize(crc);
   FirmwareHmac hmac;
   assert(hmac.Start(key, version, size, header.image_crc32) == FotaStatus::kOk);
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {

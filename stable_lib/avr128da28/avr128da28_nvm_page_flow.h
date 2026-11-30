@@ -5,7 +5,7 @@
 #include "avr128da28_memory_layout.h"
 #include "avr128da28_nvm_result.h"
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 template <typename Layout>
 NvmResult ValidateApplicationPage(FlashAddress address) noexcept {
@@ -108,6 +108,6 @@ NvmResult ProgramPageFlow(FlashAddress page_address, const uint8_t* page_data,
   return NvmResult::kOk;
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_NVM_PAGE_FLOW_H_

@@ -6,6 +6,8 @@
 #include "crc16.h"
 #include "fake_eeprom.h"
 
+using crc::Crc16CcittFalse;
+
 namespace {
 using fota::FotaStatus;
 using fota::Journal;
@@ -129,7 +131,7 @@ void RejectsConflictingGenerationsAndExhaustion() {
   record[0] = 1U;
   record[1] = record[2] = record[3] = record[4] = 0xFFU;
   Fill(&record[5], 1U);
-  const uint16_t crc = iw::crc::Crc16CcittFalse(record, kRecord - 3U, 0xFFFFU);
+  const uint16_t crc = Crc16CcittFalse(record, kRecord - 3U, 0xFFFFU);
   record[kRecord - 3U] = static_cast<uint8_t>(crc & 0xFFU);
   record[kRecord - 2U] = static_cast<uint8_t>(crc >> 8U);
   record[kRecord - 1U] = 0xA5U;

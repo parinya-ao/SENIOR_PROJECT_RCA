@@ -5,7 +5,7 @@
 
 #include "board_config.h"
 
-namespace iw::avr128da28::generated {
+namespace avr128da28::generated {
 inline constexpr uint32_t kFlashBytes = LORA_FLASH_BYTES;
 inline constexpr uint16_t kFlashPageBytes = LORA_FLASH_PAGE_BYTES;
 inline constexpr uint16_t kEepromBytes = LORA_EEPROM_BYTES;
@@ -41,6 +41,6 @@ inline constexpr uint32_t kAppdataStart =
                      kFlashPageBytes);
 inline constexpr uint32_t kAppdataEnd = kFlashBytes;
 inline constexpr uint32_t kPageCount = kFlashBytes / kFlashPageBytes;
-}  // namespace iw::avr128da28::generated
+}  // namespace avr128da28::generated
 
 #endif  // IW_AVR128DA28_GENERATED_LAYOUT_H_

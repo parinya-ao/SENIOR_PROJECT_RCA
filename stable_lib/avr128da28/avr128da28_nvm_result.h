@@ -4,7 +4,7 @@
 // Enumerates bounded NVM operation outcomes shared by target and native code.
 #include <stdint.h>
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 enum class NvmResult : uint8_t {
   kOk,
@@ -20,6 +20,6 @@ enum class NvmResult : uint8_t {
   kProtectedRegion,
 };
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_NVM_RESULT_H_

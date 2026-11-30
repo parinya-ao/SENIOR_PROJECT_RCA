@@ -37,7 +37,7 @@ struct Pins {
   void CheckLoRaLiveness() { Record('V'); }
 };
 
-namespace ff = iw::fatfs;
+namespace ff = fatfs;
 static bool fail_sync;
 
 extern "C" FRESULT f_mount(FATFS* fs, const TCHAR* path, BYTE immediate) {

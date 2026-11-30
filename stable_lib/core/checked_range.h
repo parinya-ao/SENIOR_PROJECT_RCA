@@ -5,7 +5,7 @@
 // platform geometry checks.
 #include <stdint.h>
 
-namespace iw::core {
+namespace core {
 
 /// @brief Checks whether unsigned addition would overflow.
 /// @param left First addend.
@@ -35,6 +35,6 @@ constexpr bool IsRangeWithin(uint32_t start, uint32_t length,
   return start >= container_start && end <= container_end;
 }
 
-}  // namespace iw::core
+}  // namespace core
 
 #endif  // IW_CORE_CHECKED_RANGE_H_

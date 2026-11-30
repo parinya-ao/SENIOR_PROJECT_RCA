@@ -6,6 +6,11 @@
 #include "crc16.h"
 #include "shared/fota/packet.h"
 
+using core::LoadLittleEndian16;
+using core::StoreLittleEndian16;
+using core::StoreLittleEndian32;
+using crc::Crc16CcittFalse;
+
 namespace fota {
 namespace {
 
@@ -31,12 +36,12 @@ void BuildIdentity(const ControlContext& context, const HeaderPacket& header,
   identity[0] = kind;
   identity[1] = kind;
   identity[2] = kProtocolVersion;
-  iw::core::StoreLittleEndian32(&identity[3], context.device);
+  StoreLittleEndian32(&identity[3], context.device);
   identity[7] = context.key_version;
-  iw::core::StoreLittleEndian32(&identity[8], header.session_id);
-  iw::core::StoreLittleEndian32(&identity[12], header.firmware_version);
-  iw::core::StoreLittleEndian32(&identity[16], header.image_crc32);
-  iw::core::StoreLittleEndian32(&identity[20], header.firmware_size);
+  StoreLittleEndian32(&identity[8], header.session_id);
+  StoreLittleEndian32(&identity[12], header.firmware_version);
+  StoreLittleEndian32(&identity[16], header.image_crc32);
+  StoreLittleEndian32(&identity[20], header.firmware_size);
   memcpy(&identity[24], header.image_hmac, kTagBytes);
 }
 
@@ -56,8 +61,8 @@ bool ReportValid(const StatusReport& report) {
 
 void SealStartReply(uint8_t* packet) {
   const uint16_t crc =
-      iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
-  iw::core::StoreLittleEndian16(&packet[kStartReplySize - 2U], crc);
+      Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
+  StoreLittleEndian16(&packet[kStartReplySize - 2U], crc);
 }
 
 }  // namespace
@@ -89,7 +94,7 @@ FotaStatus EncodeStartReply(const uint8_t* request, size_t request_length,
   output[0] = kStartReplyType;
   output[1] = kStartReplyVersion;
   output[2] = accepted ? kStartAck : kStartNack;
-  iw::core::StoreLittleEndian16(&output[3], accepted ? page : kNoPage);
+  StoreLittleEndian16(&output[3], accepted ? page : kNoPage);
   memcpy(&output[kStartReplyPrefixSize], request, kHeaderSize);
   SealStartReply(output);
   return FotaStatus::kOk;
@@ -107,12 +112,12 @@ FotaStatus DecodeStartReply(const uint8_t* packet, size_t length,
     return FotaStatus::kInvalidPacket;
   }
   const uint16_t crc =
-      iw::crc::Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
+      Crc16CcittFalse(packet, kStartReplySize - 2U, kCrc16Initial);
   const bool framed =
       (packet[0] == kStartReplyType) && (packet[1] == kStartReplyVersion) &&
-      (crc == iw::core::LoadLittleEndian16(&packet[kStartReplySize - 2U])) &&
+      (crc == LoadLittleEndian16(&packet[kStartReplySize - 2U])) &&
       (memcmp(&packet[kStartReplyPrefixSize], request, kHeaderSize) == 0);
-  const uint16_t resume = iw::core::LoadLittleEndian16(&packet[3]);
+  const uint16_t resume = LoadLittleEndian16(&packet[3]);
   if (!framed) {
     return FotaStatus::kInvalidPacket;
   }
@@ -170,7 +175,7 @@ FotaStatus EncodeStatus(const ControlContext& context,
   output[kIdentitySize] = static_cast<uint8_t>(report.phase);
   output[kIdentitySize + 1U] = report.success ? kStatusOk : kStatusError;
   output[kIdentitySize + 2U] = report.reason;
-  iw::core::StoreLittleEndian16(&output[kIdentitySize + 3U], report.page);
+  StoreLittleEndian16(&output[kIdentitySize + 3U], report.page);
   return HmacSha256(context.keys.status, kKeyBytes, output, kStatusBodySize,
                     &output[kStatusBodySize]);
 }
@@ -198,10 +203,9 @@ FotaStatus VerifyStatus(const ControlContext& context,
     return FotaStatus::kAuthenticationFailure;
   }
   const uint8_t code = packet[kIdentitySize + 1U];
-  const StatusReport parsed{
-      static_cast<StatusPhase>(packet[kIdentitySize]), code == kStatusOk,
-      packet[kIdentitySize + 2U],
-      iw::core::LoadLittleEndian16(&packet[kIdentitySize + 3U])};
+  const StatusReport parsed{static_cast<StatusPhase>(packet[kIdentitySize]),
+                            code == kStatusOk, packet[kIdentitySize + 2U],
+                            LoadLittleEndian16(&packet[kIdentitySize + 3U])};
   if (((code != kStatusOk) && (code != kStatusError)) || !ReportValid(parsed)) {
     return FotaStatus::kInvalidPacket;
   }

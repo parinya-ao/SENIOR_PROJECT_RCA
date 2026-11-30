@@ -7,6 +7,8 @@
 #include "shared/fota/slot_record.h"
 
 namespace fota {
+using core::LoadLittleEndian16;
+using core::LoadLittleEndian32;
 
 /// Bounded byte access to a validated FOTA partition on a shared SD card.
 template <typename Raw>
@@ -89,8 +91,8 @@ class FotaStorage {
     for (uint8_t index = 0U; index < 4U; ++index) {
       const uint8_t* entry = &sector[446U + index * 16U];
       Partition& part = entries[index];
-      part = {entry[4], iw::core::LoadLittleEndian32(entry + 8U),
-              iw::core::LoadLittleEndian32(entry + 12U)};
+      part = {entry[4], LoadLittleEndian32(entry + 8U),
+              LoadLittleEndian32(entry + 12U)};
       if (!InCard(part, entry[0], capacity)) return false;
       for (uint8_t prior = 0U; prior < index; ++prior) {
         if (Overlaps(part, entries[prior])) return false;
@@ -114,22 +116,21 @@ class FotaStorage {
   static bool Fat32Fields(const uint8_t* sector) {
     const uint8_t cluster_sectors = sector[13];
     return Signature(sector) &&
-           iw::core::LoadLittleEndian16(sector + 11U) ==
-               config::kStorageSectorBytes &&
+           LoadLittleEndian16(sector + 11U) == config::kStorageSectorBytes &&
            cluster_sectors != 0U && cluster_sectors <= 128U &&
            (cluster_sectors & (cluster_sectors - 1U)) == 0U &&
-           iw::core::LoadLittleEndian16(sector + 17U) == 0U &&
-           iw::core::LoadLittleEndian16(sector + 19U) == 0U &&
-           iw::core::LoadLittleEndian16(sector + 22U) == 0U;
+           LoadLittleEndian16(sector + 17U) == 0U &&
+           LoadLittleEndian16(sector + 19U) == 0U &&
+           LoadLittleEndian16(sector + 22U) == 0U;
   }
 
   static bool Fat32Fits(const uint8_t* sector, uint32_t extent) {
     const uint8_t cluster_sectors = sector[13];
-    const uint16_t reserved = iw::core::LoadLittleEndian16(sector + 14U);
+    const uint16_t reserved = LoadLittleEndian16(sector + 14U);
     const uint8_t fats = sector[16];
-    const uint32_t sectors = iw::core::LoadLittleEndian32(sector + 32U);
-    const uint32_t fat_sectors = iw::core::LoadLittleEndian32(sector + 36U);
-    const uint32_t root = iw::core::LoadLittleEndian32(sector + 44U);
+    const uint32_t sectors = LoadLittleEndian32(sector + 32U);
+    const uint32_t fat_sectors = LoadLittleEndian32(sector + 36U);
+    const uint32_t root = LoadLittleEndian32(sector + 44U);
     if (!Fat32Fields(sector) || reserved == 0U || (fats != 1U && fats != 2U) ||
         sectors <= reserved || sectors > extent || fat_sectors == 0U ||
         fat_sectors > (sectors - reserved) / fats) {

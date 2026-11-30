@@ -18,7 +18,7 @@ void Select(int bank) { selected = bank; }
 
 }  // namespace e2e_eeprom
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 PlatformResult ReadEeprom(uint16_t offset, uint8_t* destination,
                           uint16_t length) noexcept {
@@ -40,4 +40,4 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
   return PlatformResult::kOk;
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

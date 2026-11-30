@@ -8,7 +8,8 @@
 #include "avr128da28_generated_layout.h"
 #include "checked_range.h"
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
+using core::IsRangeWithin;
 
 /// Physical byte address in Flash, never an FLMAP window offset.
 using FlashAddress = uint32_t;
@@ -61,7 +62,7 @@ struct DeviceLayout {
   /// @return True when the addition cannot be represented.
   static constexpr bool AdditionOverflows(FlashAddress address,
                                           FlashAddress length) noexcept {
-    return iw::core::AdditionOverflows(address, length);
+    return core::AdditionOverflows(address, length);
   }
 
   /// Checks whether a byte range lies within physical Flash.
@@ -70,7 +71,7 @@ struct DeviceLayout {
   /// @return True when the whole half-open range is inside Flash.
   static constexpr bool IsPhysicalRange(FlashAddress address,
                                         FlashAddress length) noexcept {
-    return iw::core::IsRangeWithin(address, length, 0U, kFlashSize);
+    return IsRangeWithin(address, length, 0U, kFlashSize);
   }
 
   /// Checks whether a complete Flash page belongs to APPCODE.
@@ -113,6 +114,6 @@ inline uint16_t FirstMismatch(const uint8_t* lhs, const uint8_t* rhs,
   return index;
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_MEMORY_LAYOUT_H_

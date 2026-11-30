@@ -2,6 +2,8 @@
 
 #include "byte_codec.h"
 
+using core::StoreLittleEndian32;
+
 namespace fota {
 namespace {
 
@@ -60,7 +62,7 @@ FotaStatus DeriveControlKeys(const uint8_t* device_key, uint32_t device,
     return FotaStatus::kInvalidArgument;
   }
   uint8_t context[kContextBytes];
-  iw::core::StoreLittleEndian32(context, device);
+  StoreLittleEndian32(context, device);
   context[4] = key_version;
   const FotaStatus install =
       DeriveKey(device_key, AsBytes(kInstallLabel), sizeof kInstallLabel - 1U,
@@ -75,7 +77,7 @@ FotaStatus DeriveControlKeys(const uint8_t* device_key, uint32_t device,
 FotaStatus DeriveGoldenKey(const uint8_t* device_key, uint32_t device,
                            uint8_t key_version, uint8_t* key) {
   uint8_t context[kContextBytes];
-  iw::core::StoreLittleEndian32(context, device);
+  StoreLittleEndian32(context, device);
   context[4] = key_version;
   return DeriveKey(device_key, AsBytes(kGoldenLabel), sizeof kGoldenLabel - 1U,
                    context, sizeof context, key);
@@ -100,12 +102,11 @@ FotaStatus FirmwareHmac::Start(const uint8_t* key, uint32_t firmware_version,
   }
   uint8_t metadata[kAuthMetadataSize] = {0U};
   metadata[0] = kProtocolVersion;
-  iw::core::StoreLittleEndian32(&metadata[kAuthMetadataFirmwareVersionOffset],
-                                firmware_version);
-  iw::core::StoreLittleEndian32(&metadata[kAuthMetadataFirmwareSizeOffset],
-                                firmware_size);
-  iw::core::StoreLittleEndian32(&metadata[kAuthMetadataImageCrc32Offset],
-                                image_crc32);
+  StoreLittleEndian32(&metadata[kAuthMetadataFirmwareVersionOffset],
+                      firmware_version);
+  StoreLittleEndian32(&metadata[kAuthMetadataFirmwareSizeOffset],
+                      firmware_size);
+  StoreLittleEndian32(&metadata[kAuthMetadataImageCrc32Offset], image_crc32);
   sha_.reset();
   sha_.resetHMAC(key, kKeyBytes);
   sha_.update(metadata, kAuthMetadataSize);

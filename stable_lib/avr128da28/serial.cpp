@@ -5,7 +5,7 @@
 #include <avr/io.h>
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 bool ConfigureUart0(uint32_t baud, bool receive_enabled) noexcept {
 #if defined(__AVR__)
@@ -85,4 +85,4 @@ PlatformResult RestoreUart2(uint8_t saved_ctrla, uint8_t saved_ctrlb) noexcept {
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

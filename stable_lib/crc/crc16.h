@@ -16,7 +16,7 @@
  * caller can. This limit exists so one call has a predictable upper bound on
  * the AVR128DA28, and covers the 512-byte NVM/SD page path with headroom.
  */
-namespace iw::crc {
+namespace crc {
 
 inline constexpr size_t MAX_CRC_CHUNK_BYTES = 1024U;
 
@@ -31,7 +31,7 @@ inline constexpr size_t MAX_CRC_CHUNK_BYTES = 1024U;
  * device-lora_dev/test/python/crc_reference.py.
  *
  * Call sequence (seed-in/seed-out, so it streams through
- * iw::avr128da28::readFar page-by-page without buffering a whole image):
+ *  avr128da28::readFar page-by-page without buffering a whole image):
  *
  *   uint16_t crc = 0x0000U;
  *   crc = crc16(chunk_0, chunk_0_len, crc);
@@ -62,6 +62,6 @@ inline constexpr size_t MAX_CRC_CHUNK_BYTES = 1024U;
 [[nodiscard]] uint16_t Crc16CcittFalse(const uint8_t* data, size_t length,
                                        uint16_t crc = 0xFFFFU) noexcept;
 
-}  // namespace iw::crc
+}  // namespace crc
 
 #endif  // IW_CRC_CRC16_H_

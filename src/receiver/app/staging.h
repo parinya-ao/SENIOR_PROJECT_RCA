@@ -8,6 +8,8 @@
 #include "shared/fota/packet.h"
 
 namespace fota {
+using crc::crc32_finalize;
+using crc::crc32_update;
 
 inline constexpr uint32_t kMaxStagedPages =
     kMaxFirmwareBytes / config::kPageSizeBytes;
@@ -60,7 +62,7 @@ class Staging {
       return FotaStatus::kInvalidArgument;
     }
     uint8_t chunk[config::kChunkSizeBytes];
-    uint32_t crc = iw::crc::CRC32_INITIAL;
+    uint32_t crc = crc::CRC32_INITIAL;
     const uint32_t chunks = pages * config::kFragmentsPerPage;
     for (uint32_t index = 0U; index < chunks; ++index) {
       if (!storage_.read(
@@ -68,9 +70,9 @@ class Staging {
               chunk, config::kChunkSizeBytes)) {
         return FotaStatus::kStorageFailure;
       }
-      crc = iw::crc::crc32_update(chunk, config::kChunkSizeBytes, crc);
+      crc = crc32_update(chunk, config::kChunkSizeBytes, crc);
     }
-    crc_out = iw::crc::crc32_finalize(crc);
+    crc_out = crc32_finalize(crc);
     return FotaStatus::kOk;
   }
 
@@ -86,8 +88,8 @@ class Staging {
       return FotaStatus::kInvalidArgument;
     }
     uint8_t chunk[config::kChunkSizeBytes];
-    uint32_t staged_crc = iw::crc::CRC32_INITIAL;
-    uint32_t image_crc = iw::crc::CRC32_INITIAL;
+    uint32_t staged_crc = crc::CRC32_INITIAL;
+    uint32_t image_crc = crc::CRC32_INITIAL;
     const uint32_t chunks =
         PageCount(header.firmware_size) * config::kFragmentsPerPage;
     for (uint32_t index = 0U; index < chunks; ++index) {
@@ -95,8 +97,7 @@ class Staging {
       if (!storage_.read(base_ + offset, chunk, config::kChunkSizeBytes)) {
         return FotaStatus::kStorageFailure;
       }
-      staged_crc =
-          iw::crc::crc32_update(chunk, config::kChunkSizeBytes, staged_crc);
+      staged_crc = crc32_update(chunk, config::kChunkSizeBytes, staged_crc);
       const uint32_t remaining = (offset < header.firmware_size)
                                      ? (header.firmware_size - offset)
                                      : 0U;
@@ -105,7 +106,7 @@ class Staging {
                                   : config::kChunkSizeBytes;
       if (prefix != 0U) {
         const auto bytes = static_cast<uint16_t>(prefix);
-        image_crc = iw::crc::crc32_update(chunk, bytes, image_crc);
+        image_crc = crc32_update(chunk, bytes, image_crc);
         if (hmac.Append(chunk, bytes) != FotaStatus::kOk) {
           return FotaStatus::kAuthenticationFailure;
         }
@@ -117,12 +118,12 @@ class Staging {
       }
     }
     uint8_t tag[kTagBytes];
-    if ((iw::crc::crc32_finalize(image_crc) != header.image_crc32) ||
+    if ((crc32_finalize(image_crc) != header.image_crc32) ||
         (hmac.Finish(key, tag) != FotaStatus::kOk) ||
         !TagsEqual(tag, header.image_hmac, kTagBytes)) {
       return FotaStatus::kAuthenticationFailure;
     }
-    staged_crc_out = iw::crc::crc32_finalize(staged_crc);
+    staged_crc_out = crc32_finalize(staged_crc);
     return FotaStatus::kOk;
   }
 

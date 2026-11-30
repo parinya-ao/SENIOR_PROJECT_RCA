@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace iw::core {
+namespace core {
 
 /// One byte range in a multi-part frame passed to RingBuffer::WriteFrame().
 struct RingBufferPart {
@@ -330,6 +330,6 @@ void RingBuffer<Capacity>::Clear() {
   free_ = Capacity;
 }
 
-}  // namespace iw::core
+}  // namespace core
 
 #endif  // IW_CORE_RING_BUFFER_H_

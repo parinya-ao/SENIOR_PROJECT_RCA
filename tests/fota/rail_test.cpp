@@ -3,6 +3,8 @@
 
 #include "avr128da28_rail.h"
 
+using avr128da28::RampActiveLowRailOn;
+
 namespace {
 
 struct Event {
@@ -52,7 +54,7 @@ void RecordDelay(uint8_t loops) { Record('W', loops); }
 int main() {
   constexpr uint8_t kMask = 0x40U;
   FakePort port;
-  iw::avr128da28::RampActiveLowRailOn(port, kMask, RecordDelay);
+  RampActiveLowRailOn(port, kMask, RecordDelay);
 
   // Rail is parked off (high) before the pin becomes an output, and only the
   // masked bit of DIR changes.
@@ -65,8 +67,10 @@ int main() {
   for (uint8_t width = 1U; width <= 64U; ++width) {
     for (uint8_t period = 0U; period < 16U; ++period) {
       assert(events[index].kind == 'C' && events[index].value == kMask);
-      assert(events[index + 1U].kind == 'W' && events[index + 1U].value == width);
-      assert(events[index + 2U].kind == 'S' && events[index + 2U].value == kMask);
+      assert(events[index + 1U].kind == 'W' &&
+             events[index + 1U].value == width);
+      assert(events[index + 2U].kind == 'S' &&
+             events[index + 2U].value == kMask);
       assert(events[index + 3U].kind == 'W' &&
              events[index + 3U].value == 68U - width);
       delay_total += 68U;

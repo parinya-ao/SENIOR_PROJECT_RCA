@@ -10,7 +10,7 @@
 #include <util/delay_basic.h>
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 /// Pulse-width steps of the ramp; the low time grows 1..kRailRampSteps loops.
 constexpr uint8_t kRailRampSteps = 64U;
@@ -50,6 +50,6 @@ inline void RampRailOn(PORT_t& port, uint8_t mask) noexcept {
 }
 #endif
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_RAIL_H_
