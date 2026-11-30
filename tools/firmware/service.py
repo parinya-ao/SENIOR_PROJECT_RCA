@@ -108,3 +108,13 @@ def validate(
     _image(memory, FirmwareTarget.for_role(contract, DeviceRole.RECEIVER))
     gateway = _image(memory, FirmwareTarget.for_role(contract, DeviceRole.GATEWAY))
     return ValidatedFirmware(gateway, metadata)
+
+
+def validate_receiver(
+    source: Path, metadata: FirmwareMetadata, contract: Contract
+) -> ValidatedFirmware:
+    """Validate a streamed HEX image against the Receiver application capacity."""
+    _check_metadata(metadata, contract)
+    limit = contract.geometry.flash_bytes * HEX_EXPANSION + HEX_SLACK
+    target = FirmwareTarget.for_role(contract, DeviceRole.RECEIVER)
+    return ValidatedFirmware(_image(_hex_memory(_read(source, limit)), target), metadata)

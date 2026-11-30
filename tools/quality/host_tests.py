@@ -89,7 +89,7 @@ def _object(source: str, work: Path) -> Path:
     return obj
 
 
-def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
+def _build(name: str, work: Path) -> Path:
     objects = [str(_object(source, work)) for source in _sources(name)]
     binary = work / name
     if COVERAGE_DIR:
@@ -104,6 +104,16 @@ def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
             str(binary),
         ]
     subprocess.run(link, cwd=ROOT, check=True)  # noqa: S603
+    return binary
+
+
+def build_e2e(work: Path) -> Path:
+    """Build the native end-to-end harness with the host test toolchain."""
+    return _build(ARTIFACT_TEST, work)
+
+
+def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
+    binary = _build(name, work)
     subprocess.run([str(binary), *arguments], cwd=ROOT, check=True)  # noqa: S603
     print(f"PASS {name}")
 

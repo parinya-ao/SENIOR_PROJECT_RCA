@@ -22,6 +22,27 @@ Everything runs through `mise`; versions are pinned in `mise.toml`.
 | `mise run check` | Whole offline gate, writes `artifacts/quality/report.json` |
 | `mise run debug sender\|receiver` | Read-only UPDI serial monitor |
 
+## Stream a Receiver update
+
+Run from the repository root with the project environment active.
+
+```bash
+python -m tools.sender send firmware.hex --version 7
+python -m tools.sender send firmware.hex --version 7 --simulate --fault lost-ack
+python -m tools.sender doctor
+python -m tools.sender send firmware.hex --version 7 --approve DIGEST
+```
+
+The first command validates the HEX and prints the approval digest offline. The hardware
+commands require the enrolled Gateway to run firmware with the streaming UART support.
+START acceptance is provisional. Progress counts Receiver-acknowledged bytes, and
+installation verification requires an authenticated result saved in the Gateway journal.
+
+If the install outcome is unknown, run
+`python -m tools.sender recover firmware.hex --version 7 --dry-run` to get the recovery
+digest. Supply that digest with `--approve` to reconcile the same pending install.
+If the Gateway already saved the matching result, recovery reports it as historical evidence.
+
 ## Safety
 
 Nothing here flashes, changes fuses, writes EEPROM or USERROW, provisions keys, formats SD

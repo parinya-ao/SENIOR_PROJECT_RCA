@@ -113,6 +113,12 @@ def run_command(command: Command, emit: Emit) -> CommandResult:
     return CommandResult(command.name, code, b"".join(out), b"".join(err))
 
 
+def port_unowned(port: str) -> bool:
+    """Return whether fuser can confirm the adapter has no owner."""
+    result = run_command(Command("owners", ["fuser", port], 10.0), lambda *_: None)
+    return result.code == FUSER_UNUSED and not result.stderr
+
+
 def check_port_owners(emit: Emit) -> list[str]:
     """Return roles whose enrolled port is held by another process."""
     held = []

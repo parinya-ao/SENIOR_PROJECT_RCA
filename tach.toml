@@ -123,3 +123,14 @@ depends_on = [
 [[modules]]
 path = "tools.__main__"
 depends_on = ["tools.cli"]
+
+[[modules]]
+path = "tools.sender_transfer"
+depends_on = ["tools.adapters", "tools.firmware"]
+
+[[modules]]
+path = "tools.sender"
+depends_on = [
+    "tools.adapters", "tools.contract", "tools.device_detection", "tools.firmware",
+    "tools.quality", "tools.sender_transfer",
+]
