@@ -361,3 +361,19 @@ def test_stress_resets_count_every_failure_and_percentiles(bench: hil.Bench) -> 
     assert outcome.metrics["halted_seen"] == 100
     assert outcome.metrics["p99"] == 9.0
     assert bench.port.resets == 100  # type: ignore[attr-defined]
+
+
+def test_link_loss_during_stress_still_writes_evidence(tmp_path: Path) -> None:
+    """A UPDI drop mid-soak turns that stress row BLOCKED and keeps the finished rows."""
+    probe = FakeGateway()
+    hil.run_phase(
+        probe, "A", serial=SERIAL, evidence=tmp_path / "p", emit=lambda _l: None, scale=0.001
+    )
+    port = FakeGateway()
+    port.fail_after = probe.calls + 60  # the link drops inside the stress rows
+    report = hil.run_phase(
+        port, "A", serial=SERIAL, evidence=tmp_path, emit=lambda _l: None, scale=0.001, stress=True
+    )
+    assert report.outcomes[-1].id == "STRESS_HANDSHAKES"
+    assert report.outcomes[-1].verdict is hil.Verdict.BLOCKED
+    assert next(tmp_path.glob("*.json")).exists()

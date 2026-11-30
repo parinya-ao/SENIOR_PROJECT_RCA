@@ -761,7 +761,13 @@ def run_phase(  # noqa: PLR0913
         report.outcomes.append(outcome)
         emit(f"{outcome.id} {outcome.verdict.value} {outcome.source} {outcome.detail}")
     for run_stress in STRESS if stress and phase == PHASE_A and lost is None else ():
-        outcome = run_stress(bench)
+        try:
+            outcome = run_stress(bench)
+        except (TransportFailure, OSError) as failure:
+            outcome = Outcome(run_stress.__name__.upper(), Verdict.BLOCKED, "blocked", str(failure))
+            report.outcomes.append(outcome)
+            emit(f"{outcome.id} BLOCKED {outcome.detail}")
+            break
         report.outcomes.append(outcome)
         emit(f"{outcome.id} {outcome.verdict.value} {outcome.detail} {outcome.metrics}")
     report.ended = datetime.now(UTC).isoformat()
