@@ -18,7 +18,7 @@ Everything goes through `mise` (tool versions pinned in `mise.toml`; Python 3.14
 ## Architecture rules
 
 - `tach.toml` enforces layering: `tools.core` ← `contract` ← `generation` ← `firmware` ← `build`; `device_detection` sits on `firmware`. Keep adapters (`tools/adapters`) at the edge and business policy free of infrastructure.
-- Firmware sources: `src/sender`, `src/receiver/{app,bootloader}`, `src/shared/{fota,debug}`. Hardware drivers are in `stable_lib/` (PlatformIO `lib_dir`). Never link two owners of the same symbol.
+- Firmware sources: `src/sender`, `src/receiver/{app,bootloader}`, `src/shared/{fota,debug}`. Hardware drivers are in `stable_lib/` (PlatformIO `lib_dir`); vendored FatFs and SHA-256 are in `third_party/libraries/` (`lib_extra_dirs`, each with `UPSTREAM.toml`, license and patches). Never link two owners of the same symbol.
 - Firmware builds with `-Werror` and the `-Wall -Wextra -Wconversion -Wshadow ...` set, `-fno-exceptions -fno-rtti`, C++17. No heap, recursion or large stack buffers.
 
 ## Single source of truth

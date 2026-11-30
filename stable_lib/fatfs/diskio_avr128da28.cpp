@@ -454,7 +454,7 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
 }
 
 /* Documented in diskio_avr128da28.h. Deliberately not part of the
- * upstream/diskio.h contract -- FatFs has no notion of the card's power rail
+ * diskio.h contract -- FatFs has no notion of the card's power rail
  * being switchable, so cutting it safely is the caller's job. */
 void fatfs_sd_release(void) {
   pinMode(FATFS_SD_CS_PIN, INPUT);

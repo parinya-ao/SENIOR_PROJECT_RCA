@@ -4,10 +4,10 @@
 // on PC3 (CS) and PC0-PC2 (SPI1). Callers own exclusive use of the shared bus.
 #include <stdbool.h>
 
-#include "upstream/ff.h"
+#include "ff.h"
 
 // diskio.h uses typedefs from ff.h.
-#include "upstream/diskio.h"
+#include "diskio.h"
 
 #ifndef FATFS_SD_CS_PIN
 #define FATFS_SD_CS_PIN PIN_PC3

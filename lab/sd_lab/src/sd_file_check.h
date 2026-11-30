@@ -3,7 +3,7 @@
 #include <byte_codec.h>
 #include <stdint.h>
 
-#include "upstream/ff.h"
+#include "ff.h"
 
 namespace sd_lab {
 using core::LoadLittleEndian16;

@@ -6,11 +6,12 @@ from subprocess import run
 
 ROOT = Path(__file__).resolve().parents[2]
 POC_ROOT = Path(os.environ.get("POC_ROOT", ROOT.parent / "POC_protocol_FOTA"))
+FATFS_SOURCE = "third_party/libraries/fatfs/source"
 CXX = [
     "clang", "--driver-mode=g++", "-g", "-fsanitize=address,undefined", "-std=c++17",
     "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics",
     "-DF_CPU=4000000UL", "-Itests/fota/sd_lab_fakes", "-Itests/fota", "-Ilab/sd_lab/src",
-    "-Istable_lib/fatfs", "-Istable_lib/core",
+    "-Istable_lib/fatfs", f"-I{FATFS_SOURCE}", "-Istable_lib/core",
 ]  # fmt: skip
 CC = ["clang", "-c", "-g", "-std=c11", "-fsanitize=address,undefined", "-w"]
 DRIVER = ["stable_lib/fatfs/diskio_avr128da28.cpp", "stable_lib/core/byte_codec.cpp"]
@@ -109,7 +110,7 @@ def test_real_fatfs_matches_reference_card(tmp_path: Path) -> None:
     for source in ("ff", "ffunicode"):
         obj = tmp_path / f"{source}.o"
         run(  # noqa: S603 -- fixed arguments
-            [*CC, "-Istable_lib/fatfs", f"stable_lib/fatfs/upstream/{source}.c", "-o", str(obj)],
+            [*CC, "-Istable_lib/fatfs", f"{FATFS_SOURCE}/{source}.c", "-o", str(obj)],
             cwd=ROOT,
             check=True,
         )

@@ -15,7 +15,7 @@ COMMON = [
     "--driver-mode=g++", "-std=c++17", "-g", "-fsanitize=address,undefined",
     "-fno-omit-frame-pointer", "-DLORA_ROLE_RECEIVER=1", "-Igenerated", "-Isrc",
     "-Istable_lib", "-Istable_lib/core", "-Istable_lib/crc", "-Istable_lib/avr128da28",
-    "-Istable_lib/sha256", "-Istable_lib/updi_uart", "-Itests/fota",
+    "-Ithird_party/libraries/sha256", "-Istable_lib/updi_uart", "-Itests/fota",
 ]  # fmt: skip
 STRICT = [
     "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wsign-conversion", "-Wshadow",
@@ -24,7 +24,8 @@ STRICT = [
 RELAXED = ["-Wall", "-Wextra"]
 LIBS = [
     "stable_lib/crc/crc16.cpp", "stable_lib/crc/crc32.cpp", "stable_lib/core/byte_codec.cpp",
-    "stable_lib/sha256/SHA256.cpp", "stable_lib/sha256/Hash.cpp", "stable_lib/sha256/Crypto.cpp",
+    "third_party/libraries/sha256/SHA256.cpp", "third_party/libraries/sha256/Hash.cpp",
+    "third_party/libraries/sha256/Crypto.cpp",
 ]  # fmt: skip
 SHARED_FILES = [
     f"src/shared/fota/{name}.cpp" for name in ("model", "packet", "authentication", "control")
@@ -75,7 +76,9 @@ def _object(source: str, work: Path) -> Path:
     obj = work / (source.replace("/", "_") + ".o")
     if obj.exists():
         return obj
-    relaxed = source.startswith(("stable_lib/", "tests/fota/fake_", "tests/fota/e2e_eeprom"))
+    relaxed = source.startswith(
+        ("stable_lib/", "third_party/", "tests/fota/fake_", "tests/fota/e2e_eeprom")
+    )
     flags = RELAXED if relaxed else STRICT
     if COVERAGE_DIR:
         gcc_common = [flag for flag in COMMON if not flag.startswith(("--driver", "-fsanitize"))]

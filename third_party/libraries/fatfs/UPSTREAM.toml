@@ -1,0 +1,11 @@
+name = "FatFs"
+description = "Generic FAT filesystem module by ChaN"
+url = "http://elm-chan.org/fsw/ff/"
+archive = "http://elm-chan.org/fsw/ff/arc/ff15.zip"
+revision = "R0.15 (FF_DEFINED 80286)"
+archive_sha256 = "e0d76654d877e6c74be5ea3c395808794d495169514e98cbf6046168b8f4f070"
+license = "BSD-1-Clause-style (ChaN FatFs license)"
+license_file = "LICENSE.txt"
+source_dir = "source"
+patches = ["patches/0001-pragma-once-include-guards.patch"]
+notes = "Vendored files use LF line endings; upstream ships CRLF. Content is otherwise identical except patch 0001. First-party configuration (ffconf.h) and the SD adapter live in stable_lib/fatfs."

@@ -651,7 +651,8 @@ src/sender/*
 !src/shared/**
 !stable_lib/storage/library.json
 !stable_lib/fatfs/library.json
-!stable_lib/sha256/library.json
+!third_party/libraries/*/library.json
+!third_party/libraries/*/LICENSE.txt
 !stable_lib/time/library.json
 
 # Read-only installed LoRa bench runner.
@@ -724,3 +725,4 @@ tools/**/__pycache__/
 !tools/build/**
 generated/firmware_image.h
 tools/build/__pycache__/
+*.pyc

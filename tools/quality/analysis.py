@@ -27,7 +27,7 @@ PORTABLE = [
 ]  # fmt: skip
 INCLUDES = [
     "-DLORA_ROLE_RECEIVER=1", "-Igenerated", "-Isrc", "-Istable_lib", "-Istable_lib/core",
-    "-Istable_lib/crc", "-Istable_lib/avr128da28", "-Istable_lib/sha256",
+    "-Istable_lib/crc", "-Istable_lib/avr128da28", "-Ithird_party/libraries/sha256",
     "-Istable_lib/updi_uart",
 ]  # fmt: skip
 CPP_DIRS = ["src", "stable_lib/avr128da28", "stable_lib/core", "stable_lib/crc", "stable_lib/lora"]

@@ -1,0 +1,8 @@
+{
+  "name": "FatFs",
+  "version": "0.15.0",
+  "build": {
+    "srcDir": "source",
+    "includeDir": "source"
+  }
+}
