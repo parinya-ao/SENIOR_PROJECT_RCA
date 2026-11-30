@@ -651,7 +651,8 @@ src/sender/*
 !src/shared/**
 !stable_lib/storage/library.json
 !stable_lib/fatfs/library.json
-!stable_lib/sha256/library.json
+!third_party/libraries/*/library.json
+!third_party/libraries/*/LICENSE.txt
 !stable_lib/time/library.json
 
 # Read-only installed LoRa bench runner.
@@ -701,3 +702,27 @@ generated/fota_layout/*
 scripts/quality/*
 !scripts/quality/fota_tests.sh
 !scripts/quality/fota_build.sh
+
+# Hexagonal tools refactor: new test tree and capability packages are tracked.
+!tests/unit/
+!tests/unit/**
+!tests/integration/
+!tests/integration/**
+!tests/conformance/
+!tests/conformance/**
+!tests/architecture/
+!tests/architecture/**
+!tests/hil/
+!tests/hil/**
+!tests/fixtures/
+!tests/fixtures/**
+!tests/__init__.py
+!tach.toml
+secrets/
+tests/**/__pycache__/
+tools/**/__pycache__/
+!tools/build/
+!tools/build/**
+generated/firmware_image.h
+tools/build/__pycache__/
+*.pyc

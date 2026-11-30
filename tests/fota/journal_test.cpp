@@ -1,9 +1,12 @@
+#include "shared/fota/journal.h"
+
 #include <assert.h>
 #include <string.h>
 
 #include "crc16.h"
 #include "fake_eeprom.h"
-#include "shared/fota/journal.h"
+
+using crc::Crc16CcittFalse;
 
 namespace {
 using fota::FotaStatus;
@@ -38,7 +41,8 @@ uint8_t Latest(const Journal& journal, uint8_t* payload) {
 void ConfigureRejectsOversizedRecords() {
   Journal journal;
   assert(journal.Configure(0U, 1U) == FotaStatus::kInvalidArgument);
-  assert(journal.Configure(fota::kJournalMaxPayload + 1U, 1U) == FotaStatus::kInvalidArgument);
+  assert(journal.Configure(fota::kJournalMaxPayload + 1U, 1U) ==
+         FotaStatus::kInvalidArgument);
   assert(journal.Configure(fota::kJournalMaxPayload, 1U) == FotaStatus::kOk);
 }
 
@@ -66,7 +70,8 @@ void SavesAlternateSlotsAndKeepGenerationOrder() {
   assert(journal.Save(c) == FotaStatus::kOk);
   assert(journal.Read(entries, count) == FotaStatus::kOk && count == 2U);
   assert(entries[0].generation == 2U && entries[1].generation == 3U);
-  assert(memcmp(entries[1].payload, c, kPayload) == 0 && entries[1].offset == 0U);
+  assert(memcmp(entries[1].payload, c, kPayload) == 0 &&
+         entries[1].offset == 0U);
 }
 
 void PowerLossAtEveryByteKeepsPriorSnapshot() {
@@ -101,7 +106,8 @@ void RejectsCorruptCommittedRecords() {
     fake_eeprom::Reset();
     Journal journal = Make();
     assert(journal.Save(a) == FotaStatus::kOk);
-    fake_eeprom::bytes[index] = static_cast<uint8_t>(fake_eeprom::bytes[index] ^ 0x01U);
+    fake_eeprom::bytes[index] =
+        static_cast<uint8_t>(fake_eeprom::bytes[index] ^ 0x01U);
     assert(journal.Read(entries, count) == FotaStatus::kStorageFailure);
     uint8_t b[kPayload];
     Fill(b, 9U);
@@ -125,7 +131,7 @@ void RejectsConflictingGenerationsAndExhaustion() {
   record[0] = 1U;
   record[1] = record[2] = record[3] = record[4] = 0xFFU;
   Fill(&record[5], 1U);
-  const uint16_t crc = iw::crc::Crc16CcittFalse(record, kRecord - 3U, 0xFFFFU);
+  const uint16_t crc = Crc16CcittFalse(record, kRecord - 3U, 0xFFFFU);
   record[kRecord - 3U] = static_cast<uint8_t>(crc & 0xFFU);
   record[kRecord - 2U] = static_cast<uint8_t>(crc >> 8U);
   record[kRecord - 1U] = 0xA5U;

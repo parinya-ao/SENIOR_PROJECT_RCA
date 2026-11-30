@@ -8,7 +8,7 @@
 #error "This project supports AVR128DA28 only."
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 // These checks are the target-side errata HIL seam. They keep register and
 // protected-peripheral inspection in the platform owner while allowing the
@@ -23,6 +23,6 @@ namespace iw::avr128da28 {
 // Checks that reset-time CRC configuration is present and explicit.
 [[nodiscard]] bool CheckResetCrcConfiguration() noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_DIAGNOSTICS_H_

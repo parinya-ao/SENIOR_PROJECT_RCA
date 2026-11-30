@@ -2,7 +2,10 @@
 #include <string.h>
 
 #include "byte_codec.h"
-#include "receiver/fota_storage.h"
+#include "receiver/app/fota_storage.h"
+
+using core::StoreLittleEndian16;
+using core::StoreLittleEndian32;
 
 namespace {
 
@@ -35,8 +38,8 @@ struct Card {
 
 void Partition(uint8_t* entry, uint8_t type, uint32_t start, uint32_t sectors) {
   entry[4] = type;
-  iw::core::StoreLittleEndian32(entry + 8, start);
-  iw::core::StoreLittleEndian32(entry + 12, sectors);
+  StoreLittleEndian32(entry + 8, start);
+  StoreLittleEndian32(entry + 12, sectors);
 }
 
 Card ValidCard() {
@@ -45,13 +48,13 @@ Card ValidCard() {
   Partition(card.mbr + 462, 0xDAU, kRawStart, kRawSectors);
   card.mbr[510] = card.fat[510] = 0x55U;
   card.mbr[511] = card.fat[511] = 0xAAU;
-  iw::core::StoreLittleEndian16(card.fat + 11, 512U);
+  StoreLittleEndian16(card.fat + 11, 512U);
   card.fat[13] = 1U;
-  iw::core::StoreLittleEndian16(card.fat + 14, 32U);
+  StoreLittleEndian16(card.fat + 14, 32U);
   card.fat[16] = 2U;
-  iw::core::StoreLittleEndian32(card.fat + 32, kFatSectors);
-  iw::core::StoreLittleEndian32(card.fat + 36, 1000U);
-  iw::core::StoreLittleEndian32(card.fat + 44, 2U);
+  StoreLittleEndian32(card.fat + 32, kFatSectors);
+  StoreLittleEndian32(card.fat + 36, 1000U);
+  StoreLittleEndian32(card.fat + 44, 2U);
   return card;
 }
 
@@ -90,10 +93,10 @@ void InvalidGeometry() {
   Partition(card.mbr + 478, 0x83U, kRawStart, 1U);
   assert(!storage.Open(capacity));
   card = ValidCard();
-  iw::core::StoreLittleEndian16(card.fat + 11, 1024U);
+  StoreLittleEndian16(card.fat + 11, 1024U);
   assert(!storage.Open(capacity));
   card = ValidCard();
-  iw::core::StoreLittleEndian32(card.fat + 32, kFatSectors + 1U);
+  StoreLittleEndian32(card.fat + 32, kFatSectors + 1U);
   assert(!storage.Open(capacity));
   card = ValidCard();
   assert(storage.Open(capacity));

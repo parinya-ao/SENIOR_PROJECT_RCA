@@ -1,6 +1,10 @@
 #ifndef FOTA_SHARED_FOTA_JOURNAL_H_
 #define FOTA_SHARED_FOTA_JOURNAL_H_
 
+#include <stdint.h>
+
+#include "fota_memory_layout.h"
+#include "protocol_constants.h"
 #include "shared/fota/model.h"
 
 namespace fota {

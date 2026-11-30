@@ -633,4 +633,3 @@ artifacts/**
 *.md
 **/LICENSE
 *.css
-*.py

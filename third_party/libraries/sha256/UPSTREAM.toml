@@ -1,0 +1,11 @@
+name = "Crypto (SHA-256 / HMAC)"
+description = "SHA-256 and HMAC from the Arduino Cryptography Library"
+url = "https://github.com/rweather/arduinolibs"
+revision = "37a76b8f7516568e1c575b6dc9268da1ccaac6b6"
+path = "libraries/Crypto"
+license = "MIT"
+license_file = "LICENSE"
+copyright = "Copyright (C) 2015 Southern Storm Software, Pty Ltd."
+patches = []
+local_files = ["library.json"]
+notes = "Only the files needed for SHA-256 and HMAC are vendored; they are byte-identical to the pinned revision. library.json is a local PlatformIO integration file."

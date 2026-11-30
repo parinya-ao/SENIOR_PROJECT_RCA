@@ -34,10 +34,13 @@
 // FLMAP/CTRLB is never touched by this file any more, so there is no
 // "previous section" to save/restore around any operation.
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 namespace {
 
 #if !defined(APPLICATION_BUILD)
+
+using core::LoadLittleEndian16;
+
 constexpr uint8_t kBusyMask = NVMCTRL_FBUSY_bm | NVMCTRL_EEBUSY_bm;
 constexpr uint32_t kReadyPollLimit = (F_CPU / 1000UL) * 12UL / 4UL + 1UL;
 
@@ -199,7 +202,7 @@ NvmResult ProgramPage(FlashAddress page_address,
   cli();
   WriteCommand(NVMCTRL_CMD_FLWR_gc);
   for (uint16_t index = 0U; index < DeviceLayout::kPageSize; index += 2U) {
-    const uint16_t word = iw::core::LoadLittleEndian16(&page_data[index]);
+    const uint16_t word = LoadLittleEndian16(&page_data[index]);
     ExecuteSpm(page_address + index, word);
 #ifdef NVM_HIL
     ++diagnostics.word_program_triggers;
@@ -314,6 +317,6 @@ const NvmDiagnostics& GetDiagnostics() noexcept { return diagnostics; }
 void SetFault(NvmFault selected) noexcept { fault = selected; }
 #endif
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // defined(__AVR__)

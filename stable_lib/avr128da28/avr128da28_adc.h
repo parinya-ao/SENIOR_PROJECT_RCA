@@ -6,7 +6,7 @@
 
 #include "avr128da28_device.h"
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 /// @brief Initializes ADC hardware for the configured board channels.
 /// @return Platform status; no sample is read.
@@ -24,6 +24,6 @@ namespace iw::avr128da28 {
 /// @post Does not apply factory calibration coefficients.
 [[nodiscard]] PlatformResult ReadTemperatureAdc(uint16_t* raw_sample) noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_ADC_H_

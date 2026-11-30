@@ -3,20 +3,46 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "receiver/fota_receiver.h"
+#include "receiver/app/fota_receiver.h"
 #include "trace_names.h"
 
 namespace {
 using namespace fota;
 using fota_test::Tokens;
 
-constexpr const char* kStates[] = {"idle", "precheck", "receiving", "staging", "wait_install",
-                                   "verifying", "committing", "rebooting", "error", "stopped"};
-constexpr const char* kPhases[] = {"-", "wait_round", "collect_fragments", "wait_reply_window", "sending_reply",
-                                   "wait_command", "writing", "syncing", "checkpoint", "ready", "commit_pending"};
-constexpr const char* kKinds[] = {"init", "start", "fragment", "page_timeout", "reply_due", "install", "tx_done",
-                                  "tx_failed", "tx_timeout", "rx_ready", "rx_recovery_failed", "start_ack_sent",
-                                  "retry_exhausted", "op_done", "reset_failed", "reset", "retry", "resume", "abort"};
+constexpr const char* kStates[] = {
+    "idle",      "precheck",   "receiving", "staging", "wait_install",
+    "verifying", "committing", "rebooting", "error",   "stopped"};
+constexpr const char* kPhases[] = {"-",
+                                   "wait_round",
+                                   "collect_fragments",
+                                   "wait_reply_window",
+                                   "sending_reply",
+                                   "wait_command",
+                                   "writing",
+                                   "syncing",
+                                   "checkpoint",
+                                   "ready",
+                                   "commit_pending"};
+constexpr const char* kKinds[] = {"init",
+                                  "start",
+                                  "fragment",
+                                  "page_timeout",
+                                  "reply_due",
+                                  "install",
+                                  "tx_done",
+                                  "tx_failed",
+                                  "tx_timeout",
+                                  "rx_ready",
+                                  "rx_recovery_failed",
+                                  "start_ack_sent",
+                                  "retry_exhausted",
+                                  "op_done",
+                                  "reset_failed",
+                                  "reset",
+                                  "retry",
+                                  "resume",
+                                  "abort"};
 constexpr const char* kReplies[] = {"-", "reply_due", "page_timeout"};
 
 struct Row {
@@ -31,7 +57,9 @@ ImageId MakeImage(long long token) {
   return image;
 }
 
-uint32_t Opt32(long long value) { return (value < 0) ? 0U : static_cast<uint32_t>(value); }
+uint32_t Opt32(long long value) {
+  return (value < 0) ? 0U : static_cast<uint32_t>(value);
+}
 
 void ReadRound(Tokens& in, bool& has, Round& round) {
   has = in.Flag();
@@ -47,7 +75,8 @@ void ReadRound(Tokens& in, bool& has, Round& round) {
 
 void ParseEvent(char* text, ReceiverEvent& e) {
   Tokens in(text);
-  e.kind = static_cast<ReceiverEventKind>(fota_test::IndexOf(kKinds, in.Word()));
+  e.kind =
+      static_cast<ReceiverEventKind>(fota_test::IndexOf(kKinds, in.Word()));
   e.has_session = in.Flag();
   e.session = in.Unsigned();
   e.size = in.Unsigned();
@@ -77,7 +106,8 @@ void ReadOptional(Tokens& in, bool& has, uint32_t& value) {
 
 void ReadState(const char* name, bool& has, ReceiverState& state) {
   has = strcmp(name, "-") != 0;
-  state = has ? static_cast<ReceiverState>(fota_test::IndexOf(kStates, name)) : ReceiverState::kIdle;
+  state = has ? static_cast<ReceiverState>(fota_test::IndexOf(kStates, name))
+              : ReceiverState::kIdle;
 }
 
 void ParseContext(char* text, ReceiverContext& c) {
@@ -119,32 +149,43 @@ bool SameRound(bool has_a, const Round& a, bool has_b, const Round& b) {
   if (!has_a) {
     return true;
   }
-  return a.page == b.page && a.start == b.start && a.opens == b.opens && a.latest == b.latest &&
-         a.has_closes == b.has_closes && (!a.has_closes || a.closes == b.closes) && a.window == b.window;
+  return a.page == b.page && a.start == b.start && a.opens == b.opens &&
+         a.latest == b.latest && a.has_closes == b.has_closes &&
+         (!a.has_closes || a.closes == b.closes) && a.window == b.window;
 }
 
-bool SameOptional(bool has_a, uint32_t a, bool has_b, uint32_t b) { return (has_a == has_b) && (!has_a || (a == b)); }
+bool SameOptional(bool has_a, uint32_t a, bool has_b, uint32_t b) {
+  return (has_a == has_b) && (!has_a || (a == b));
+}
 
 bool SameContext(const ReceiverContext& a, const ReceiverContext& b) {
-  const bool identity = a.state == b.state && a.phase == b.phase && a.has_session == b.has_session &&
-                        (!a.has_session || a.session == b.session) && a.size == b.size && a.page == b.page &&
-                        a.resume_page == b.resume_page && a.pages_done == b.pages_done && a.mask == b.mask;
-  const bool counters = a.receive_left == b.receive_left && a.write_left == b.write_left &&
-                        a.sync_left == b.sync_left && a.ticket == b.ticket && a.operation == b.operation &&
-                        a.round_id == b.round_id && a.reply == b.reply && a.reply_mask == b.reply_mask &&
-                        a.radio_ticket == b.radio_ticket && a.restoring == b.restoring &&
-                        a.install_accepted == b.install_accepted;
-  const bool optionals = a.has_failed_state == b.has_failed_state &&
-                         (!a.has_failed_state || a.failed_state == b.failed_state) &&
-                         a.has_radio_return == b.has_radio_return &&
-                         (!a.has_radio_return || a.radio_return == b.radio_return) &&
-                         SameOptional(a.has_round_floor, a.round_floor, b.has_round_floor, b.round_floor) &&
-                         SameOptional(a.has_tx_end, a.tx_end, b.has_tx_end, b.tx_end) &&
-                         SameOptional(a.has_operation_deadline, a.operation_deadline, b.has_operation_deadline,
-                                      b.operation_deadline) &&
-                         SameOptional(a.has_staging_deadline, a.staging_deadline, b.has_staging_deadline,
-                                      b.staging_deadline);
-  return identity && counters && optionals && SameRound(a.has_round, a.round, b.has_round, b.round) &&
+  const bool identity = a.state == b.state && a.phase == b.phase &&
+                        a.has_session == b.has_session &&
+                        (!a.has_session || a.session == b.session) &&
+                        a.size == b.size && a.page == b.page &&
+                        a.resume_page == b.resume_page &&
+                        a.pages_done == b.pages_done && a.mask == b.mask;
+  const bool counters =
+      a.receive_left == b.receive_left && a.write_left == b.write_left &&
+      a.sync_left == b.sync_left && a.ticket == b.ticket &&
+      a.operation == b.operation && a.round_id == b.round_id &&
+      a.reply == b.reply && a.reply_mask == b.reply_mask &&
+      a.radio_ticket == b.radio_ticket && a.restoring == b.restoring &&
+      a.install_accepted == b.install_accepted;
+  const bool optionals =
+      a.has_failed_state == b.has_failed_state &&
+      (!a.has_failed_state || a.failed_state == b.failed_state) &&
+      a.has_radio_return == b.has_radio_return &&
+      (!a.has_radio_return || a.radio_return == b.radio_return) &&
+      SameOptional(a.has_round_floor, a.round_floor, b.has_round_floor,
+                   b.round_floor) &&
+      SameOptional(a.has_tx_end, a.tx_end, b.has_tx_end, b.tx_end) &&
+      SameOptional(a.has_operation_deadline, a.operation_deadline,
+                   b.has_operation_deadline, b.operation_deadline) &&
+      SameOptional(a.has_staging_deadline, a.staging_deadline,
+                   b.has_staging_deadline, b.staging_deadline);
+  return identity && counters && optionals &&
+         SameRound(a.has_round, a.round, b.has_round, b.round) &&
          memcmp(a.image.bytes, b.image.bytes, kImageIdBytes) == 0;
 }
 
@@ -199,7 +240,8 @@ void ReplayReferenceTrace() {
     assert(ParseRow(line, row));
     ActionList actions{};
     assert(StepReceiver(context, row.event, actions) == FotaStatus::kOk);
-    if (!SameContext(context, row.expected) || !fota_test::SameActions(actions, row.actions)) {
+    if (!SameContext(context, row.expected) ||
+        !fota_test::SameActions(actions, row.actions)) {
       fprintf(stderr, "divergence at trace line %lu\n", number);
       assert(false);
     }

@@ -6,7 +6,7 @@
 
 #include "crc16.h"  // Reuse MAX_CRC_CHUNK_BYTES as the single bound.
 
-namespace iw::crc {
+namespace crc {
 
 inline constexpr uint32_t CRC32_INITIAL = 0xFFFFFFFFU;
 inline constexpr uint32_t CRC32_XOR_OUT = 0xFFFFFFFFU;
@@ -23,7 +23,7 @@ inline constexpr uint32_t CRC32_POLYNOMIAL = 0xEDB88320U;
  * string used by every published implementation, including zlib).
  *
  * Call sequence (mirrors crc16's seed-in/seed-out shape so both CRCs can be
- * streamed through iw::avr128da28::readFar page-by-page without buffering a
+ * streamed through avr128da28::readFar page-by-page without buffering a
  * whole image):
  *
  *   uint32_t crc = CRC32_INITIAL;
@@ -61,6 +61,6 @@ inline constexpr uint32_t CRC32_POLYNOMIAL = 0xEDB88320U;
  */
 [[nodiscard]] uint32_t crc32_finalize(uint32_t crc);
 
-}  // namespace iw::crc
+}  // namespace crc
 
 #endif  // IW_CRC_CRC32_H_

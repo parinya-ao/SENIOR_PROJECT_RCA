@@ -1,9 +1,12 @@
-#include "receiver/staging.h"
+#include "receiver/app/staging.h"
 
 #include <assert.h>
 #include <string.h>
 
 #include "reference_vectors.h"
+
+using crc::crc32_finalize;
+using crc::crc32_update;
 
 namespace {
 using namespace fota;
@@ -101,8 +104,8 @@ void RejectsTamperedImagePaddingAndKey() {
   assert(staging.Authenticate(Header(), fota_test::kFirmwareHmacKey, crc) ==
          FotaStatus::kAuthenticationFailure);
   HeaderPacket forged = Header();
-  forged.image_crc32 = iw::crc::crc32_finalize(iw::crc::crc32_update(
-      storage.bytes(), forged.firmware_size, iw::crc::CRC32_INITIAL));
+  forged.image_crc32 = crc32_finalize(
+      crc32_update(storage.bytes(), forged.firmware_size, crc::CRC32_INITIAL));
   assert(staging.Authenticate(forged, fota_test::kFirmwareHmacKey, crc) ==
          FotaStatus::kAuthenticationFailure);
   storage.bytes()[40] = static_cast<uint8_t>(storage.bytes()[40] ^ 1U);

@@ -5,7 +5,7 @@
 
 #include <avr/io.h>
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 namespace {
 
 // The ADC conversion is short on the target, but a broken peripheral must not
@@ -70,11 +70,11 @@ PlatformResult ReadTemperatureAdc(uint16_t* raw_sample) noexcept {
                     raw_sample);
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #else
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 PlatformResult InitializeAdc() noexcept { return PlatformResult::kUnsupported; }
 
@@ -88,6 +88,6 @@ PlatformResult ReadTemperatureAdc(uint16_t* raw_sample) noexcept {
                                : PlatformResult::kUnsupported;
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // defined(__AVR__)

@@ -4,7 +4,7 @@
 // Declares the allocation-free little-endian codec shared by fixed formats.
 #include <stdint.h>
 
-namespace iw::core {
+namespace core {
 
 /// @brief Loads a little-endian 16-bit value from a fixed-format buffer.
 /// @param source Caller-owned buffer with at least two readable bytes.
@@ -28,6 +28,6 @@ void StoreLittleEndian16(uint8_t* destination, uint16_t value) noexcept;
 /// @param value Value to serialize.
 void StoreLittleEndian32(uint8_t* destination, uint32_t value) noexcept;
 
-}  // namespace iw::core
+}  // namespace core
 
 #endif  // IW_CORE_BYTE_CODEC_H_

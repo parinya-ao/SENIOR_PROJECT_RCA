@@ -3,6 +3,10 @@
 #include <string.h>
 
 #include "byte_codec.h"
+#include "shared/fota/packet.h"
+
+using core::LoadLittleEndian32;
+using core::StoreLittleEndian32;
 
 namespace fota {
 namespace {
@@ -26,7 +30,7 @@ bool AllZero(const uint8_t* bytes, size_t length) {
 
 void Pack(const SenderSnapshot& s, uint8_t* payload) {
   memset(payload, 0, kSenderPayloadBytes);
-  iw::core::StoreLittleEndian32(payload, s.counter);
+  StoreLittleEndian32(payload, s.counter);
   if (s.has_pending) {
     payload[kFlagsOffset] = kFlagsPending;
   } else if (s.has_result) {
@@ -52,10 +56,12 @@ FotaStatus ParseCounter(const uint8_t* payload) {
   return FotaStatus::kOk;
 }
 
-FotaStatus ParseTransaction(const ControlContext& control, const uint8_t* payload, SenderSnapshot& s) {
+FotaStatus ParseTransaction(const ControlContext& control,
+                            const uint8_t* payload, SenderSnapshot& s) {
   const uint8_t flags = payload[kFlagsOffset];
   HeaderPacket header{};
-  if (DecodeHeader(&payload[kHeaderOffset], config::kHeaderSize, header) != FotaStatus::kOk) {
+  if (DecodeHeader(&payload[kHeaderOffset], config::kHeaderSize, header) !=
+      FotaStatus::kOk) {
     return FotaStatus::kStorageFailure;
   }
   if (header.session_id != s.counter) {
@@ -66,9 +72,13 @@ FotaStatus ParseTransaction(const ControlContext& control, const uint8_t* payloa
   StatusReport report{};
   bool valid = false;
   if (flags == kFlagsPending) {
-    valid = AllZero(result, kStatusSize) && (VerifyInstallRequest(control, header, pending, kInstallSize) == FotaStatus::kOk);
+    valid = AllZero(result, kStatusSize) &&
+            (VerifyInstallRequest(control, header, pending, kInstallSize) ==
+             FotaStatus::kOk);
   } else {
-    valid = AllZero(pending, kInstallSize) && (VerifyStatus(control, header, result, kStatusSize, report) == FotaStatus::kOk) &&
+    valid = AllZero(pending, kInstallSize) &&
+            (VerifyStatus(control, header, result, kStatusSize, report) ==
+             FotaStatus::kOk) &&
             (report.phase == StatusPhase::kInstall);
   }
   if (!valid) {
@@ -86,9 +96,10 @@ FotaStatus ParseTransaction(const ControlContext& control, const uint8_t* payloa
   return FotaStatus::kOk;
 }
 
-FotaStatus Parse(const ControlContext& control, const uint8_t* payload, SenderSnapshot& s) {
+FotaStatus Parse(const ControlContext& control, const uint8_t* payload,
+                 SenderSnapshot& s) {
   s = SenderSnapshot{};
-  s.counter = iw::core::LoadLittleEndian32(payload);
+  s.counter = LoadLittleEndian32(payload);
   const uint8_t flags = payload[kFlagsOffset];
   if (flags == kFlagsCounter) {
     return ParseCounter(payload);
@@ -100,12 +111,14 @@ FotaStatus Parse(const ControlContext& control, const uint8_t* payload, SenderSn
 }
 
 bool SameHeader(const SenderSnapshot& a, const SenderSnapshot& b) {
-  return (a.has_header == b.has_header) && (memcmp(a.header, b.header, config::kHeaderSize) == 0);
+  return (a.has_header == b.has_header) &&
+         (memcmp(a.header, b.header, config::kHeaderSize) == 0);
 }
 
 bool SameSnapshot(const SenderSnapshot& a, const SenderSnapshot& b) {
-  return (a.counter == b.counter) && SameHeader(a, b) && (a.has_pending == b.has_pending) &&
-         (a.has_result == b.has_result) && (memcmp(a.pending, b.pending, kInstallSize) == 0) &&
+  return (a.counter == b.counter) && SameHeader(a, b) &&
+         (a.has_pending == b.has_pending) && (a.has_result == b.has_result) &&
+         (memcmp(a.pending, b.pending, kInstallSize) == 0) &&
          (memcmp(a.result, b.result, kStatusSize) == 0);
 }
 
@@ -116,7 +129,8 @@ bool ValidSequence(const SenderSnapshot& older, const SenderSnapshot& newer) {
   if (older.has_pending && (!newer.has_result || !SameHeader(older, newer))) {
     return false;
   }
-  return !((older.counter == newer.counter) && !(older.has_pending || newer.has_pending));
+  return !((older.counter == newer.counter) &&
+           !(older.has_pending || newer.has_pending));
 }
 
 bool Admissible(const SenderSnapshot& prior, const SenderSnapshot& next) {
@@ -151,7 +165,8 @@ FotaStatus SenderStore::Load(SenderSnapshot& snapshot) const {
   }
   SenderSnapshot parsed[2] = {};
   for (uint8_t index = 0U; index < count; ++index) {
-    if (Parse(control_, entries[index].payload, parsed[index]) != FotaStatus::kOk) {
+    if (Parse(control_, entries[index].payload, parsed[index]) !=
+        FotaStatus::kOk) {
       return FotaStatus::kStorageFailure;
     }
   }

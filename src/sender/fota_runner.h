@@ -8,6 +8,8 @@
 #include "sender/sender_store.h"
 
 namespace fota {
+using crc::crc32_finalize;
+using crc::crc32_update;
 
 inline constexpr uint8_t kSenderQueueDepth = 4U;
 inline constexpr uint8_t kSenderPassBound = 16U;
@@ -88,7 +90,7 @@ class SenderRunner {
   FotaStatus SealImage() {
     const uint32_t size = hw_.ImageSize();
     uint8_t chunk[config::kChunkSizeBytes];
-    uint32_t crc = iw::crc::CRC32_INITIAL;
+    uint32_t crc = crc::CRC32_INITIAL;
     if (!Transferable(size)) {
       return FotaStatus::kInvalidArgument;
     }
@@ -101,9 +103,9 @@ class SenderRunner {
       if (!hw_.ReadImage(offset, chunk, length)) {
         return FotaStatus::kStorageFailure;
       }
-      crc = iw::crc::crc32_update(chunk, length, crc);
+      crc = crc32_update(chunk, length, crc);
     }
-    image_crc_ = iw::crc::crc32_finalize(crc);
+    image_crc_ = crc32_finalize(crc);
     FirmwareHmac hmac;
     if (hmac.Start(device_key_, hw_.FirmwareVersion(), size, image_crc_) !=
         FotaStatus::kOk) {

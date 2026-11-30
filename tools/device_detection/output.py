@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+
 if TYPE_CHECKING:
     from .evidence import ScanResult
+
+STATUS_ERROR = "ERROR"
+RESULT_OK = "PASS"
+STATUS_UNKNOWN = "UNKNOWN"
 
 
 def result_to_json(result: ScanResult, inventory: dict[str, Any] | None = None) -> str:
@@ -16,18 +21,18 @@ def result_to_json(result: ScanResult, inventory: dict[str, Any] | None = None) 
 
 def exit_code_for(result: ScanResult) -> int:
     """Map scan status and probe failures to the detector CLI exit code."""
-    if result.status == "PASS":
+    if result.status == RESULT_OK:
         return 0
     if result.status in {"AMBIGUOUS", "CONFLICT"}:
         return 3
-    if result.status == "ERROR" or any(
+    if result.status == STATUS_ERROR or any(
         device.identity_status in {"INACCESSIBLE", "PROBE_FAILED"} for device in result.devices
     ):
         return 4
     return 2
 
 
-def format_text(result: ScanResult, *, explain: bool = False) -> str:
+def format_text(result: ScanResult, *, explain: bool = False) -> str:  # noqa: C901 -- flat report formatter
     """Format the inventory and verified roles for human-readable output."""
     lines = ["DEVICE ROLE DETECTION", "", f"Detected devices: {len(result.devices)}", ""]
     labels = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -73,7 +78,7 @@ def format_text(result: ScanResult, *, explain: bool = False) -> str:
     if result.missing_roles:
         lines.append(f"  Missing roles: {', '.join(result.missing_roles)}")
     lines.extend(f"  Issue: {issue}" for issue in result.issues)
-    if explain and result.status == "UNKNOWN":
+    if explain and result.status == STATUS_UNKNOWN:
         lines.append(
             "  Reason: MCU or USB adapter identity alone does not establish firmware role."
         )

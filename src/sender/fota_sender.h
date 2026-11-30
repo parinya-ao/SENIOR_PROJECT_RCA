@@ -1,6 +1,8 @@
 #ifndef FOTA_SENDER_FOTA_SENDER_H_
 #define FOTA_SENDER_FOTA_SENDER_H_
 
+#include <stdint.h>
+
 #include "shared/fota/model.h"
 
 namespace fota {
@@ -106,7 +108,9 @@ struct SenderContext {
 
 [[nodiscard]] SenderLimits DefaultSenderLimits();
 [[nodiscard]] SenderContext MakeSenderContext(const SenderLimits& limits);
-[[nodiscard]] FotaStatus StepSender(SenderContext& context, const SenderEvent& event, ActionList& actions);
+[[nodiscard]] FotaStatus StepSender(SenderContext& context,
+                                    const SenderEvent& event,
+                                    ActionList& actions);
 
 }  // namespace fota
 

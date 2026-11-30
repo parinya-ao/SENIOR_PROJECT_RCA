@@ -7,9 +7,9 @@
 namespace {
 
 constexpr uint8_t CMD0 = 0;           /* GO_IDLE_STATE */
-constexpr uint8_t CMD1 = 1;           /* SEND_OP_COND (MMC) */
 constexpr uint8_t CMD8 = 8;           /* SEND_IF_COND */
-constexpr uint8_t CMD12 = 12;         /* STOP_TRANSMISSION */
+constexpr uint8_t CMD9 = 9;           /* SEND_CSD */
+constexpr uint8_t CMD13 = 13;         /* SEND_STATUS */
 constexpr uint8_t CMD16 = 16;         /* SET_BLOCKLEN */
 constexpr uint8_t CMD17 = 17;         /* READ_SINGLE_BLOCK */
 constexpr uint8_t CMD24 = 24;         /* WRITE_BLOCK */
@@ -17,7 +17,6 @@ constexpr uint8_t CMD55 = 55;         /* APP_CMD */
 constexpr uint8_t CMD58 = 58;         /* READ_OCR */
 constexpr uint8_t ACMD41 = 0x80 + 41; /* SD_SEND_OP_COND, sent as CMD55+CMD41 */
 
-constexpr uint8_t CT_MMC = 0x01;
 constexpr uint8_t CT_SD1 = 0x02;
 constexpr uint8_t CT_SD2 = 0x04;
 constexpr uint8_t CT_BLOCK = 0x08;
@@ -53,6 +52,8 @@ const SPISettings kFullSpiSettings(FATFS_SD_FULL_SPI_HZ, MSBFIRST, SPI_MODE0);
 DSTATUS disk_state = STA_NOINIT;
 // P10-FATFS-001: module-local adapter state is retained between C callbacks.
 uint8_t card_type = 0U;
+// P10-FATFS-001: module-local adapter state is retained between C callbacks.
+uint32_t sector_count = 0U;
 
 void cs_select() { digitalWrite(FATFS_SD_CS_PIN, LOW); }
 
@@ -86,7 +87,15 @@ bool select_card() {
 
 uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
   cs_deselect();
-  if (!select_card()) {
+  // A card still in power-up state holds DO low until it receives CMD0 (seen on
+  // the Receiver board), so CMD0 cannot wait for DO to read ready first.
+  if (cmd == CMD0) {
+    cs_select();
+    SPI.transfer(0xFF);
+  } else if (!select_card()) {
+#ifdef FATFS_SD_LAB_TRACE
+    sd_lab_command(cmd, 0xFF);
+#endif
     return 0xFF;
   }
 
@@ -104,10 +113,16 @@ uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
   uint8_t res = 0xFF;
   for (uint16_t poll = 0U; poll < kCommandResponsePollBudget; ++poll) {
     res = SPI.transfer(0xFF);
-    if ((res & 0x80U) == 0U) {
+    // While DO is released by a card that was holding it low, the first byte
+    // can be a half-low fragment (0x3F on the Receiver board) ahead of the real
+    // R1. After CMD0 the only valid R1 is idle (0x01), so wait for exactly that.
+    if (cmd == CMD0 ? res == 0x01U : (res & 0x80U) == 0U) {
       break;
     }
   }
+#ifdef FATFS_SD_LAB_TRACE
+  sd_lab_command(cmd, res);
+#endif
   return res;
 }
 
@@ -150,8 +165,8 @@ bool read_data_block(BYTE* buff, UINT count) {
 }
 
 bool configure_card_interface() {
-  pinMode(FATFS_SD_CS_PIN, OUTPUT);
   digitalWrite(FATFS_SD_CS_PIN, HIGH);
+  pinMode(FATFS_SD_CS_PIN, OUTPUT);
 #if FATFS_SD_SPI_SWAP
   /* swap() MUST run before begin(): it starts with `if (initialized) return
    * false;`, and begin() -> init() is what sets that flag. Called the other
@@ -187,44 +202,88 @@ bool wait_for_card_ready(uint8_t command, uint32_t argument) {
   return false;
 }
 
-uint8_t detect_card_type() {
-  uint8_t type = 0;
+bool read_ocr(uint8_t* ocr) {
+  if (send_command(CMD58, 0U) != 0U) {
+    return false;
+  }
+  for (uint8_t i = 0U; i < 4U; ++i) {
+    ocr[i] = SPI.transfer(0xFF);
+  }
+  /* Power-up complete (bit 31) and a 3.2-3.4 V window (bits 20-21). */
+  return (ocr[0] & 0x80U) != 0U && (ocr[1] & 0x30U) != 0U;
+}
+
+bool csd_sectors(const uint8_t* csd, bool block_addressed, uint32_t& sectors) {
+  const uint8_t structure = csd[0] >> 6U;
+  if (block_addressed != (structure == 1U)) {
+    return false;
+  }
+  if (structure == 1U) {
+    const uint32_t c_size = (static_cast<uint32_t>(csd[7] & 0x3FU) << 16U) |
+                            (static_cast<uint32_t>(csd[8]) << 8U) | csd[9];
+    if (c_size == 0x3FFFFFUL) {
+      return false; /* 2^32 sectors do not fit LBA_t */
+    }
+    sectors = (c_size + 1U) << 10U;
+    return true;
+  }
+  const uint8_t read_bl_len = csd[5] & 0x0FU;
+  if (structure != 0U || read_bl_len < 9U || read_bl_len > 11U) {
+    return false;
+  }
+  const uint32_t c_size = (static_cast<uint32_t>(csd[6] & 0x03U) << 10U) |
+                          (static_cast<uint32_t>(csd[7]) << 2U) | (csd[8] >> 6U);
+  const uint8_t c_size_mult = static_cast<uint8_t>(((csd[9] & 0x03U) << 1U) | (csd[10] >> 7U));
+  sectors = (c_size + 1U) << (c_size_mult + 2U + read_bl_len - 9U);
+  return true;
+}
+
+bool read_capacity(bool block_addressed, uint32_t& sectors) {
+  uint8_t csd[16];
+  return send_command(CMD9, 0U) == 0U && read_data_block(csd, sizeof csd) &&
+         csd_sectors(csd, block_addressed, sectors);
+}
+
+uint8_t detect_card_type(uint32_t& sectors) {
+  uint8_t ocr[4];
   if (send_command(CMD0, 0) != 0x01) {
-    return type;
+    return 0;
   }
 
-  if (send_command(CMD8, 0x1AA) == 0x01) {
+  const uint8_t cmd8 = send_command(CMD8, 0x1AA);
+  uint8_t type = CT_SD1;
+  uint32_t init_argument = 0U;
+  if (cmd8 == 0x01) {
     /* SD v2+: read the 4-byte R7 echo-back payload. */
-    uint8_t ocr[4];
     for (uint8_t i = 0U; i < 4U; ++i) {
       ocr[i] = SPI.transfer(0xFF);
     }
     if (ocr[2] != 0x01 || ocr[3] != 0xAA) {
-      return type;
+      return 0;
     }
-    if (wait_for_card_ready(ACMD41, 1UL << 30) &&
-        send_command(CMD58, 0U) == 0U) {
-      for (uint8_t i = 0U; i < 4U; ++i) {
-        ocr[i] = SPI.transfer(0xFF);
-      }
-      type = (ocr[0] & 0x40U) ? (CT_SD2 | CT_BLOCK) : CT_SD2;
-    }
-    return type;
+    type = CT_SD2;
+    init_argument = 1UL << 30;
+  } else if (cmd8 != 0x05 || send_command(ACMD41, 0) > 1U) {
+    return 0; /* only "illegal command" marks a pre-v2 SD card */
   }
 
-  /* No CMD8 response: SD v1 or MMC. */
-  uint8_t init_cmd;
-  if (send_command(ACMD41, 0) <= 1U) {
-    type = CT_SD1;
-    init_cmd = ACMD41;
-  } else {
-    type = CT_MMC;
-    init_cmd = CMD1;
+  if (!wait_for_card_ready(ACMD41, init_argument) || !read_ocr(ocr)) {
+    return 0;
   }
-  if (!wait_for_card_ready(init_cmd, 0U) || send_command(CMD16, 512U) != 0U) {
-    type = 0;
+  if ((ocr[0] & 0x40U) != 0U) {
+    type |= CT_BLOCK;
+  } else if (send_command(CMD16, 512U) != 0U) {
+    return 0;
   }
-  return type;
+  return read_capacity((type & CT_BLOCK) != 0U, sectors) ? type : 0;
+}
+
+bool in_range(LBA_t sector, UINT count) {
+  return sector < sector_count && count <= sector_count - sector;
+}
+
+uint32_t command_argument(LBA_t sector) {
+  return (card_type & CT_BLOCK) != 0U ? sector : sector << 9U;
 }
 
 }  // namespace
@@ -242,36 +301,39 @@ DSTATUS disk_initialize(BYTE pdrv) {
   if (pdrv != 0) {
     return STA_NOINIT;
   }
-  if (!(disk_state & STA_NOINIT)) {
+  if ((disk_state & STA_NODISK) || !(disk_state & STA_NOINIT)) {
     return disk_state;
   }
 
   if (!configure_card_interface()) {
     return disk_state;
   }
-  card_type = detect_card_type();
+  uint32_t sectors = 0U;
+  const uint8_t type = detect_card_type(sectors);
   cs_deselect();
   SPI.endTransaction();
 
-  disk_state = card_type ? (disk_state & ~STA_NOINIT) : STA_NOINIT;
+  card_type = type;
+  sector_count = type != 0U ? sectors : 0U;
+  disk_state = type != 0U ? (disk_state & ~STA_NOINIT) : STA_NOINIT;
   return disk_state;
 }
 
 DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
-  if (pdrv != 0 || count == 0) {
+  if (pdrv != 0 || count == 0 || buff == nullptr) {
     return RES_PARERR;
   }
   if (disk_state & STA_NOINIT) {
     return RES_NOTRDY;
   }
-  if (!(card_type & CT_BLOCK)) {
-    sector *= 512; /* byte addressing on SDSC cards */
+  if (!in_range(sector, count)) {
+    return RES_PARERR;
   }
 
   SPI.beginTransaction(kFullSpiSettings);
   DRESULT result = RES_OK;
   for (UINT remaining = count; remaining > 0U; --remaining) {
-    if (send_command(CMD17, static_cast<uint32_t>(sector)) != 0U ||
+    if (send_command(CMD17, command_argument(sector)) != 0U ||
         !read_data_block(buff, 512)) {
       result = RES_ERROR;
       break;
@@ -285,20 +347,25 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
-  if (pdrv != 0 || count == 0) {
+  if (pdrv != 0 || count == 0 || buff == nullptr) {
     return RES_PARERR;
   }
   if (disk_state & STA_NOINIT) {
     return RES_NOTRDY;
   }
-  if (!(card_type & CT_BLOCK)) {
-    sector *= 512;
+  if (!in_range(sector, count)) {
+    return RES_PARERR;
   }
+#ifdef FATFS_SD_LAB_TRACE
+  if (!sd_lab_can_write(sector, count)) {
+    return RES_WRPRT;
+  }
+#endif
 
   SPI.beginTransaction(kFullSpiSettings);
   DRESULT result = RES_OK;
   for (UINT remaining = count; remaining > 0U; --remaining) {
-    if (send_command(CMD24, static_cast<uint32_t>(sector)) != 0U) {
+    if (send_command(CMD24, command_argument(sector)) != 0U) {
       result = RES_ERROR;
       break;
     }
@@ -350,23 +417,29 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
   if (disk_state & STA_NOINIT) {
     return RES_NOTRDY;
   }
-  if ((cmd == GET_SECTOR_SIZE || cmd == GET_BLOCK_SIZE) && buff == nullptr) {
+  if ((cmd == GET_SECTOR_SIZE || cmd == GET_BLOCK_SIZE ||
+       cmd == GET_SECTOR_COUNT) &&
+      buff == nullptr) {
     return RES_PARERR;
   }
 
   switch (cmd) {
     case CTRL_SYNC: {
       /* Returning RES_OK here is FatFs's evidence that everything it has
-       * handed to disk_write() is committed to the medium. In SPI mode a
-       * card holds MISO low until it has finished its internal program
-       * cycle, so waiting for it to release the line IS the flush --
-       * there is no separate cache-flush command to send. */
+       * handed to disk_write() is committed to the medium. A card holds MISO
+       * low until its internal program cycle ends, and send_command() waits
+       * for that release. A zero R2 then proves a card answered: an absent
+       * card reads as all ones and must not look synchronized. */
       SPI.beginTransaction(kFullSpiSettings);
-      bool ready = select_card();
+      const bool synced =
+          send_command(CMD13, 0U) == 0U && SPI.transfer(0xFF) == 0U;
       cs_deselect();
       SPI.endTransaction();
-      return ready ? RES_OK : RES_ERROR;
+      return synced ? RES_OK : RES_ERROR;
     }
+    case GET_SECTOR_COUNT:
+      *static_cast<LBA_t*>(buff) = sector_count;
+      return RES_OK;
     case GET_SECTOR_SIZE:
       // P10-FATFS-001: FatFs supplies a typed ioctl buffer for these two
       // fixed-width values; the command selects the pointed-to type.
@@ -381,18 +454,18 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
 }
 
 /* Documented in diskio_avr128da28.h. Deliberately not part of the
- * upstream/diskio.h contract -- FatFs has no notion of the card's power rail
+ * diskio.h contract -- FatFs has no notion of the card's power rail
  * being switchable, so cutting it safely is the caller's job. */
 void fatfs_sd_release(void) {
-  digitalWrite(FATFS_SD_CS_PIN, HIGH);
-  SPI.end(); /* clears SPIn.CTRLA and returns SCK + MOSI to INPUT */
   pinMode(FATFS_SD_CS_PIN, INPUT);
+  SPI.end(); /* clears SPIn.CTRLA and returns SCK + MOSI to INPUT */
+  fatfs_sd_invalidate(false);
+}
 
-  /* Force the next disk_initialize() to redo CMD0/ACMD41: the card that
-   * comes back after the rail is re-enabled is, as far as the SD protocol is
-   * concerned, a different card in the idle state. */
-  disk_state = STA_NOINIT;
+void fatfs_sd_invalidate(bool removed) {
+  disk_state = STA_NOINIT | (removed ? STA_NODISK : 0);
   card_type = 0;
+  sector_count = 0U;
 }
 
 }  // extern "C"

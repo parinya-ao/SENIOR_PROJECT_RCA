@@ -1,6 +1,8 @@
 #ifndef FOTA_RECEIVER_BOOTLOADER_FOTA_BOOT_H_
 #define FOTA_RECEIVER_BOOTLOADER_FOTA_BOOT_H_
 
+#include <stdint.h>
+
 #include "shared/fota/model.h"
 
 namespace fota {

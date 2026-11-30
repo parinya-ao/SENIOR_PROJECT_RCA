@@ -1,0 +1,98 @@
+# GENERATED; DO NOT EDIT. Canonical source: POC_protocol_FOTA/config/constraint.toml
+# Generator: POC_protocol_FOTA/tools/config/generate.py --export-rca
+# Source SHA256 (config.toml+constraint.toml): 2aec7870b0218b6e4eba8b8c28a1575db73676c2067813a2e0880e56c30dc874
+# Upstream commit: b5186d3f3ea8f31d99b9caa241e873bdb8ee523c
+# Hardware and hard-to-change engineering constraints (primitives only).
+# Derived quantities (boot bytes, app start/pages, fuses, capacities) are computed
+# by payload.constants.load_contract; never declare them here.
+
+[mcu]
+model = "AVR128DA28"
+signature_hex = "1e970a"
+
+[flash]
+bytes = 131072
+page_bytes = 512
+
+[eeprom]
+bytes = 512
+
+# Offsets into the fuse array read back from the device.
+[fuses]
+bodcfg_offset = 1
+codesize_offset = 7
+bootsize_offset = 8
+
+# The BOOTSIZE/CODESIZE fuse counts Flash pages, so the fuse value equals the page count.
+[roles.receiver]
+has_bootloader = true
+has_sd = true
+boot_pages = 48
+code_pages = 0
+
+# Board wiring is immutable hardware fact. node_address is the on-air radio header address.
+[roles.receiver.board]
+spi_route = "SPI1_SWAP_DEFAULT"
+node_address = 1
+radio_enable_active_level = 0
+
+[roles.receiver.board.pins]
+mosi = "PC0"
+miso = "PC1"
+sck = "PC2"
+cs = "PD0"
+rst = "PD1"
+irq = "PD3"
+dio1 = "PD2"
+enable = "PA7"
+sd_cs = "PC3"
+sd_enable = "PD6"
+sd_detect = "PA4"
+led1 = "PA6"
+led2 = "PA5"
+gps_enable = "PD5"
+
+# The Gateway has no FOTA bootloader and no SD card; its embedded firmware image is
+# placed at embedded_image_address and ends before embedded_image_end_exclusive.
+[roles.gateway]
+has_bootloader = false
+has_sd = false
+boot_pages = 0
+code_pages = 0
+embedded_image_address = 0xC800
+embedded_image_end_exclusive = 0x1FC00
+
+[roles.gateway.board]
+spi_route = "SPI1_SWAP_DEFAULT"
+node_address = 0
+
+[roles.gateway.board.pins]
+mosi = "PC0"
+miso = "PC1"
+sck = "PC2"
+cs = "PC3"
+rst = "PD0"
+irq = "PD2"
+dio1 = "PD3"
+
+[sd]
+sector_bytes = 512
+raw_partition_type = 0xDA
+
+[radio]
+frequency_hz = 915000000
+spreading_factor = 7
+bandwidth_hz = 125000
+coding_rate = "4/5"
+preamble_symbols = 8
+sync_word = 0x12
+crc_enabled = true
+implicit_header = false
+invert_iq = false
+tx_power_dbm = 2
+# Over-current protection written to the SX127x OCP register.
+current_limit_ma = 200
+[peripherals.power]
+lora = true
+sd = true
+gnss = false

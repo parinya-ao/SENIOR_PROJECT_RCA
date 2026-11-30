@@ -4,7 +4,9 @@
 #include <assert.h>
 #include <limits.h>
 
-namespace iw::crc {
+#include "crc16.h"
+
+namespace crc {
 
 namespace {
 
@@ -37,4 +39,4 @@ uint32_t crc32_update(const uint8_t* data, size_t len, uint32_t crc) {
 
 uint32_t crc32_finalize(uint32_t crc) { return crc ^ CRC32_XOR_OUT; }
 
-}  // namespace iw::crc
+}  // namespace crc

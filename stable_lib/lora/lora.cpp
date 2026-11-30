@@ -2,10 +2,8 @@
 
 #include <string.h>
 
-#include "ssot_radio_header.h"
-#if defined(LORA_APP_FOTA)
 #include "protocol_constants.h"
-#endif
+#include "ssot_radio_header.h"
 
 // RadioLib requires plain ISR callbacks; one physical radio is active per MCU.
 LoRa* LoRa::_active = nullptr;
@@ -18,8 +16,7 @@ int16_t LoRa::receive_start() {
   return _module.startReceive();
 }
 
-int16_t LoRa::init(Address address, float frequency, int8_t power,
-                   uint8_t long_range) {
+int16_t LoRa::init(Address address) {
   _initialized = false;
   _radio_version = 0;
   _transmitting = false;
@@ -27,47 +24,22 @@ int16_t LoRa::init(Address address, float frequency, int8_t power,
   _received = false;
   _active = this;
   _module.reset();
-#if defined(LORA_APP_FOTA)
-  (void)frequency;
-  (void)power;
-  (void)long_range;
   using namespace fota::config;
   int16_t error =
       _module.begin(static_cast<float>(kRadioFrequencyHz) / 1000000.0f,
                     static_cast<float>(kRadioBandwidthHz) / 1000.0f,
                     kRadioSpreadingFactor, kRadioCodingRate, kRadioSyncWord,
                     kRadioTxPowerDbm, kRadioPreambleSymbols, 0);
-#else
-  int16_t error = _module.begin(frequency, 125.0f, long_range ? 12 : 7,
-                                long_range ? 8 : 5, 0x12, power, 8, 0);
-#endif
   if (error != RADIOLIB_ERR_NONE) return error;
-  error = _module.setCurrentLimit(200);
+  error = _module.setCurrentLimit(static_cast<uint8_t>(kRadioCurrentLimitMa));
   if (error != RADIOLIB_ERR_NONE) return error;
-  error = _module.setCRC(
-#if defined(LORA_APP_FOTA)
-      kRadioCrcEnabled
-#else
-      true
-#endif
-  );
+  error = _module.setCRC(kRadioCrcEnabled);
   if (error != RADIOLIB_ERR_NONE) return error;
-  error = _module.invertIQ(
-#if defined(LORA_APP_FOTA)
-      kRadioInvertIq
-#else
-      false
-#endif
-  );
+  error = _module.invertIQ(kRadioInvertIq);
   if (error != RADIOLIB_ERR_NONE) return error;
-#if defined(LORA_APP_FOTA)
   error = kRadioImplicitHeader
-              ? _module.implicitHeader(fota::config::kDataSize +
-                                       ssot::kRadioHeaderSize)
+              ? _module.implicitHeader(kDataSize + ssot::kRadioHeaderSize)
               : _module.explicitHeader();
-#else
-  error = _module.explicitHeader();
-#endif
   if (error != RADIOLIB_ERR_NONE) return error;
   const int16_t version = _module.getChipVersion();
   if (version < RADIOLIB_ERR_NONE) return version;

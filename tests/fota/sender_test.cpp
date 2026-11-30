@@ -9,14 +9,43 @@ namespace {
 using namespace fota;
 using fota_test::Tokens;
 
-constexpr const char* kStates[] = {"idle", "starting", "sending", "wait_ack", "request_install", "wait_result", "error"};
-constexpr const char* kKinds[] = {
-    "init", "start_update", "session_saved", "install_saved", "install_save_failed", "install_tx_done",
-    "install_tx_failed", "poll_due", "result_saved", "result_save_failed", "start_ack", "start_nack",
-    "start_timeout", "fragment_sent", "fragment_failed", "page_sent", "page_ack", "page_nack", "ack_timeout",
-    "status_success", "status_error", "result_timeout", "retry_exhausted", "retry", "abort"};
-constexpr const char* kReasons[] = {"-", "invalid_file", "storage", "remote_error", "start_rejected",
-                                    "start_timeout", "page_failed", "outcomeUnknown", "install_error"};
+constexpr const char* kStates[] = {"idle",     "starting",        "sending",
+                                   "wait_ack", "request_install", "wait_result",
+                                   "error"};
+constexpr const char* kKinds[] = {"init",
+                                  "start_update",
+                                  "session_saved",
+                                  "install_saved",
+                                  "install_save_failed",
+                                  "install_tx_done",
+                                  "install_tx_failed",
+                                  "poll_due",
+                                  "result_saved",
+                                  "result_save_failed",
+                                  "start_ack",
+                                  "start_nack",
+                                  "start_timeout",
+                                  "fragment_sent",
+                                  "fragment_failed",
+                                  "page_sent",
+                                  "page_ack",
+                                  "page_nack",
+                                  "ack_timeout",
+                                  "status_success",
+                                  "status_error",
+                                  "result_timeout",
+                                  "retry_exhausted",
+                                  "retry",
+                                  "abort"};
+constexpr const char* kReasons[] = {"-",
+                                    "invalid_file",
+                                    "storage",
+                                    "remote_error",
+                                    "start_rejected",
+                                    "start_timeout",
+                                    "page_failed",
+                                    "outcomeUnknown",
+                                    "install_error"};
 
 struct Row {
   SenderEvent event;
@@ -52,7 +81,8 @@ void ParseContext(char* text, SenderContext& e) {
   e.start_left = in.Unsigned();
   e.page_left = in.Unsigned();
   e.ticket = in.Unsigned();
-  e.exhausted = static_cast<SenderReason>(fota_test::IndexOf(kReasons, in.Word()));
+  e.exhausted =
+      static_cast<SenderReason>(fota_test::IndexOf(kReasons, in.Word()));
   e.reason = static_cast<SenderReason>(fota_test::IndexOf(kReasons, in.Word()));
   e.confirmed = in.Flag();
   e.needs_reconciliation = in.Flag();
@@ -77,12 +107,15 @@ bool ParseRow(char* line, Row& row) {
 }
 
 bool SameContext(const SenderContext& a, const SenderContext& b) {
-  return a.state == b.state && a.has_session == b.has_session && a.session == b.session && a.size == b.size &&
-         a.page == b.page && a.pages_done == b.pages_done && a.pending == b.pending &&
-         a.start_left == b.start_left && a.page_left == b.page_left && a.ticket == b.ticket &&
-         a.exhausted == b.exhausted && a.reason == b.reason && a.confirmed == b.confirmed &&
-         a.needs_reconciliation == b.needs_reconciliation && a.operation == b.operation &&
-         a.request_present == b.request_present && a.deadline == b.deadline &&
+  return a.state == b.state && a.has_session == b.has_session &&
+         a.session == b.session && a.size == b.size && a.page == b.page &&
+         a.pages_done == b.pages_done && a.pending == b.pending &&
+         a.start_left == b.start_left && a.page_left == b.page_left &&
+         a.ticket == b.ticket && a.exhausted == b.exhausted &&
+         a.reason == b.reason && a.confirmed == b.confirmed &&
+         a.needs_reconciliation == b.needs_reconciliation &&
+         a.operation == b.operation && a.request_present == b.request_present &&
+         a.deadline == b.deadline &&
          a.final_ack_exhausted == b.final_ack_exhausted && a.window == b.window;
 }
 
@@ -117,7 +150,8 @@ void ReplayReferenceTrace() {
     }
     ActionList actions{};
     assert(StepSender(context, row.event, actions) == FotaStatus::kOk);
-    if (!SameContext(context, row.expected) || !fota_test::SameActions(actions, row.actions)) {
+    if (!SameContext(context, row.expected) ||
+        !fota_test::SameActions(actions, row.actions)) {
       fprintf(stderr, "divergence at trace line %lu\n", number);
       assert(false);
     }

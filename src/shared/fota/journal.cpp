@@ -2,14 +2,23 @@
 
 #include <string.h>
 
+#include "avr128da28_device.h"
 #include "avr128da28_eeprom.h"
 #include "byte_codec.h"
 #include "crc16.h"
 
+using avr128da28::ReadEeprom;
+using avr128da28::WriteEepromVerified;
+using core::LoadLittleEndian16;
+using core::LoadLittleEndian32;
+using core::StoreLittleEndian16;
+using core::StoreLittleEndian32;
+using crc::Crc16CcittFalse;
+
 namespace fota {
 namespace {
 
-using iw::avr128da28::PlatformResult;
+using avr128da28::PlatformResult;
 
 constexpr uint16_t kSlotOffsets[2] = {0U, kJournalSlotBytes};
 
@@ -34,26 +43,24 @@ FotaStatus Journal::ReadSlot(uint16_t base, JournalEntry& entry,
   uint8_t head[kJournalHeaderBytes];
   uint8_t tail[kJournalTrailerBytes];
   present = false;
-  if (!Done(iw::avr128da28::ReadEeprom(trailer, tail, kJournalTrailerBytes))) {
+  if (!Done(ReadEeprom(trailer, tail, kJournalTrailerBytes))) {
     return FotaStatus::kStorageFailure;
   }
   if (tail[2] == kJournalErased) {
     return FotaStatus::kOk;
   }
   if ((tail[2] != kJournalCommitted) ||
-      !Done(iw::avr128da28::ReadEeprom(base, head, kJournalHeaderBytes)) ||
-      !Done(iw::avr128da28::ReadEeprom(
-          static_cast<uint16_t>(base + kJournalHeaderBytes), entry.payload,
-          payload_size_))) {
+      !Done(ReadEeprom(base, head, kJournalHeaderBytes)) ||
+      !Done(ReadEeprom(static_cast<uint16_t>(base + kJournalHeaderBytes),
+                       entry.payload, payload_size_))) {
     return FotaStatus::kStorageFailure;
   }
   if (head[0] != version_) return FotaStatus::kStorageFailure;
-  const uint16_t seed = iw::crc::Crc16CcittFalse(head, kJournalHeaderBytes,
-                                                 config::kCrc16Initial);
-  const uint16_t crc =
-      iw::crc::Crc16CcittFalse(entry.payload, payload_size_, seed);
-  const uint32_t generation = iw::core::LoadLittleEndian32(&head[1]);
-  if ((generation == 0U) || (crc != iw::core::LoadLittleEndian16(tail))) {
+  const uint16_t seed =
+      Crc16CcittFalse(head, kJournalHeaderBytes, config::kCrc16Initial);
+  const uint16_t crc = Crc16CcittFalse(entry.payload, payload_size_, seed);
+  const uint32_t generation = LoadLittleEndian32(&head[1]);
+  if ((generation == 0U) || (crc != LoadLittleEndian16(tail))) {
     return FotaStatus::kStorageFailure;
   }
   entry.generation = generation;
@@ -99,30 +106,28 @@ FotaStatus Journal::WriteRecord(uint16_t base, uint32_t generation,
   uint8_t head[kJournalHeaderBytes];
   uint8_t tail[kJournalTrailerBytes];
   head[0] = version_;
-  iw::core::StoreLittleEndian32(&head[1], generation);
-  const uint16_t seed = iw::crc::Crc16CcittFalse(head, kJournalHeaderBytes,
-                                                 config::kCrc16Initial);
-  iw::core::StoreLittleEndian16(
-      tail, iw::crc::Crc16CcittFalse(payload, payload_size_, seed));
+  StoreLittleEndian32(&head[1], generation);
+  const uint16_t seed =
+      Crc16CcittFalse(head, kJournalHeaderBytes, config::kCrc16Initial);
+  StoreLittleEndian16(tail, Crc16CcittFalse(payload, payload_size_, seed));
   const uint16_t trailer =
       static_cast<uint16_t>(base + kJournalHeaderBytes + payload_size_);
   tail[2] = kJournalErased;
-  const bool invalidated = Done(iw::avr128da28::WriteEepromVerified(
-      static_cast<uint16_t>(trailer + 2U), &tail[2], 1U));
+  const bool invalidated = Done(
+      WriteEepromVerified(static_cast<uint16_t>(trailer + 2U), &tail[2], 1U));
   const bool body =
       invalidated &&
-      Done(iw::avr128da28::WriteEepromVerified(base, head,
-                                               kJournalHeaderBytes)) &&
-      Done(iw::avr128da28::WriteEepromVerified(
-          static_cast<uint16_t>(base + kJournalHeaderBytes), payload,
-          payload_size_)) &&
-      Done(iw::avr128da28::WriteEepromVerified(trailer, tail, 2U));
+      Done(WriteEepromVerified(base, head, kJournalHeaderBytes)) &&
+      Done(
+          WriteEepromVerified(static_cast<uint16_t>(base + kJournalHeaderBytes),
+                              payload, payload_size_)) &&
+      Done(WriteEepromVerified(trailer, tail, 2U));
   if (!body) {
     return FotaStatus::kStorageFailure;
   }
   const uint8_t committed = kJournalCommitted;
-  return Done(iw::avr128da28::WriteEepromVerified(
-             static_cast<uint16_t>(trailer + 2U), &committed, 1U))
+  return Done(WriteEepromVerified(static_cast<uint16_t>(trailer + 2U),
+                                  &committed, 1U))
              ? FotaStatus::kOk
              : FotaStatus::kStorageFailure;
 }
@@ -164,8 +169,7 @@ bool Journal::IsErased() const {
   uint8_t bytes[32];
   for (uint16_t offset = 0U; offset < kJournalEepromBytes;
        offset += sizeof bytes) {
-    if (!Done(iw::avr128da28::ReadEeprom(offset, bytes, sizeof bytes)))
-      return false;
+    if (!Done(ReadEeprom(offset, bytes, sizeof bytes))) return false;
     for (const uint8_t byte : bytes) {
       if (byte != kJournalErased) return false;
     }

@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 /// @brief Initializes the RTC peripheral used as the sleep time base.
 void InitializeRtc() noexcept;
@@ -30,6 +30,6 @@ uint32_t ReadRtcTicks() noexcept;
 /// @post Subsequent reads begin from zero.
 void ResetRtcTicks() noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_SLEEP_H_

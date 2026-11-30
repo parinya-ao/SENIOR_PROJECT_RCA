@@ -1,62 +1,40 @@
+# Versions are the ones this repository was measured with; change them deliberately.
 [tools]
-clang = "latest"
-d2 = "latest"
-python = "3.14"
-uv = "latest"
+python = "3.14.10"
+uv = "0.13.10"
+clang = "23.1.6"
+d2 = "0.9.0"
+"conda:clang-tools" = "23.1.6"
+"conda:include-what-you-use" = "0.27"
+"npm:jscpd" = "5.4.3"
+"github:doxygen/doxygen" = "Release_1_18_0"
+"github:tlaplus/tlaplus" = "1.7.4"
+java = "27.0.1.1+4"
 
-[tasks.hello]
-run = "echo hello"
-[tasks.debug_protocol_ACK_NACK]
-description = "Production LoRa DATA/ACK/NACK bench debugger"
-run = "uv run --locked python -m tools.debug_protocol_ack_nack"
+[tasks.generate]
+description = "Write generated/ from the exported contract (add --check to verify only)"
+run = "uv run --locked --no-sync python -m tools generate"
 
-[tasks.lora_chat]
-description = "Interactive Gateway ↔ Tracker LoRa debug console"
-run = "uv run --no-sync python -m tools.lora_chat"
+[tasks.build]
+description = "Build the Sender, Receiver and bootloader and publish the verified artifact set"
+run = "uv run --locked --no-sync python -m tools build"
 
-[tasks.rf_stress]
-description = "Build a safe dry-run bundle for the isolated LoRa stress suite"
-run = "uv run --locked python -m tools.rf_stress"
+[tasks.lint]
+description = "Read-only Python and C++ style, format and type checks"
+run = "uv run --locked --no-sync python -m tools lint"
 
-[tasks."monitor_reciver"]
-run = """uv run --locked third_party/upditerm/upditerm.py "$(uv run --locked python -c 'from tools.device_detection.hardware_registry import hardware_ports; print(hardware_ports()["receiver"])')" 38400"""
+[tasks.test]
+description = "Host C++ tests under ASan/UBSan plus pytest"
+run = "uv run --locked --no-sync python -m tools test"
 
-[tasks."monitor_sender"]
-run = """uv run --locked third_party/upditerm/upditerm.py "$(uv run --locked python -c 'from tools.device_detection.hardware_registry import hardware_ports; print(hardware_ports()["gateway"])')" 38400"""
+[tasks.check]
+description = "The complete offline gate; never touches hardware"
+run = "uv run --locked --no-sync python -m tools check"
 
-[tasks."lint:python"]
-description = "Strict Python lint, formatting, and type checks (read-only)"
-depends = ["lint:python:ruff", "lint:python:format", "lint:python:types"]
+[tasks.debug]
+description = "Read-only serial monitor: mise run debug sender|receiver"
+run = "uv run --locked --no-sync python -m tools debug"
 
-[tasks."lint:python:ruff"]
-run = "uv run --locked --no-sync ruff check tools tests"
-
-[tasks."lint:python:format"]
-run = "uv run --locked --no-sync ruff format --check tools tests"
-
-[tasks."lint:python:types"]
-run = "uv run --locked --no-sync mypy"
-
-[tasks."test:fota"]
-description = "FOTA host tests with strict warnings and sanitizers"
-run = "python3 tools/config/fota_config.py --check && bash scripts/quality/fota_tests.sh"
-
-[tasks."build:fota"]
-description = "Build and verify Tracker, Golden, Gateway and BOOT artifacts"
-run = "scripts/quality/fota_build.sh"
-
-[tasks."test:fota:negative"]
-description = "Exercise FOTA authentication, replay, storage and recovery failures"
-run = "bash scripts/quality/fota_tests.sh --negative && uv run --locked --no-sync pytest -q tests/test_fota_*.py"
-
-[tasks."check:ssot"]
-description = "Check generated FOTA and legacy contracts and Markdown consumers"
-run = "python3 tools/config/fota_config.py --check && python3 tools/config/generate_lora_config.py --check && python3 -m tools.config.fota_ssot"
-
-[tasks."test:fota:hil"]
-description = "Plan the enrolled FOTA bench campaign without accessing hardware by default"
-run = "uv run --locked --no-sync python -m tools.fota_hil"
-
-[tasks."test:fota:all"]
-description = "Build all ten campaigns and record offline acceptance plus HIL dry run"
-run = "uv run --locked --no-sync python -m tools.fota_validation"
+[tasks.hil]
+description = "Hardware-in-the-loop bench: doctor, plan, monitor, list, provision"
+run = "uv run --locked --no-sync python -m tools hil"

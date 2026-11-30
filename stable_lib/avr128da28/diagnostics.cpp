@@ -10,7 +10,7 @@
 #endif
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 bool CheckTwiRouting() noexcept {
 #if defined(__AVR__) && defined(TWI0) && !defined(NVM_HIL)
@@ -79,4 +79,4 @@ bool CheckResetCrcConfiguration() noexcept {
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

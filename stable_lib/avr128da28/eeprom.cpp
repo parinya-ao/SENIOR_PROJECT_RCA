@@ -6,7 +6,7 @@
 #include <avr/xmega.h>
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 #if defined(__AVR__)
 static_assert(MAPPED_EEPROM_SIZE == DeviceLayout::kEepromBytes,
@@ -87,4 +87,4 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

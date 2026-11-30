@@ -5,7 +5,7 @@
 #include <avr/io.h>
 #endif
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 bool IsHmacKeyProvisioned(const uint8_t key[kHmacKeyBytes]) noexcept {
   if (key == nullptr) {
@@ -71,4 +71,4 @@ ProvisioningResult ReadTemperatureCalibration(uint16_t* slope,
 #endif
 }
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28

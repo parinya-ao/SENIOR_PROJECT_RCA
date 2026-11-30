@@ -6,6 +6,9 @@
 #include <string.h>
 
 #include "lora.h"
+#include "protocol_constants.h"
+
+using namespace fota::config;
 
 namespace fake_radio {
 State state;
@@ -33,18 +36,16 @@ static void reset_radio() {
 int main() {
   reset_radio();
   LoRa radio(PIN_PC3, PIN_PD2, PIN_PD0, PIN_PD3);
-#if defined(FOTA_TEST_CANONICAL_PHY)
-  CHECK(radio.init(0, 868.0f, 20, 1) == 0);
-#else
-  CHECK(radio.init(0, 915.0f, 2, 0) == 0);
-#endif
+  CHECK(radio.init(0) == 0);
   CHECK(radio.version() == 0x12);
-  CHECK(fake_radio::state.frequency_mhz == 915.0f);
-  CHECK(fake_radio::state.tx_power_dbm == 2);
-  CHECK(fake_radio::state.spreading_factor == 7);
-  CHECK(fake_radio::state.bandwidth_khz == 125.0f);
-  CHECK(fake_radio::state.coding_rate == 5);
-  CHECK(fake_radio::state.crc_enabled);
+  CHECK(fake_radio::state.frequency_mhz ==
+        static_cast<float>(kRadioFrequencyHz) / 1000000.0f);
+  CHECK(fake_radio::state.tx_power_dbm == kRadioTxPowerDbm);
+  CHECK(fake_radio::state.spreading_factor == kRadioSpreadingFactor);
+  CHECK(fake_radio::state.bandwidth_khz ==
+        static_cast<float>(kRadioBandwidthHz) / 1000.0f);
+  CHECK(fake_radio::state.coding_rate == kRadioCodingRate);
+  CHECK(fake_radio::state.crc_enabled == kRadioCrcEnabled);
   CHECK(fake_radio::state.receive_starts == 1);
   CHECK(!radio.available());
   CHECK(radio.my_address() == 0);
@@ -57,10 +58,11 @@ int main() {
   CHECK(fake_radio::state.frequency_mhz == 868.0f);
   CHECK(radio.sleep() == RADIOLIB_ERR_NONE);
   CHECK(fake_radio::state.sleep_calls == 1);
-  CHECK(radio.init(0, 915.0f, 2, 0) == 0);
+  CHECK(radio.init(0) == 0);
   CHECK(fake_radio::state.begin_calls == 2);
-  CHECK(fake_radio::state.frequency_mhz == 915.0f);
-  CHECK(fake_radio::state.tx_power_dbm == 2);
+  CHECK(fake_radio::state.frequency_mhz ==
+        static_cast<float>(kRadioFrequencyHz) / 1000000.0f);
+  CHECK(fake_radio::state.tx_power_dbm == kRadioTxPowerDbm);
 
   const uint8_t data[] = {8, 1, 'h', 'e', 'l', 'l', 'o'};
   radio.send(1, data, sizeof(data));
@@ -81,7 +83,7 @@ int main() {
 
   reset_radio();
   LoRa receiver(PIN_PD0, PIN_PD3, PIN_PD1, PIN_PD2);
-  CHECK(receiver.init(1, 915.0f, 2, 0) == 0);
+  CHECK(receiver.init(1) == 0);
   uint8_t packet[255] = {1, 0, 0, 0};
   for (size_t i = 4; i < sizeof(packet); ++i) packet[i] = (uint8_t)i;
   memcpy(fake_radio::state.rx_data, packet, sizeof(packet));
@@ -110,7 +112,7 @@ int main() {
   reset_radio();
   LoRa unreadable(PIN_PC3, PIN_PD2, PIN_PD0, PIN_PD3);
   fake_radio::state.chip_version = -9;
-  CHECK(unreadable.init(0, 915.0f, 2, 0) == -9);
+  CHECK(unreadable.init(0) == -9);
   CHECK(fake_radio::state.receive_starts == 0);
 
   puts(

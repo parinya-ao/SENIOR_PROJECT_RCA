@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 inline constexpr uint8_t kHmacKeyBytes = 32U;
 inline constexpr uint8_t kDeviceUidBytes = 16U;
@@ -46,6 +46,6 @@ enum class ProvisioningResult : uint8_t {
 [[nodiscard]] ProvisioningResult ReadTemperatureCalibration(
     uint16_t* slope, uint16_t* offset) noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_PROVISIONING_H_

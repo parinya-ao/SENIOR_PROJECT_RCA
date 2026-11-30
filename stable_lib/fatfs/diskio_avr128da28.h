@@ -2,10 +2,12 @@
 
 // AVR128DA28 SPI disk adapter for FatFs. The default wiring is Tracker SD
 // on PC3 (CS) and PC0-PC2 (SPI1). Callers own exclusive use of the shared bus.
-#include "upstream/ff.h"
+#include <stdbool.h>
+
+#include "ff.h"
 
 // diskio.h uses typedefs from ff.h.
-#include "upstream/diskio.h"
+#include "diskio.h"
 
 #ifndef FATFS_SD_CS_PIN
 #define FATFS_SD_CS_PIN PIN_PC3
@@ -55,6 +57,14 @@ extern "C" {
  */
 void fatfs_sd_release(void);
 
+/** Invalidate all open objects when removal is confirmed. No SPI traffic. */
+void fatfs_sd_invalidate(bool removed);
+
 #ifdef __cplusplus
 }
+
+#ifdef FATFS_SD_LAB_TRACE
+void sd_lab_command(uint8_t command, uint8_t response);
+bool sd_lab_can_write(LBA_t start, UINT count);
+#endif
 #endif

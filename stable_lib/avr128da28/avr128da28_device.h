@@ -27,7 +27,7 @@ using USART_t = USART_struct;  ///< USART peripheral handle type.
 
 #include "avr128da28_memory_layout.h"
 
-namespace iw::avr128da28 {
+namespace avr128da28 {
 
 /// Result codes returned by AVR platform operations.
 enum class PlatformResult : uint8_t {
@@ -157,6 +157,6 @@ enum class TwiHold : uint8_t { k50Ns = 0, k300Ns };
 /// @return kOk on success, otherwise the platform error.
 [[nodiscard]] PlatformResult EnterUsartActive(USART_t* usart) noexcept;
 
-}  // namespace iw::avr128da28
+}  // namespace avr128da28
 
 #endif  // IW_AVR128DA28_DEVICE_H_

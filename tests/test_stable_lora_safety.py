@@ -31,13 +31,13 @@ int main(int argc, char** argv) {
     if (!strcmp(mode, "init-config")) {
         fake_radio::state.config_status = RADIOLIB_ERR_UNKNOWN;
         fake_radio::state.start_receive_status = RADIOLIB_ERR_UNKNOWN;
-        if (radio.init(0, 915.0f, 2, 0) == 0) {
+        if (radio.init(0) == 0) {
             fprintf(stderr, "init returned success after RadioLib setup errors\n");
             return 1;
         }
         return 0;
     }
-    if (radio.init(0, 915.0f, 2, 0) != 0) return 2;
+    if (radio.init(0) != 0) return 2;
     if (!strcmp(mode, "send-done")) {
         uint8_t data = 1;
         if (radio.send(1, &data, 1) != 0) return 4;
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
         fake_radio::state.start_transmit_status = 0;
         if (radio.send(1, &payload, 1) != 0) return 5;
         // Reinitialize a timed-out TX; a late ISR must not poison the next TX.
-        if (radio.init(0, 915.0f, 2, 0) != 0) return 6;
+        if (radio.init(0) != 0) return 6;
         if (radio.send(1, &payload, 1) != 0) return 7;
         fake_radio::state.sent_action();
         if (radio.send_done() != 1) return 8;
@@ -128,9 +128,9 @@ int main(int argc, char** argv) {
         fake_radio::state.start_receive_status = -6;
         fake_radio::state.received_action();
         if (radio.recv(&source, &destination, output, sizeof output, &length) != -6) return 11;
-        if (radio.init(0, 915.0f, 2, 0) != -6) return 10;
+        if (radio.init(0) != -6) return 10;
         fake_radio::state.start_receive_status = 0;
-        return radio.init(0, 915.0f, 2, 0);
+        return radio.init(0);
     }
     return 3;
 }
@@ -158,7 +158,7 @@ class StableLoraSafetyTests(unittest.TestCase):
             compiler,
             "--driver-mode=g++",
             "-nostdlib++",
-            "-std=c++11",
+            "-std=c++17",
             "-fno-exceptions",
             "-fno-rtti",
             "-Wall",
@@ -169,7 +169,9 @@ class StableLoraSafetyTests(unittest.TestCase):
             "-fno-omit-frame-pointer",
             "-fno-sanitize-link-c++-runtime",
             "-D_Bool=bool",
+            "-DLORA_ROLE_SENDER=1",
             "-I" + str(ROOT / "tests/radio_stub"),
+            "-I" + str(ROOT / "generated"),
             "-I" + str(ROOT / "stable_lib/lora"),
             str(cls.source),
             str(ROOT / "stable_lib/lora/lora.cpp"),
@@ -185,6 +187,22 @@ class StableLoraSafetyTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls.directory.cleanup()
+
+    def test_wrapper_contract_matches_canonical_profile(self) -> None:
+        """Addressed framing, TX completion and the generated PHY reach the radio driver."""
+        binary = Path(self.directory.name) / "wrapper"
+        compile_command = [
+            shutil.which("clang") or "clang", "--driver-mode=g++", "-nostdlib++", "-std=c++17",
+            "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror", "-D_Bool=bool",
+            "-fsanitize=address,undefined", "-fno-sanitize-link-c++-runtime", "-DLORA_ROLE_SENDER=1",
+            "-I" + str(ROOT / "tests/radio_stub"), "-I" + str(ROOT / "generated"),
+            "-I" + str(ROOT / "stable_lib/lora"), str(ROOT / "tests/lora_wrapper_test.cpp"),
+            str(ROOT / "stable_lib/lora/lora.cpp"), "-o", str(binary),
+        ]  # fmt: skip
+        built = subprocess.run(compile_command, capture_output=True, text=True, check=False)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
     def test_payload_and_frame_boundaries(self) -> None:
         self.run_probe("bounds")

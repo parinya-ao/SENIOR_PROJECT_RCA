@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fota_memory_layout.h"
 #include "protocol_constants.h"
 
 namespace fota {
@@ -104,7 +105,7 @@ struct ActionList {
 
 inline constexpr uint32_t kMaxRetryLimit = 255U;
 inline constexpr uint32_t kNoTicket = 0xFFFFFFFFU;
-inline constexpr uint16_t kNoPage = 0xFFFFU;
+using config::kNoPage;
 inline constexpr uint8_t kErasedByte = 0xFFU;
 inline constexpr uint8_t kMaxPacketBytes = config::kDataSize;
 inline constexpr uint8_t kFullMask =

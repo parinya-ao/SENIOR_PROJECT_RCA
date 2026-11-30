@@ -3,10 +3,13 @@
 #include <string.h>
 
 #include "e2e_eeprom.h"
+#include "receiver/app/fota_runner.h"
 #include "receiver/bootloader/fota_boot_runner.h"
-#include "receiver/fota_runner.h"
 #include "reference_vectors.h"
 #include "sender/fota_runner.h"
+
+using crc::crc32_finalize;
+using crc::crc32_update;
 
 namespace {
 using namespace fota;
@@ -27,13 +30,31 @@ struct Inbox {
   uint8_t count;
 };
 
+// One radio fault per direction, chosen by 1-based packet index (0 = none).
+struct Fault {
+  uint32_t drop_receiver = 0U;
+  uint32_t drop_sender = 0U;
+  uint32_t duplicate_receiver = 0U;
+  uint32_t duplicate_sender = 0U;
+  uint32_t delay_receiver = 0U;
+  uint32_t delay_sender = 0U;
+  uint32_t blackout_sender_after = 0U;  // drop every Sender packet past N
+};
+
+constexpr uint32_t kDelayMs = 700U;
+
+Fault Only(uint32_t Fault::* field, uint32_t index) {
+  Fault fault{};
+  fault.*field = index;
+  return fault;
+}
+
 struct World {
+  Fault fault{};
   uint32_t now = 100000U;
   Inbox to_sender{};
   Inbox to_receiver{};
-  uint32_t drop_receiver_packet = 0U;
   uint32_t receiver_packets = 0U;
-  uint32_t drop_sender_packet = 0U;
   uint32_t sender_packets = 0U;
   uint32_t delivered_to_sender = 0U;
   uint32_t delivered_to_receiver = 0U;
@@ -73,6 +94,8 @@ uint32_t gImageBytes = kSyntheticBytes;
 uint8_t gFactoryBin[config::kStorageSlotBytes];
 uint32_t gFactoryBytes = 0U;
 uint8_t gExpectedHeader[config::kHeaderSize];
+uint32_t gSenderVersion = 2U;
+uint32_t gFactoryVersion = 1U;
 uint8_t gFlash[kFlashBytes];
 uint8_t gSd[256U * 1024U];
 
@@ -98,19 +121,19 @@ HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session,
                        uint32_t version,
                        const uint8_t* key = fota_test::kDeviceKey) {
   uint8_t chunk[config::kChunkSizeBytes];
-  uint32_t crc = iw::crc::CRC32_INITIAL;
+  uint32_t crc = crc::CRC32_INITIAL;
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
     const uint32_t length = ((size - offset) < config::kChunkSizeBytes)
                                 ? (size - offset)
                                 : config::kChunkSizeBytes;
     memcpy(chunk, image + offset, static_cast<size_t>(length));
-    crc = iw::crc::crc32_update(chunk, length, crc);
+    crc = crc32_update(chunk, length, crc);
   }
   HeaderPacket header{};
   header.session_id = session;
   header.firmware_size = size;
   header.firmware_version = version;
-  header.image_crc32 = iw::crc::crc32_finalize(crc);
+  header.image_crc32 = crc32_finalize(crc);
   FirmwareHmac hmac;
   assert(hmac.Start(key, version, size, header.image_crc32) == FotaStatus::kOk);
   for (uint32_t offset = 0U; offset < size; offset += config::kChunkSizeBytes) {
@@ -141,8 +164,17 @@ class SenderHw {
       }
     }
     ++world_.sender_packets;
-    if (world_.sender_packets != world_.drop_sender_packet) {
-      Deliver(world_.to_receiver, packet, length, world_.now + Airtime(length));
+    const Fault& f = world_.fault;
+    const bool blackout = (f.blackout_sender_after != 0U) &&
+                          (world_.sender_packets > f.blackout_sender_after);
+    if ((world_.sender_packets != f.drop_sender) && !blackout) {
+      const uint32_t at =
+          world_.now + Airtime(length) +
+          (world_.sender_packets == f.delay_sender ? kDelayMs : 0U);
+      Deliver(world_.to_receiver, packet, length, at);
+      if (world_.sender_packets == f.duplicate_sender) {
+        Deliver(world_.to_receiver, packet, length, at);
+      }
       ++world_.delivered_to_receiver;
     }
     done_ = true;
@@ -158,7 +190,7 @@ class SenderHw {
     return Take(world_.to_sender, packet, capacity, length, world_.now);
   }
   uint32_t ImageSize() const { return gImageBytes; }
-  uint32_t FirmwareVersion() const { return 2U; }
+  uint32_t FirmwareVersion() const { return gSenderVersion; }
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
     if (offset + length > gImageBytes) {
       return false;
@@ -186,8 +218,15 @@ class ReceiverHw {
   uint32_t NowMs() const { return world_.now; }
   bool RadioSend(const uint8_t* packet, uint8_t length) {
     ++world_.receiver_packets;
-    if (world_.receiver_packets != world_.drop_receiver_packet) {
-      Deliver(world_.to_sender, packet, length, world_.now + Airtime(length));
+    const Fault& f = world_.fault;
+    if (world_.receiver_packets != f.drop_receiver) {
+      const uint32_t at =
+          world_.now + Airtime(length) +
+          (world_.receiver_packets == f.delay_receiver ? kDelayMs : 0U);
+      Deliver(world_.to_sender, packet, length, at);
+      if (world_.receiver_packets == f.duplicate_receiver) {
+        Deliver(world_.to_sender, packet, length, at);
+      }
       ++world_.delivered_to_sender;
     }
     done_ = true;
@@ -252,6 +291,14 @@ class BootHw {
   }
   void HoldForUpdi() { held = true; }
   void Log(const char*, uint32_t, uint32_t) {}
+  void Notice(const char* message) {
+    // The handoff notice must precede the jump, which never returns.
+    assert(notice_count < 4U);
+    assert(!jumped || strcmp(message, "Handoff to APPCODE") != 0);
+    notices[notice_count++] = message;
+  }
+  const char* notices[4] = {};
+  unsigned notice_count = 0U;
   bool jumped = false;
   bool storage_available = true;
   unsigned storage_opens = 0U;
@@ -274,7 +321,7 @@ void Provision(SdCard& sd) {
     }
   }
   const uint32_t factory_bytes = gFactoryBytes == 0U ? 600U : gFactoryBytes;
-  gFactory = MakeHeader(gFactoryBin, factory_bytes, 1U, 1U);
+  gFactory = MakeHeader(gFactoryBin, factory_bytes, 1U, gFactoryVersion);
   memcpy(&gFlash[config::kAppStart], gFactoryBin, factory_bytes);
   uint8_t golden[400];
   for (uint32_t index = 0U; index < sizeof golden; ++index) {
@@ -300,6 +347,9 @@ void Provision(SdCard& sd) {
   assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   boot.Poll();
   assert(hw.jumped && !hw.held);
+  assert(hw.notice_count == 2U &&
+         strcmp(hw.notices[0], "Application verified") == 0 &&
+         strcmp(hw.notices[1], "Handoff to APPCODE") == 0);
 }
 
 bool AppliedUpdateMatches() {
@@ -328,13 +378,11 @@ void RunTransfer(World& world, SenderRunner<SenderHw>& sender,
   }
 }
 
-void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
-                     bool interrupt_install = false) {
+void FullUpdateCycle(const Fault& fault, bool interrupt_install = false) {
   SdCard sd;
   Provision(sd);
   World world;
-  world.drop_receiver_packet = drop_receiver;
-  world.drop_sender_packet = drop_sender;
+  world.fault = fault;
   SenderHw sender_hw(world);
   ReceiverHw receiver_hw(world);
   SenderRunner<SenderHw> sender(sender_hw);
@@ -417,6 +465,42 @@ void FullUpdateCycle(uint32_t drop_receiver, uint32_t drop_sender,
   assert(slot.kind == SlotKind::kActive &&
          slot.reason == (interrupt_install ? kStatusError : 0U) &&
          slot.report != interrupt_install);
+}
+
+// Every early packet lost, duplicated or delayed once must still converge.
+void FaultSweep() {
+  for (uint32_t index = 1U; index <= 24U; ++index) {
+    FullUpdateCycle(Only(&Fault::drop_receiver, index));
+    FullUpdateCycle(Only(&Fault::drop_sender, index));
+    FullUpdateCycle(Only(&Fault::duplicate_receiver, index));
+    FullUpdateCycle(Only(&Fault::duplicate_sender, index));
+    FullUpdateCycle(Only(&Fault::delay_receiver, index));
+    FullUpdateCycle(Only(&Fault::delay_sender, index));
+  }
+}
+
+// Packet count N means the first N Sender packets get through (N >= 1).
+// A dead link must exhaust the bounded retries, never reboot, never touch
+// flash.
+void BlackoutExhaustsRetriesWithoutInstall(uint32_t sender_packets_before) {
+  SdCard sd;
+  Provision(sd);
+  World world;
+  world.fault.blackout_sender_after = sender_packets_before;
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 200000UL);
+  assert(!receiver_hw.reset_requested);
+  assert(!sender.confirmed());
+  assert(sender.context().state == SenderState::kError);
+  assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
 }
 
 void TamperedStageHasSafeFallback(bool corrupt_active) {
@@ -576,25 +660,59 @@ void ActiveFlashBootsWithoutSd() {
   assert(recovery.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
   recovery.Poll();
   assert(!damaged.jumped && damaged.held && damaged.erases == 0U);
+  // A failed verification never announces a verified application or handoff.
+  assert(damaged.notice_count == 0U);
+}
+
+// An authenticated image that does not raise the active version never starts.
+void RollbackIsRejected(uint32_t factory_version, uint32_t sender_version) {
+  gFactoryVersion = factory_version;
+  gSenderVersion = sender_version;
+  SdCard sd;
+  Provision(sd);
+  World world;
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 20000UL);
+  assert(!receiver_hw.reset_requested);
+  assert(receiver.context().state != ReceiverState::kRebooting);
+  assert(receiver.context().pages_done == 0U);
+  assert(!sender.confirmed());
+  assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
+  gFactoryVersion = 1U;
+  gSenderVersion = 2U;
 }
 }  // namespace
 
 int main(int argc, char** argv) {
-  FullUpdateCycle(0U, 0U);
-  FullUpdateCycle(5U, 0U);
-  FullUpdateCycle(0U, 4U);
-  FullUpdateCycle(0U, 0U, true);
+  FullUpdateCycle({});
+  FullUpdateCycle(Only(&Fault::drop_receiver, 5U));
+  FullUpdateCycle(Only(&Fault::drop_sender, 4U));
+  FullUpdateCycle({}, true);
+  FaultSweep();
+  BlackoutExhaustsRetriesWithoutInstall(1U);
+  BlackoutExhaustsRetriesWithoutInstall(2U);
+  BlackoutExhaustsRetriesWithoutInstall(6U);
   TamperedStageHasSafeFallback(false);
   TamperedStageHasSafeFallback(true);
   PowerCutDuringSecondStagedPageResumesCheckpoint();
   GoldenSignedWithNormalKeyCannotErase();
   ActiveFlashBootsWithoutSd();
+  RollbackIsRejected(2U, 2U);
+  RollbackIsRejected(5U, 2U);
   if (argc == 4) {
     gFactoryBytes = ReadImageFile(argv[1], gFactoryBin, sizeof gFactoryBin);
     gImageBytes = ReadImageFile(argv[2], gImage, sizeof gImage);
     assert(ReadImageFile(argv[3], gExpectedHeader, sizeof gExpectedHeader) ==
            sizeof gExpectedHeader);
-    FullUpdateCycle(0U, 0U);
+    FullUpdateCycle({});
     puts(
         "PASS actual V1/V2 BINs, independent Python HMAC and exact installed "
         "bytes");

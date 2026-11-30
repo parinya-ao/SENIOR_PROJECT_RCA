@@ -1,0 +1,36 @@
+--- a/source/ff.h
++++ b/source/ff.h
+@@ -19,7 +19,8 @@
+ /----------------------------------------------------------------------------*/
+ 
+ 
+-#ifndef FF_DEFINED
++#pragma once
++
+ #define FF_DEFINED	80286	/* Revision ID */
+ 
+ #ifdef __cplusplus
+@@ -425,5 +426,3 @@
+ #ifdef __cplusplus
+ }
+ #endif
+-
+-#endif /* FF_DEFINED */
+--- a/source/diskio.h
++++ b/source/diskio.h
+@@ -2,8 +2,7 @@
+ /  Low level disk interface modlue include file   (C)ChaN, 2019          /
+ /-----------------------------------------------------------------------*/
+ 
+-#ifndef _DISKIO_DEFINED
+-#define _DISKIO_DEFINED
++#pragma once
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -73,5 +72,3 @@
+ #ifdef __cplusplus
+ }
+ #endif
+-
+-#endif

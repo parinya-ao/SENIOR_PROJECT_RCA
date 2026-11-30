@@ -2,8 +2,16 @@
 
 #include <string.h>
 
+#include "avr128da28_device.h"
 #include "avr128da28_eeprom.h"
 #include "byte_codec.h"
+#include "shared/fota/packet.h"
+
+using avr128da28::ReadEeprom;
+using core::LoadLittleEndian16;
+using core::LoadLittleEndian32;
+using core::StoreLittleEndian16;
+using core::StoreLittleEndian32;
 
 namespace fota {
 namespace {
@@ -12,7 +20,6 @@ constexpr uint8_t kJournalVersion = config::kEepromFormatVersion;
 constexpr uint8_t kKindMask = 3U;
 constexpr uint8_t kClaimedFlag = 1U << 5U;
 constexpr uint8_t kFlagLimit = 1U << 6U;
-constexpr uint8_t kReasonInstallFailed = 2U;
 constexpr size_t kHeaderCount = 3U;
 
 bool AllZero(const uint8_t* bytes, size_t length) {
@@ -56,7 +63,7 @@ bool OutcomeValid(const Slot& slot) {
     return false;
   }
   const bool reason_ok =
-      (slot.reason == 0U) || (slot.reason == kReasonInstallFailed);
+      (slot.reason == 0U) || (slot.reason == config::kReasonInstallFailed);
   return reason_ok && (slot.report == (slot.reason == 0U)) &&
          (outcome.session_id <= slot.consumed);
 }
@@ -117,12 +124,10 @@ bool LegacyRecordPresent() {
        base += kJournalSlotBytes) {
     uint8_t version = 0U;
     uint8_t marker = 0U;
-    if (iw::avr128da28::ReadEeprom(base, &version, 1U) !=
-            iw::avr128da28::PlatformResult::kOk ||
-        iw::avr128da28::ReadEeprom(
-            static_cast<uint16_t>(base + kJournalHeaderBytes +
-                                  kSlotHeaderPayloadBytes + 2U),
-            &marker, 1U) != iw::avr128da28::PlatformResult::kOk ||
+    if (ReadEeprom(base, &version, 1U) != avr128da28::PlatformResult::kOk ||
+        ReadEeprom(static_cast<uint16_t>(base + kJournalHeaderBytes +
+                                         kSlotHeaderPayloadBytes + 2U),
+                   &marker, 1U) != avr128da28::PlatformResult::kOk ||
         (version != kJournalVersion && marker == kJournalCommitted))
       return true;
   }
@@ -153,7 +158,7 @@ bool ResolveIntent(Slot& slot, const HeaderImage& active, bool golden,
     return false;
   }
   slot.outcome = slot.candidate;
-  slot.reason = success ? 0U : kReasonInstallFailed;
+  slot.reason = success ? 0U : config::kReasonInstallFailed;
   slot.report = success;
   return true;
 }
@@ -189,18 +194,17 @@ FotaStatus EncodeSlot(const Slot& slot, uint32_t device, uint8_t key_version,
   }
   memset(payload, 0, kSlotPayloadBytes);
   payload[0] = flags;
-  iw::core::StoreLittleEndian32(&payload[1], slot.consumed);
-  iw::core::StoreLittleEndian16(&payload[5],
-                                static_cast<uint16_t>(slot.pages_done));
-  iw::core::StoreLittleEndian32(&payload[7], slot.extent);
-  iw::core::StoreLittleEndian32(&payload[11], slot.staged_crc);
-  iw::core::StoreLittleEndian32(&payload[15], device);
+  StoreLittleEndian32(&payload[1], slot.consumed);
+  StoreLittleEndian16(&payload[5], static_cast<uint16_t>(slot.pages_done));
+  StoreLittleEndian32(&payload[7], slot.extent);
+  StoreLittleEndian32(&payload[11], slot.staged_crc);
+  StoreLittleEndian32(&payload[15], device);
   payload[19] = key_version;
   payload[20] = slot.reason;
   uint8_t* layout = &payload[kSlotHeaderPayloadBytes];
-  iw::core::StoreLittleEndian32(layout, slot.raw_layout.staged);
-  iw::core::StoreLittleEndian32(layout + 4U, slot.raw_layout.golden);
-  iw::core::StoreLittleEndian32(layout + 8U, slot.raw_layout.data_start);
+  StoreLittleEndian32(layout, slot.raw_layout.staged);
+  StoreLittleEndian32(layout + 4U, slot.raw_layout.golden);
+  StoreLittleEndian32(layout + 8U, slot.raw_layout.data_start);
   memcpy(layout + 12U, slot.raw_layout.golden_header.bytes,
          config::kHeaderSize);
   for (size_t index = 0U; index < kHeaderCount; ++index) {
@@ -218,8 +222,7 @@ FotaStatus DecodeSlot(const uint8_t* payload, uint32_t device,
     return FotaStatus::kInvalidArgument;
   }
   const uint8_t flags = payload[0];
-  if ((flags >= kFlagLimit) ||
-      (iw::core::LoadLittleEndian32(&payload[15]) != device) ||
+  if ((flags >= kFlagLimit) || (LoadLittleEndian32(&payload[15]) != device) ||
       (payload[19] != key_version)) {
     return FotaStatus::kStorageFailure;
   }
@@ -237,17 +240,17 @@ FotaStatus DecodeSlot(const uint8_t* payload, uint32_t device,
     }
   }
   decoded.kind = static_cast<SlotKind>(flags & kKindMask);
-  decoded.consumed = iw::core::LoadLittleEndian32(&payload[1]);
-  decoded.pages_done = iw::core::LoadLittleEndian16(&payload[5]);
-  decoded.extent = iw::core::LoadLittleEndian32(&payload[7]);
-  decoded.staged_crc = iw::core::LoadLittleEndian32(&payload[11]);
+  decoded.consumed = LoadLittleEndian32(&payload[1]);
+  decoded.pages_done = LoadLittleEndian16(&payload[5]);
+  decoded.extent = LoadLittleEndian32(&payload[7]);
+  decoded.staged_crc = LoadLittleEndian32(&payload[11]);
   decoded.reason = payload[20];
   decoded.claimed = (flags & kClaimedFlag) != 0U;
   decoded.report = decoded.outcome.present && (decoded.reason == 0U);
   const uint8_t* layout = &payload[kSlotHeaderPayloadBytes];
-  decoded.raw_layout.staged = iw::core::LoadLittleEndian32(layout);
-  decoded.raw_layout.golden = iw::core::LoadLittleEndian32(layout + 4U);
-  decoded.raw_layout.data_start = iw::core::LoadLittleEndian32(layout + 8U);
+  decoded.raw_layout.staged = LoadLittleEndian32(layout);
+  decoded.raw_layout.golden = LoadLittleEndian32(layout + 4U);
+  decoded.raw_layout.data_start = LoadLittleEndian32(layout + 8U);
   decoded.raw_layout.golden_header.present = true;
   memcpy(decoded.raw_layout.golden_header.bytes, layout + 12U,
          config::kHeaderSize);

@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "cryptography>=50.0.2",
     "prompt-toolkit>=3.0.53",
     "pyserial>=3.5",
     "rich>=15.0.0",
@@ -16,17 +17,18 @@ dependencies = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.uv]
 package = false
 
 [dependency-groups]
 dev = [
-    "black>=26.10.1",
+    "hypothesis>=6.170.23",
+    "lizard>=1.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "respx>=0.23.1",
     "ruff>=0.17.4",
     "tach==0.35.3",
     "types-pyserial>=3.5.0.20261104",
@@ -44,9 +46,8 @@ extend-exclude = [
     "generated/**",
     "third_party",
     "get-platformio.py",
-    "tools/config/lora_profile.py", # Generated from the radio configuration.
-    "tools/config/platformio_generate.py", # Loaded by PlatformIO with SCons-injected globals.
-    "tools/config/fota_boot_gate.py", # Loaded by PlatformIO with SCons-injected globals.
+    "tools/build/pio_pre.py", # Loaded by PlatformIO with SCons-injected globals.
+    "tools/build/pio_post.py", # Loaded by PlatformIO with SCons-injected globals.
 ]
 
 [tool.ruff.lint]
@@ -78,7 +79,7 @@ files = ["tools", "tests"]
 exclude = [
     '^(\.pio|artifacts|docs/rca|generated|graphify-out|third_party)/',
     '^(get-platformio\.py|tools/bootstrap/get-platformio\.py)$',
-    '^tools/config/(lora_profile|platformio_generate|fota_boot_gate)\.py$',
+    '^tools/build/pio_(pre|post)\.py$',
 ]
 explicit_package_bases = true
 mypy_path = ["$MYPY_CONFIG_FILE_DIR"]

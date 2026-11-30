@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #if defined(__cplusplus) && !defined(_Bool)
+// NOLINTNEXTLINE(bugprone-reserved-identifier): maps the C header's _Bool.
 #define _Bool bool
 #include "../../third_party/upditerm/updi_uart.h"
 #undef _Bool

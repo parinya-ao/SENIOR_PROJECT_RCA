@@ -9,10 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, SupportsInt, overload
 
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 from .evidence import USBDevice
+
+ASSIGNMENT = "="
 
 
 @dataclass(frozen=True)
@@ -40,7 +43,7 @@ class InventoryResult:
 
 def parse_udev_properties(text: str) -> dict[str, str]:
     """Parse newline-delimited udev `KEY=VALUE` properties."""
-    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    return dict(line.split(ASSIGNMENT, 1) for line in text.splitlines() if ASSIGNMENT in line)
 
 
 def _normalize_hex(value: str | SupportsInt | None) -> str | None:
@@ -110,7 +113,7 @@ def _usb_instance(properties: dict[str, str], sysfs_usb_dir: Path, device_node: 
         return f"{bus}:{dev}:{stat.st_ino}:{stat.st_ctime_ns}"
 
 
-def discover_usb_devices(
+def discover_usb_devices(  # noqa: C901, PLR0912, PLR0915 -- sequential tolerant discovery steps; covered by test_usb_inventory
     *,
     list_ports_fn: Callable[..., Iterable[Any]] | None = None,
     command_runner: Callable[..., Any] = subprocess.run,
@@ -140,7 +143,7 @@ def discover_usb_devices(
 
     if list_ports_fn is None:
         try:
-            from serial.tools import list_ports
+            from serial.tools import list_ports  # noqa: PLC0415 -- optional dependency
 
             list_ports_fn = list_ports.comports
         except ImportError as exc:
