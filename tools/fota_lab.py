@@ -15,11 +15,23 @@ from tools.adapters import avrdude, commands
 from tools.adapters.capture import Capture
 from tools.adapters.commands import ROOT, Emit
 from tools.contract.loader import load_contract
+from tools.adapters import board_discovery
+from tools.device_detection.board_identity import require
+from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
 from tools.device_detection.firmware_events import StreamKind
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.fota_backup import BACKUP_ROOT, baseline, take
-from tools.fota_hil import BASELINE, OUTSIDE, authorize, digest, exact_hex, note, program_range
+from tools.fota_hil import (
+    BASELINE,
+    OUTSIDE,
+    LabTarget,
+    authorize,
+    digest,
+    exact_hex,
+    note,
+    program_range,
+)
 
 LAB_HEX = ROOT / "lab/sd_lab/.pio/build/sd_lab/firmware.hex"
 ROLE = "receiver"
@@ -43,22 +55,20 @@ _OUTPUT = re.compile(r"\[RECEIVER\] SD_OUT (\d+) ([0-9a-fA-F]+)")
 _OFF = "[RECEIVER] SD_OFF disk=01"
 
 
-def original_receiver() -> EnrolledDevice:
-    """Resolve only the original board named in the approved SD experiment."""
+def original_receiver() -> LabTarget:
+    """Resolve only the original board named in the approved SD experiment, by its AVR serial."""
     with (ROOT / "hardware/retired.toml").open("rb") as source:
         entries = tomllib.load(source)[ROLE]
     for entry in entries:
         if entry["device_serial_hex"] == ORIGINAL_SERIAL:
-            return EnrolledDevice(
-                entry["port_path"],
-                bytes.fromhex(ORIGINAL_SERIAL),
-                bytes.fromhex(entry["fuses_hex"]),
-            )
+            serial, fuses = bytes.fromhex(ORIGINAL_SERIAL), bytes.fromhex(entry["fuses_hex"])
+            found = board_discovery.discover({DeviceRole.TRACKER: EnrolledDevice(serial, fuses)})
+            return LabTarget(serial, fuses, require(found, DeviceRole.TRACKER))
     msg = "original Receiver is absent from the retired hardware inventory"
     raise ValueError(msg)
 
 
-def identify_original(emit: Emit, target: EnrolledDevice) -> avrdude.Identity:
+def identify_original(emit: Emit, target: LabTarget) -> avrdude.Identity:
     """Verify identity, lock state and the standalone BOOTSIZE prerequisite."""
     if (
         not Path(target.port_path).exists()
@@ -83,7 +93,7 @@ def identify_original(emit: Emit, target: EnrolledDevice) -> avrdude.Identity:
     return found
 
 
-def backup_original(emit: Emit, target: EnrolledDevice, root: Path = BACKUP_ROOT) -> dict[str, str]:
+def backup_original(emit: Emit, target: LabTarget, root: Path = BACKUP_ROOT) -> dict[str, str]:
     """Capture two matching snapshots without overwriting an existing backup."""
     identify_original(emit, target)
     return take(
@@ -330,7 +340,7 @@ def check_files(capture: Capture) -> dict[str, Any]:
     }
 
 
-def verify_installed(emit: Emit, target: EnrolledDevice) -> str:
+def verify_installed(emit: Emit, target: LabTarget) -> str:
     """Check the original target and exact lab image before opening the command capture."""
     identify_original(emit, target)
     contract = load_contract(ROOT)

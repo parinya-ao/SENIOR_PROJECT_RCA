@@ -110,7 +110,6 @@ class RoleMemory:
 
     boot_region: FlashRegion | None
     app_region: FlashRegion
-    image_source: FlashRegion | None
     bootsize_fuse: int
     codesize_fuse: int
     has_sd: bool

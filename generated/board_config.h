@@ -1,7 +1,7 @@
 // GENERATED; DO NOT EDIT. Source: POC_protocol_FOTA/config/config.toml
 // Generator: tools/generation
-// Source SHA256: 2aec7870b0218b6e4eba8b8c28a1575db73676c2067813a2e0880e56c30dc874
-// Upstream commit: b5186d3f3ea8f31d99b9caa241e873bdb8ee523c
+// Source SHA256: fceee88f50b6c47e0951356b58c12ab73e4d06517f4ac7a272fed5b04a7f2f97
+// Upstream commit: 86bc2a4e16f59a6147ea1003fbed7d785b477c52
 #ifndef FOTA_BOARD_CONFIG_H_
 #define FOTA_BOARD_CONFIG_H_
 
@@ -26,6 +26,8 @@
 #define LORA_PIN_RST PIN_PD0
 #define LORA_PIN_IRQ PIN_PD2
 #define LORA_PIN_DIO1 PIN_PD3
+#define LORA_PIN_LED1 PIN_PA5
+#define LORA_PIN_LED2 PIN_PA4
 #elif defined(LORA_ROLE_RECEIVER)
 #define LORA_SPI_ROUTE SPI1_SWAP_DEFAULT
 #define LORA_BOOTSIZE_PAGES 48U

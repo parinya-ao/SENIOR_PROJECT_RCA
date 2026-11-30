@@ -41,7 +41,7 @@ BOOT = "src/receiver/bootloader/fota_boot.cpp"
 # Test name -> extra sources besides tests/fota/<name>_test.cpp, the shared FOTA core and libs.
 EXTRA: dict[str, list[str]] = {
     "config": [], "partition": ["stable_lib/core/byte_codec.cpp"], "led": [], "rail": [],
-    "zone": [], "sd_roundtrip": [],
+    "zone": [], "sd_roundtrip": [], "updi_block": [], "gateway_led": [],
     "model": ["src/shared/fota/model.cpp"],
     "policy": [], "debug": ["src/shared/debug/debug.cpp"], "packet": [], "authentication": [],
     "control": [], "journal": ["src/shared/fota/journal.cpp", "tests/fota/fake_eeprom.cpp"],
@@ -53,11 +53,25 @@ EXTRA: dict[str, list[str]] = {
             RECEIVER, BOOT],
 }  # fmt: skip
 NO_CORE = frozenset(
-    {"config", "partition", "led", "rail", "zone", "sd_roundtrip", "model", "policy", "debug"}
+    {
+        "config",
+        "partition",
+        "led",
+        "rail",
+        "zone",
+        "sd_roundtrip",
+        "updi_block",
+        "gateway_led",
+        "model",
+        "policy",
+        "debug",
+    }
 )
 ALL = tuple(EXTRA)
 NEGATIVE = tuple(
-    name for name in ALL if name not in ("config", "led", "rail", "zone", "sd_roundtrip")
+    name
+    for name in ALL
+    if name not in ("config", "led", "rail", "zone", "sd_roundtrip", "updi_block", "gateway_led")
 )
 DEVICE_KEY = bytes.fromhex("37a7a0fbf7f11bc1ef0362c9c7b0b7a06e87c2b9b664d3fdb6a3b3a1e72db64b")
 EXPECTED_VERSION = 2
@@ -89,7 +103,7 @@ def _object(source: str, work: Path) -> Path:
     return obj
 
 
-def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
+def _build(name: str, work: Path) -> Path:
     objects = [str(_object(source, work)) for source in _sources(name)]
     binary = work / name
     if COVERAGE_DIR:
@@ -104,6 +118,16 @@ def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
             str(binary),
         ]
     subprocess.run(link, cwd=ROOT, check=True)  # noqa: S603
+    return binary
+
+
+def build_e2e(work: Path) -> Path:
+    """Build the native end-to-end harness with the host test toolchain."""
+    return _build(ARTIFACT_TEST, work)
+
+
+def _run(name: str, work: Path, arguments: Sequence[str]) -> None:
+    binary = _build(name, work)
     subprocess.run([str(binary), *arguments], cwd=ROOT, check=True)  # noqa: S603
     print(f"PASS {name}")
 

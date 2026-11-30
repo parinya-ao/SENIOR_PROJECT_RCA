@@ -9,7 +9,6 @@ from tools.core.geometry import FlashGeometry, FlashRegion
 
 FUSE_MAX = 0xFF
 _ROLE_KEYS = frozenset({"has_bootloader", "has_sd", "boot_pages", "code_pages", "board"})
-_GATEWAY_KEYS = frozenset({"embedded_image_address", "embedded_image_end_exclusive"})
 _PIN = re.compile(r"P[ACDF][0-7]")
 _ROUTE = re.compile(r"SPI[01]_SWAP_[A-Z0-9_]+")
 _REQUIRED_PINS = frozenset({"mosi", "miso", "sck", "cs", "rst", "irq", "dio1"})
@@ -87,11 +86,9 @@ def derive_board(name: str, role: Mapping[str, object], *, has_sd: bool) -> Boar
     return Board(route, integer(table, where, "node_address"), level, pins)
 
 
-def derive_role(
-    name: str, role: Mapping[str, object], geometry: FlashGeometry, *, embedded: bool
-) -> RoleMemory:
-    """Return the memory map of one role; ``embedded`` roles carry an image window."""
-    require_keys(role, f"roles.{name}", _ROLE_KEYS, _GATEWAY_KEYS if embedded else frozenset())
+def derive_role(name: str, role: Mapping[str, object], geometry: FlashGeometry) -> RoleMemory:
+    """Return the memory map of one role."""
+    require_keys(role, f"roles.{name}", _ROLE_KEYS, frozenset())
     boot_pages = integer(role, f"roles.{name}", "boot_pages")
     code_pages = integer(role, f"roles.{name}", "code_pages")
     has_boot, has_sd = role["has_bootloader"], role["has_sd"]
@@ -105,18 +102,9 @@ def derive_role(
     if boot_bytes >= geometry.flash_bytes:
         msg = f"roles.{name} bootloader leaves no application space"
         raise ContractError(msg)
-    source = None
-    if embedded:
-        start = integer(role, f"roles.{name}", "embedded_image_address")
-        end = integer(role, f"roles.{name}", "embedded_image_end_exclusive")
-        if end > geometry.flash_bytes:
-            msg = f"roles.{name} embedded image exceeds Flash"
-            raise ContractError(msg)
-        source = FlashRegion(start, end)
     return RoleMemory(
         boot_region=FlashRegion(0, boot_bytes) if boot_pages else None,
         app_region=FlashRegion(boot_bytes, geometry.flash_bytes),
-        image_source=source,
         bootsize_fuse=boot_pages,
         codesize_fuse=code_pages,
         has_sd=has_sd,

@@ -18,7 +18,7 @@ EXPECTED = {
     "rf": [f"RF-{n:02d}" for n in range(1, 11)],
     "recovery": [f"REC-{n:02d}" for n in range(1, 13)],
     "security": [f"SEC-{n:02d}" for n in range(1, 11)],
-    "infra": [f"INFRA-{n:02d}" for n in range(1, 19)],
+    "infra": [f"INFRA-{n:02d}" for n in range(1, 18)],
 }
 EVERYTHING = frozenset(Capability)
 

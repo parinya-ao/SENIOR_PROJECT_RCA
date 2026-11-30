@@ -8,7 +8,6 @@ from tools.generation import board, protocol
 
 GENERATED = "generated"
 # Build products owned by the firmware pipeline, not by the generator.
-BUILD_PRODUCTS = frozenset({"firmware_image.h", "firmware_image.bin"})
 
 
 def render_all(root: Path) -> dict[Path, str]:
@@ -40,9 +39,7 @@ def drift(root: Path) -> list[str]:
         problems += [
             f"unexpected: {path.relative_to(root)}"
             for path in sorted(out.rglob("*"))
-            if path.is_file()
-            and path not in expected
-            and path.relative_to(out).as_posix() not in BUILD_PRODUCTS
+            if path.is_file() and path not in expected
         ]
     return problems
 

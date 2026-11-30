@@ -1,5 +1,4 @@
 [[receiver]]
-port_path = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:4:1.0-port0"
 device_serial_hex = "42032240221092150158013400000000"
 fuses_hex = "0000f0ffffd2f80000ffffffffffffff"
 design = "Tracker"

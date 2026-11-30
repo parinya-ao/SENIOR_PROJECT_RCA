@@ -7,12 +7,12 @@
 #include "avr128da28_provisioning.h"
 #include "avr128da28_rail.h"
 #include "board_config.h"
-#include "receiver/app/fota_led.h"
 #include "receiver/app/fota_runner.h"
 #include "receiver/app/fota_storage.h"
 #include "receiver/app/sd_roundtrip.h"
 #include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
+#include "shared/fota/periodic_led.h"
 #include "shared/fota/zone.h"
 // clang-format off: needs the SD library headers avr_sdk.h pulls in.
 #include "receiver/app/sd_file_io.h"

@@ -1,12 +1,16 @@
 #include <assert.h>
+#include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "e2e_eeprom.h"
 #include "receiver/app/fota_runner.h"
 #include "receiver/bootloader/fota_boot_runner.h"
 #include "reference_vectors.h"
-#include "sender/fota_runner.h"
+#include "sender/fota_uart.h"
 
 using crc::crc32_finalize;
 using crc::crc32_update;
@@ -38,6 +42,9 @@ struct Fault {
   uint32_t duplicate_sender = 0U;
   uint32_t delay_receiver = 0U;
   uint32_t delay_sender = 0U;
+  bool drop_page_ack = false;
+  bool hide_install_result = false;
+  bool inject_stale_result = false;
   uint32_t blackout_sender_after = 0U;  // drop every Sender packet past N
 };
 
@@ -101,6 +108,7 @@ uint8_t gSd[256U * 1024U];
 
 class SdCard {
  public:
+  bool fail_stage_write = false;
   bool read(uint64_t offset, uint8_t* data, uint16_t length) {
     if (offset + length > sizeof gSd) {
       return false;
@@ -109,7 +117,8 @@ class SdCard {
     return true;
   }
   bool write(uint64_t offset, const uint8_t* data, uint16_t length) {
-    if (offset + length > sizeof gSd) {
+    if ((fail_stage_write && offset < kGoldenBase) ||
+        offset + length > sizeof gSd) {
       return false;
     }
     memcpy(&gSd[offset], data, length);
@@ -152,6 +161,35 @@ HeaderImage MakeHeader(const uint8_t* image, uint32_t size, uint32_t session,
 HeaderImage gFactory;
 HeaderImage gGolden;
 
+class NativeUart {
+ public:
+  const char* Identity() const { return "0102030405060708090A0B0C0D0E0F10"; }
+  uint32_t NowMs() const {
+    timespec now{};
+    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    return static_cast<uint32_t>(static_cast<uint64_t>(now.tv_sec) * 1000U +
+                                 static_cast<uint64_t>(now.tv_nsec) / 1000000U);
+  }
+  bool Connected() const { return connected_; }
+  bool Send(const char* line) const {
+    if (disconnect_ && strstr(line, " GET ") != nullptr) exit(0);
+    return fputs(line, stdout) >= 0 && fflush(stdout) == 0;
+  }
+  int Get(int timeout = 0) {
+    pollfd fd{STDIN_FILENO, POLLIN, 0};
+    if (poll(&fd, 1, timeout) <= 0) return -1;
+    uint8_t byte = 0U;
+    if (read(STDIN_FILENO, &byte, 1U) == 1) return byte;
+    connected_ = false;
+    return -1;
+  }
+  void SetDisconnect(bool disconnect) { disconnect_ = disconnect; }
+
+ private:
+  bool connected_ = true;
+  bool disconnect_ = false;
+};
+
 class SenderHw {
  public:
   explicit SenderHw(World& world) : world_(world) {}
@@ -189,9 +227,14 @@ class SenderHw {
   bool RadioReceive(uint8_t* packet, uint8_t capacity, uint8_t& length) {
     return Take(world_.to_sender, packet, capacity, length, world_.now);
   }
-  uint32_t ImageSize() const { return gImageBytes; }
-  uint32_t FirmwareVersion() const { return gSenderVersion; }
+  uint32_t ImageSize() const {
+    return stream == nullptr ? gImageBytes : stream->size();
+  }
+  uint32_t FirmwareVersion() const {
+    return stream == nullptr ? gSenderVersion : stream->version();
+  }
   bool ReadImage(uint32_t offset, uint8_t* out, uint16_t length) const {
+    if (stream != nullptr) return stream->Read(offset, out, length);
     if (offset + length > gImageBytes) {
       return false;
     }
@@ -199,6 +242,7 @@ class SenderHw {
     return true;
   }
   void Log(const char*, uint32_t, uint32_t) {}
+  UartImage<NativeUart>* stream = nullptr;
 
  private:
   World& world_;
@@ -219,7 +263,8 @@ class ReceiverHw {
   bool RadioSend(const uint8_t* packet, uint8_t length) {
     ++world_.receiver_packets;
     const Fault& f = world_.fault;
-    if (world_.receiver_packets != f.drop_receiver) {
+    if (world_.receiver_packets != f.drop_receiver &&
+        !DropPacket(packet, length)) {
       const uint32_t at =
           world_.now + Airtime(length) +
           (world_.receiver_packets == f.delay_receiver ? kDelayMs : 0U);
@@ -249,6 +294,44 @@ class ReceiverHw {
   bool reset_requested = false;
 
  private:
+  void SendStaleResult() {
+    ControlContext control{};
+    control.device = config::kControlDevice;
+    control.key_version = static_cast<uint8_t>(config::kControlKeyVersion);
+    assert(DeriveControlKeys(fota_test::kDeviceKey, control.device,
+                             control.key_version,
+                             control.keys) == FotaStatus::kOk);
+    HeaderPacket old{};
+    assert(DecodeHeader(gFactory.bytes, sizeof gFactory.bytes, old) ==
+           FotaStatus::kOk);
+    old.session_id = 99U;
+    uint8_t packet[kStatusSize];
+    const StatusReport report{StatusPhase::kInstall, true, 0U, kNoPage};
+    assert(EncodeStatus(control, old, report, packet, sizeof packet) ==
+           FotaStatus::kOk);
+    Deliver(world_.to_sender, packet, sizeof packet,
+            world_.now + Airtime(sizeof packet));
+  }
+
+  bool DropPacket(const uint8_t* packet, uint8_t length) {
+    const PacketKind kind = ClassifyPacket(packet, length);
+    if (world_.fault.hide_install_result && kind == PacketKind::kStatus) {
+      if (world_.fault.inject_stale_result) {
+        SendStaleResult();
+        world_.fault.inject_stale_result = false;
+      }
+      return true;
+    }
+    FeedbackPacket feedback{};
+    const bool drop =
+        world_.fault.drop_page_ack && kind == PacketKind::kFeedback &&
+        DecodeFeedback(packet, length, feedback) == FotaStatus::kOk &&
+        feedback.missing_bitmap == 0U &&
+        feedback.window_index == kWindowsPerPage - 1U;
+    if (drop) world_.fault.drop_page_ack = false;
+    return drop;
+  }
+
   World& world_;
   bool done_ = false;
   uint32_t tx_end_ = 0U;
@@ -277,8 +360,8 @@ class BootHw {
         (address + config::kPageSizeBytes > kFlashBytes)) {
       return false;
     }
+    if (interrupt_first_page) throw 1;
     memcpy(&gFlash[address], page, config::kPageSizeBytes);
-    if (interrupt_after_first_page) throw 1;
     return true;
   }
   bool OpenStorage(const RawLayout&) {
@@ -303,18 +386,20 @@ class BootHw {
   bool storage_available = true;
   unsigned storage_opens = 0U;
   bool held = false;
-  bool interrupt_after_first_page = false;
+  bool interrupt_first_page = false;
   uint32_t erases = 0U;
   uint32_t jump_address = 0U;
 };
 
-void Provision(SdCard& sd) {
+void Provision(SdCard& sd, bool synthetic_image = true) {
   e2e_eeprom::Reset();
   memset(gFlash, 0xFF, sizeof gFlash);
   memset(gSd, 0xFF, sizeof gSd);
   if (gFactoryBytes == 0U) {
-    for (uint32_t index = 0U; index < gImageBytes; ++index) {
-      gImage[index] = static_cast<uint8_t>((index * 31U) + 7U);
+    if (synthetic_image) {
+      for (uint32_t index = 0U; index < gImageBytes; ++index) {
+        gImage[index] = static_cast<uint8_t>((index * 31U) + 7U);
+      }
     }
     for (uint32_t index = 0U; index < 600U; ++index) {
       gFactoryBin[index] = static_cast<uint8_t>(index ^ 0x5AU);
@@ -378,6 +463,31 @@ void RunTransfer(World& world, SenderRunner<SenderHw>& sender,
   }
 }
 
+void InstallStaged(SdCard& sd, bool interrupt_install) {
+  if (interrupt_install) {
+    BootHw interrupted_hw;
+    interrupted_hw.interrupt_first_page = true;
+    BootRunner<BootHw, SdCard> interrupted(interrupted_hw, sd, kStageBase,
+                                           kGoldenBase);
+    assert(interrupted.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+    try {
+      interrupted.Poll();
+      assert(false);
+    } catch (int cut) {
+      assert(cut == 1 && !interrupted_hw.jumped && !AppliedUpdateMatches());
+    }
+  }
+  BootHw boot_hw;
+  BootRunner<BootHw, SdCard> boot(boot_hw, sd, kStageBase, kGoldenBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  boot.Poll();
+  assert(boot_hw.jumped && boot_hw.jump_address == config::kAppStart &&
+         !boot_hw.held);
+  assert(boot.context().state == BootState::kStopped);
+  assert(AppliedUpdateMatches() != interrupt_install);
+}
+
 void FullUpdateCycle(const Fault& fault, bool interrupt_install = false) {
   SdCard sd;
   Provision(sd);
@@ -413,28 +523,7 @@ void FullUpdateCycle(const Fault& fault, bool interrupt_install = false) {
   assert(receiver_hw.reset_requested);
   assert(receiver.context().state == ReceiverState::kRebooting);
   assert(!sender.confirmed());
-  if (interrupt_install) {
-    BootHw interrupted_hw;
-    interrupted_hw.interrupt_after_first_page = true;
-    BootRunner<BootHw, SdCard> interrupted(interrupted_hw, sd, kStageBase,
-                                           kGoldenBase);
-    assert(interrupted.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
-    try {
-      interrupted.Poll();
-      assert(false);
-    } catch (int cut) {
-      assert(cut == 1 && !interrupted_hw.jumped && !AppliedUpdateMatches());
-    }
-  }
-  BootHw boot_hw;
-  BootRunner<BootHw, SdCard> boot(boot_hw, sd, kStageBase, kGoldenBase);
-  e2e_eeprom::Select(kReceiverBank);
-  assert(boot.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
-  boot.Poll();
-  assert(boot_hw.jumped && boot_hw.jump_address == config::kAppStart &&
-         !boot_hw.held);
-  assert(boot.context().state == BootState::kStopped);
-  assert(AppliedUpdateMatches() != interrupt_install);
+  InstallStaged(sd, interrupt_install);
   ReceiverHw receiver_v2_hw(world);
   ReceiverRunner<ReceiverHw, SdCard> receiver_v2(receiver_v2_hw, sd,
                                                  kStageBase);
@@ -689,9 +778,74 @@ void RollbackIsRejected(uint32_t factory_version, uint32_t sender_version) {
   gFactoryVersion = 1U;
   gSenderVersion = 2U;
 }
+bool PageErrorReady(const World& world, const SenderContext& context) {
+  if (context.state != SenderState::kSending ||
+      context.window != kWindowsPerPage - 1U)
+    return true;
+  const Inbox& incoming = world.to_sender;
+  return incoming.count != 0U && incoming.ready_at[incoming.head] <= world.now;
+}
+
+void SimulateUart(const char* path, const char* version, const char* fault) {
+  gImageBytes = ReadImageFile(path, gImage, sizeof gImage);
+  gSenderVersion = static_cast<uint32_t>(strtoul(version, nullptr, 10));
+  SdCard sd;
+  Provision(sd, false);
+  sd.fail_stage_write = strcmp(fault, "sd-write") == 0;
+  World world;
+  world.fault.drop_page_ack = strcmp(fault, "lost-ack") == 0;
+  world.fault.hide_install_result = strcmp(fault, "lost-install-result") == 0;
+  world.fault.inject_stale_result = world.fault.hide_install_result;
+  NativeUart io;
+  io.SetDisconnect(strcmp(fault, "uart-disconnect") == 0);
+  UartImage<NativeUart> image(io);
+  SenderHw sender_hw(world);
+  sender_hw.stream = &image;
+  SenderRunner<SenderHw> sender(sender_hw);
+  SenderUart<NativeUart, SenderHw> uart(io, image, sender);
+  ReceiverHw receiver_hw(world);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  ReceiverHw reloaded_hw(world);
+  ReceiverRunner<ReceiverHw, SdCard> reloaded(reloaded_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  uart.Ready(sender.Open(fota_test::kDeviceKey) == FotaStatus::kOk);
+  bool booted = false;
+  while (io.Connected()) {
+    e2e_eeprom::Select(kSenderBank);
+    const int byte = io.Get(uart.running() ? 0 : 1);
+    if (byte >= 0) (void)uart.Feed(byte);
+    if (!uart.running()) continue;
+    world.now += 5U;
+    if (!sd.fail_stage_write || PageErrorReady(world, sender.context()))
+      uart.Poll();
+    if (!uart.running() && world.fault.hide_install_result) {
+      assert(!world.fault.inject_stale_result);
+      world.fault.hide_install_result = false;
+    }
+    e2e_eeprom::Select(kReceiverBank);
+    if (booted) {
+      reloaded.Poll();
+    } else {
+      receiver.Poll();
+      if (receiver_hw.reset_requested) {
+        assert(memcmp(gSd + kStageBase, gImage, gImageBytes) == 0);
+        InstallStaged(sd, strcmp(fault, "boot-interruption") == 0);
+        assert(reloaded.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+        booted = true;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 5 && strcmp(argv[1], "--uart") == 0) {
+    SimulateUart(argv[2], argv[3], argv[4]);
+    return 0;
+  }
   FullUpdateCycle({});
   FullUpdateCycle(Only(&Fault::drop_receiver, 5U));
   FullUpdateCycle(Only(&Fault::drop_sender, 4U));

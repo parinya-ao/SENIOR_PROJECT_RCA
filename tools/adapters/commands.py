@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import IO
 
 from tools.device_detection.firmware_events import redact
-from tools.device_detection.hardware_registry import hardware_ports
 
 ROOT = Path(__file__).resolve().parents[2]
 STDOUT = "stdout"
@@ -50,11 +49,6 @@ class CommandResult:
 def terminal_emit(source: str, stream: str, line: str) -> None:
     """Print one labeled line immediately."""
     print(f"[{source}:{stream}] {redact(line)}", flush=True)
-
-
-def enrolled_ports() -> Mapping[str, str]:
-    """Load stable port hints from this repository's hardware registry."""
-    return hardware_ports(ROOT / "hardware" / "enrollment.toml")
 
 
 def _drain(source: IO[bytes], command: Command, stream: str, emit: Emit, sink: list[bytes]) -> None:
@@ -113,11 +107,7 @@ def run_command(command: Command, emit: Emit) -> CommandResult:
     return CommandResult(command.name, code, b"".join(out), b"".join(err))
 
 
-def check_port_owners(emit: Emit) -> list[str]:
-    """Return roles whose enrolled port is held by another process."""
-    held = []
-    for role, port in enrolled_ports().items():
-        result = run_command(Command(f"owners-{role}", ["fuser", port], 10.0), emit)
-        if result.code != FUSER_UNUSED:
-            held.append(role)
-    return held
+def port_unowned(port: str) -> bool:
+    """Return whether fuser can confirm the adapter has no owner."""
+    result = run_command(Command("owners", ["fuser", port], 10.0), lambda *_: None)
+    return result.code == FUSER_UNUSED and not result.stderr

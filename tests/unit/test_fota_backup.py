@@ -11,7 +11,7 @@ from tools.adapters.avrdude import Snapshot
 from tools.device_detection.hardware_registry import EnrolledDevice
 
 SERIAL = bytes([7]) * 16
-ENROLLED = EnrolledDevice("/dev/serial/by-path/a-port0", SERIAL, bytes(16))
+ENROLLED = EnrolledDevice(SERIAL, bytes(16))
 MEMORY = {
     "signature": bytes.fromhex("1e970a"),
     "sernum": SERIAL,

@@ -26,7 +26,7 @@ def test_contract_check_reports_receiver_geometry() -> None:
     report = json.loads(result.output)
     assert report["receiver"]["app_start"] == START
     assert report["receiver"]["bootsize_fuse"] == 0x30
-    assert report["gateway"]["image_capacity"] == 78848
+    assert not report["gateway"]["has_bootloader"]
 
 
 def test_firmware_inspect_prints_digest_and_pages(tmp_path: Path) -> None:
@@ -65,10 +65,8 @@ def test_prepare_writes_bin_only_with_out(tmp_path: Path) -> None:
     assert (out / "firmware.bin").read_bytes() == bytes(600 * [0x5A])
 
 
-def test_gateway_capacity_error_exit_code(tmp_path: Path) -> None:
+def test_oversized_image_error_exit_code(tmp_path: Path) -> None:
     """A too-large image exits non-zero with the reason, never a traceback."""
-    result = RUNNER.invoke(
-        app, ["firmware", "inspect", str(_hex(tmp_path, 78849)), "--role", "gateway"]
-    )
+    result = RUNNER.invoke(app, ["firmware", "inspect", str(_hex(tmp_path, 106497))])
     assert result.exit_code == EXIT_REFUSED
-    assert "capacity" in result.output
+    assert "region" in result.output

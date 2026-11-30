@@ -16,26 +16,78 @@ inline constexpr uint8_t kSenderPassBound = 16U;
 
 enum class SenderTimerKind : uint8_t { kNone, kStart, kAck, kPoll };
 
+enum class StreamPreparation : uint8_t {
+  kReady,
+  kPending,
+  kHistorical,
+  kNoMatch,
+  kInvalidImage,
+  kStorage
+};
+
+struct SenderProgress {
+  bool start_accepted;
+  uint32_t retries;
+  uint32_t ack_ms;
+};
+
 template <typename Hw>
 class SenderRunner {
  public:
   explicit SenderRunner(Hw& hw) : hw_(hw) {}
 
-  [[nodiscard]] FotaStatus Begin(const uint8_t* device_key) {
+  [[nodiscard]] FotaStatus Open(const uint8_t* device_key) {
     if (device_key == nullptr) {
       return FotaStatus::kInvalidArgument;
     }
     memcpy(device_key_, device_key, kKeyBytes);
     control_.device = config::kControlDevice;
     control_.key_version = static_cast<uint8_t>(config::kControlKeyVersion);
-    if ((DeriveControlKeys(device_key_, control_.device, control_.key_version,
-                           control_.keys) != FotaStatus::kOk) ||
-        (store_.Open(control_) != FotaStatus::kOk) ||
-        (SealImage() != FotaStatus::kOk)) {
+    if (DeriveControlKeys(device_key_, control_.device, control_.key_version,
+                          control_.keys) != FotaStatus::kOk) {
       return FotaStatus::kInvalidState;
     }
-    context_ = MakeSenderContext(DefaultSenderLimits());
-    return Restore();
+    return store_.Open(control_);
+  }
+
+  [[nodiscard]] FotaStatus Begin(const uint8_t* device_key) {
+    return Open(device_key) == FotaStatus::kOk ? PrepareEmbedded()
+                                               : FotaStatus::kInvalidState;
+  }
+
+  [[nodiscard]] FotaStatus PrepareEmbedded() {
+    if (ReadImageCrc(image_crc_) != FotaStatus::kOk ||
+        SealImage(image_crc_) != FotaStatus::kOk) {
+      return FotaStatus::kInvalidState;
+    }
+    ResetTransfer();
+    SenderSnapshot snapshot{};
+    const bool loaded = Journal(snapshot);
+    const FotaStatus status = Restore(snapshot, loaded);
+    if (context_.reason == SenderReason::kInstallError) ResetTransfer();
+    return status;
+  }
+
+  [[nodiscard]] bool Journal(SenderSnapshot& snapshot) const {
+    return store_.Load(snapshot) == FotaStatus::kOk;
+  }
+
+  [[nodiscard]] StreamPreparation PrepareStream(uint32_t crc, bool recover) {
+    SenderSnapshot snapshot{};
+    if (!Journal(snapshot)) return StreamPreparation::kStorage;
+    if (snapshot.has_pending && !recover) return StreamPreparation::kPending;
+    if (recover && !snapshot.has_header) return StreamPreparation::kNoMatch;
+    if (SealImage(crc) != FotaStatus::kOk)
+      return StreamPreparation::kInvalidImage;
+    ResetTransfer();
+    if (!recover) return StreamPreparation::kReady;
+    BuildHeader(snapshot.counter);
+    if (memcmp(snapshot.header, header_bytes_, sizeof header_bytes_) != 0)
+      return StreamPreparation::kNoMatch;
+    if (Restore(snapshot, true) != FotaStatus::kOk)
+      return StreamPreparation::kStorage;
+    return snapshot.has_result ? StreamPreparation::kHistorical
+                               : StreamPreparation::kReady;
   }
 
   [[nodiscard]] FotaStatus StartUpdate() {
@@ -85,44 +137,66 @@ class SenderRunner {
 
   [[nodiscard]] const SenderContext& context() const { return context_; }
   [[nodiscard]] bool confirmed() const { return context_.confirmed; }
+  [[nodiscard]] SenderProgress progress() const { return progress_; }
+  [[nodiscard]] uint32_t image_crc() const { return image_crc_; }
+  [[nodiscard]] StatusReport remote() const { return remote_; }
 
  private:
-  FotaStatus SealImage() {
+  void ResetTransfer() {
+    context_ = MakeSenderContext(DefaultSenderLimits());
+    progress_ = {};
+    remote_ = {};
+    tx_active_ = false;
+    tx_op_ = ActionKind::kNone;
+    timer_.kind = SenderTimerKind::kNone;
+    queue_count_ = 0U;
+  }
+
+  uint16_t ChunkLength(uint32_t offset, uint32_t size) const {
+    return static_cast<uint16_t>((size - offset < config::kChunkSizeBytes)
+                                     ? size - offset
+                                     : config::kChunkSizeBytes);
+  }
+
+  FotaStatus ReadImageCrc(uint32_t& value) {
     const uint32_t size = hw_.ImageSize();
     uint8_t chunk[config::kChunkSizeBytes];
     uint32_t crc = crc::CRC32_INITIAL;
-    if (!Transferable(size)) {
-      return FotaStatus::kInvalidArgument;
-    }
+    if (!Transferable(size)) return FotaStatus::kInvalidArgument;
     for (uint32_t offset = 0U; offset < size;
          offset += config::kChunkSizeBytes) {
-      const uint16_t length =
-          static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes)
-                                    ? (size - offset)
-                                    : config::kChunkSizeBytes);
+      const uint16_t length = ChunkLength(offset, size);
       if (!hw_.ReadImage(offset, chunk, length)) {
         return FotaStatus::kStorageFailure;
       }
       crc = crc32_update(chunk, length, crc);
     }
-    image_crc_ = crc32_finalize(crc);
+    value = crc32_finalize(crc);
+    return FotaStatus::kOk;
+  }
+
+  FotaStatus SealImage(uint32_t expected_crc) {
+    const uint32_t size = hw_.ImageSize();
+    uint8_t chunk[config::kChunkSizeBytes];
+    uint32_t crc = crc::CRC32_INITIAL;
     FirmwareHmac hmac;
-    if (hmac.Start(device_key_, hw_.FirmwareVersion(), size, image_crc_) !=
-        FotaStatus::kOk) {
+    if (!Transferable(size) ||
+        hmac.Start(device_key_, hw_.FirmwareVersion(), size, expected_crc) !=
+            FotaStatus::kOk) {
       return FotaStatus::kInvalidArgument;
     }
     for (uint32_t offset = 0U; offset < size;
          offset += config::kChunkSizeBytes) {
-      const uint16_t length =
-          static_cast<uint16_t>(((size - offset) < config::kChunkSizeBytes)
-                                    ? (size - offset)
-                                    : config::kChunkSizeBytes);
+      const uint16_t length = ChunkLength(offset, size);
       if (!hw_.ReadImage(offset, chunk, length) ||
-          (hmac.Append(chunk, length) != FotaStatus::kOk)) {
+          hmac.Append(chunk, length) != FotaStatus::kOk) {
         return FotaStatus::kStorageFailure;
       }
+      crc = crc32_update(chunk, length, crc);
     }
-    return hmac.Finish(device_key_, image_tag_);
+    image_crc_ = crc32_finalize(crc);
+    return image_crc_ == expected_crc ? hmac.Finish(device_key_, image_tag_)
+                                      : FotaStatus::kInvalidArgument;
   }
 
   void BuildHeader(uint32_t session) {
@@ -134,19 +208,25 @@ class SenderRunner {
     (void)EncodeHeader(header_, header_bytes_, sizeof header_bytes_);
   }
 
-  FotaStatus Restore() {
-    SenderSnapshot snapshot{};
+  FotaStatus Restore(const SenderSnapshot& snapshot, bool ok) {
     SenderEvent event{};
     event.kind = SenderEventKind::kInit;
-    event.ok = store_.Load(snapshot) == FotaStatus::kOk;
+    event.ok = ok;
     event.has_session = event.ok && (snapshot.counter != 0U);
     event.session = snapshot.counter;
     event.size = snapshot.has_header ? hw_.ImageSize() : 0U;
     event.has_packet = snapshot.has_pending;
-    event.terminal =
-        snapshot.has_result ? TerminalResult::kSuccess : TerminalResult::kNone;
-    if (event.has_session) {
-      BuildHeader(snapshot.counter);
+    if (event.has_session) BuildHeader(snapshot.counter);
+    if (snapshot.has_header) {
+      (void)DecodeHeader(snapshot.header, sizeof snapshot.header, header_);
+      memcpy(header_bytes_, snapshot.header, sizeof header_bytes_);
+    }
+    if (snapshot.has_result) {
+      if (VerifyStatus(control_, header_, snapshot.result, kStatusSize,
+                       remote_) != FotaStatus::kOk)
+        return FotaStatus::kStorageFailure;
+      event.terminal =
+          remote_.success ? TerminalResult::kSuccess : TerminalResult::kError;
     }
     if (snapshot.has_pending) {
       memcpy(install_, snapshot.pending, kInstallSize);
@@ -172,14 +252,28 @@ class SenderRunner {
       queue_head_ =
           static_cast<uint8_t>((queue_head_ + 1U) % kSenderQueueDepth);
       --queue_count_;
+      const SenderContext previous = context_;
       ActionList actions{};
       if (StepSender(context_, event, actions) != FotaStatus::kOk) {
         continue;
       }
+      Observe(previous, event);
       for (uint8_t index = 0U; index < actions.count; ++index) {
         Execute(actions.items[index]);
       }
     }
+  }
+
+  void Observe(const SenderContext& previous, const SenderEvent& event) {
+    if (previous.state == SenderState::kStarting &&
+        context_.state == SenderState::kSending)
+      progress_.start_accepted = true;
+    if (context_.start_left < previous.start_left ||
+        context_.page_left < previous.page_left)
+      ++progress_.retries;
+    if (event.kind == SenderEventKind::kPageAck &&
+        context_.pages_done > previous.pages_done)
+      progress_.ack_ms = event.now - ack_started_;
   }
 
   SenderEvent Make(SenderEventKind kind, uint32_t ticket) const {
@@ -227,6 +321,7 @@ class SenderRunner {
     } else if (kind == ActionKind::kSendRound) {
       SendFragment(action);
     } else if (kind == ActionKind::kWaitAck) {
+      ack_started_ = hw_.NowMs();
       Arm(SenderTimerKind::kAck, config::kTimingAckWindowMs, action.ticket);
     } else if (kind == ActionKind::kSaveInstall) {
       SaveInstall(action.ticket);
@@ -373,17 +468,28 @@ class SenderRunner {
     event.ok = true;
     event.has_packet = true;
     if (report.phase == StatusPhase::kInstall) {
+      if (!context_.request_present) return false;
       event.kind = report.success ? SenderEventKind::kStatusSuccess
                                   : SenderEventKind::kStatusError;
       memcpy(status_, packet, kStatusSize);
       status_success_ = report.success;
     } else {
+      const bool negotiating = context_.state == SenderState::kStarting &&
+                               report.phase == StatusPhase::kNegotiation;
+      // TX completion can be queued immediately before this packet.
+      const bool writing =
+          (context_.state == SenderState::kWaitAck ||
+           context_.state == SenderState::kSending) &&
+          report.phase == StatusPhase::kPage &&
+          (report.page == kNoPage || report.page == context_.page);
+      if (!negotiating && !writing) return false;
       event.kind = SenderEventKind::kStatusError;
       event.page = (report.page == kNoPage)
                        ? static_cast<int32_t>(context_.page)
                        : static_cast<int32_t>(report.page);
       event.has_packet = false;
     }
+    remote_ = report;
     return true;
   }
 
@@ -416,6 +522,9 @@ class SenderRunner {
 
   Hw& hw_;
   SenderContext context_{};
+  SenderProgress progress_{};
+  StatusReport remote_{};
+  uint32_t ack_started_ = 0U;
   SenderStore store_;
   ControlContext control_{};
   HeaderPacket header_{};

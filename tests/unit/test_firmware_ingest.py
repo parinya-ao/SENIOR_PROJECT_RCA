@@ -78,12 +78,14 @@ def test_bad_checksum_rejected() -> None:
         validate("\n".join(text).encode("ascii"), _meta(), CONTRACT)
 
 
-def test_gateway_window_bound_rejected() -> None:
-    """An image the Gateway cannot carry is rejected even though the Receiver could hold it."""
-    window = CONTRACT.gateway.image_source
-    assert window is not None
-    with pytest.raises(FirmwareError, match="capacity"):
-        validate(bytes(window.size + 1), _meta(FirmwareFormat.BIN, base=START), CONTRACT)
+def test_receiver_capacity_bound_rejected() -> None:
+    """An image larger than the Receiver application window is rejected."""
+    with pytest.raises(FirmwareError, match="outside the application region"):
+        validate(
+            bytes(CONTRACT.receiver.app_region.size + 1),
+            _meta(FirmwareFormat.BIN, base=START),
+            CONTRACT,
+        )
 
 
 def test_wrong_mcu_rejected() -> None:

@@ -30,18 +30,15 @@ def test_receiver_derived_geometry() -> None:
     assert (receiver.bootsize_fuse, receiver.codesize_fuse) == (0x30, 0x00)
     assert receiver.has_sd
     assert receiver.has_bootloader
-    assert receiver.image_source is None
 
 
-def test_gateway_has_no_bootloader_or_sd_and_own_capacity() -> None:
-    """Gateway image source is its own embedded window, not the Receiver app window."""
+def test_gateway_is_transport_only() -> None:
+    """The Gateway has no bootloader, SD card or embedded image, and drives both LEDs."""
     gateway = load_contract(ROOT).gateway
     assert gateway.boot_region is None
     assert not gateway.has_sd
     assert not gateway.has_bootloader
-    assert gateway.image_source is not None
-    assert (gateway.image_source.start, gateway.image_source.end) == (0xC800, 0x1FC00)
-    assert gateway.image_source.size == 78848
+    assert (gateway.board.pins.led1, gateway.board.pins.led2) == ("PA5", "PA4")
 
 
 def test_led_intervals_and_fuse_offsets() -> None:

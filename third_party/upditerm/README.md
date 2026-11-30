@@ -135,6 +135,12 @@ AVR, optionally power the AVR with the VCC wire (usually red), connect
 the RX wire (usually white) to the UPDI pin and connect the TX wire
 (usually green) with a 1K resistor to the RX wire.
 
+## Local patch
+
+`-s` prints SIGROW.SERNUM (data space 0x1110..0x111F) as one hex line and exits without a
+reset or programming session. It lets `tools/adapters/board_discovery.py` identify a board by its
+AVR serial. `UPDI.lds` (16-bit address load) was added for it. Nothing else differs from upstream.
+
 ## License
 
 Upditerm is free software, licensed under the terms of the GNU General

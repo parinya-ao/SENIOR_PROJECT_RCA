@@ -57,7 +57,6 @@ def probe_plan(registry: Mapping[DeviceRole, EnrolledDevice]) -> dict[str, objec
     """Describe the read-only probe an approval covers."""
     return {
         "serials": {role.value: entry.serial_number.hex() for role, entry in registry.items()},
-        "ports": {role.value: entry.port_path for role, entry in registry.items()},
         "operations": [
             "UPDI programming-mode entry and reset per board",
             "read signature, serial, flash, EEPROM, fuses and lock",
@@ -72,7 +71,6 @@ def identity_plan(
     """Describe the one-board identity read an approval covers."""
     return {
         "role": role.value,
-        "port": registry[role].port_path,
         "operations": [
             "UPDI programming-mode entry and reset of one board",
             "read signature, serial, fuses and lock",
@@ -110,18 +108,21 @@ def identity_checks(identity: Identity, enrolled: EnrolledDevice) -> list[Check]
 
 def adapter_checks(
     registry: Mapping[DeviceRole, EnrolledDevice],
+    ports: Mapping[DeviceRole, str],
     accessible: Callable[[str], bool],
     unowned: Callable[[str], bool],
 ) -> list[Check]:
-    """Block when an enrolled adapter is not readable, writable and free."""
+    """Block when an enrolled board is not attached on a readable, writable and free adapter."""
     checks = []
-    for role, entry in registry.items():
-        if not accessible(entry.port_path):
-            checks.append(Check("BLOCKED", LABEL[role], "adapter missing or not readable/writable"))
-        elif not unowned(entry.port_path):
+    for role in registry:
+        if role not in ports:
+            checks.append(Check("BLOCKED", LABEL[role], "enrolled board not found by AVR serial"))
+        elif not accessible(ports[role]):
+            checks.append(Check("BLOCKED", LABEL[role], "adapter not readable/writable"))
+        elif not unowned(ports[role]):
             checks.append(Check("BLOCKED", LABEL[role], "adapter is held by another process"))
         else:
-            checks.append(Check("PASS", LABEL[role], f"adapter {entry.port_path} accessible"))
+            checks.append(Check("PASS", LABEL[role], f"adapter {ports[role]} accessible"))
     return checks
 
 

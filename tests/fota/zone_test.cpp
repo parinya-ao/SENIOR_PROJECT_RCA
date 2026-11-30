@@ -1,8 +1,8 @@
+#include "shared/fota/zone.h"
+
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
-
-#include "shared/fota/zone.h"
 
 using fota::Zone;
 using fota::ZoneEntered;

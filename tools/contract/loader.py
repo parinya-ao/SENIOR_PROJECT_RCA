@@ -96,10 +96,8 @@ def load_contract(root: Path) -> Contract:
         fingerprint=fingerprint,
         upstream_commit=commit,
         geometry=geometry,
-        receiver=derive_role(
-            "receiver", section(roles, "roles", "receiver"), geometry, embedded=False
-        ),
-        gateway=derive_role("gateway", section(roles, "roles", "gateway"), geometry, embedded=True),
+        receiver=derive_role("receiver", section(roles, "roles", "receiver"), geometry),
+        gateway=derive_role("gateway", section(roles, "roles", "gateway"), geometry),
         fuses=FuseOffsets(**{k: integer(fuses, "fuses", k) for k in sorted(fuses)}),
         sd=SdLayout(integer(sd, "sd", "sector_bytes"), integer(sd, "sd", "raw_partition_type")),
         power=PeripheralPower(

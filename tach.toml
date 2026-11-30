@@ -55,8 +55,8 @@ depends_on = ["tools.device_detection"]
 [[modules]]
 path = "tools.hil_app"
 depends_on = [
-    "tools.adapters", "tools.contract", "tools.core", "tools.device_detection", "tools.firmware",
-    "tools.fota_backup", "tools.fota_doctor", "tools.fota_gateway", "tools.fota_hil", "tools.fota_lab",
+    "tools.adapters", "tools.contract", "tools.device_detection",
+    "tools.fota_backup", "tools.fota_doctor", "tools.fota_hil", "tools.fota_lab",
     "tools.fota_monitor", "tools.fota_render", "tools.fota_scenarios",
     "tools.fota_smoke",
 ]
@@ -64,12 +64,6 @@ depends_on = [
 [[modules]]
 path = "tools.fota_doctor"
 depends_on = ["tools.adapters", "tools.contract", "tools.device_detection", "tools.fota_hil"]
-
-[[modules]]
-path = "tools.fota_gateway"
-depends_on = [
-    "tools.adapters", "tools.contract", "tools.firmware", "tools.fota_hil", "tools.generation",
-]
 
 [[modules]]
 path = "tools.fota_backup"
@@ -92,8 +86,8 @@ depends_on = ["tools.adapters", "tools.device_detection", "tools.fota_render"]
 [[modules]]
 path = "tools.fota_hil"
 depends_on = [
-    "tools.adapters", "tools.contract", "tools.device_detection", "tools.firmware", "tools.generation",
-    "tools.fota_media", "tools.fota_metrics", "tools.fota_oracle", "tools.quality",
+    "tools.adapters", "tools.device_detection", "tools.firmware", "tools.generation",
+    "tools.fota_media", "tools.fota_oracle", "tools.quality",
 ]
 
 [[modules]]
@@ -117,9 +111,20 @@ depends_on = ["tools.contract"]
 path = "tools.cli"
 depends_on = [
     "tools.bootstrap", "tools.core", "tools.firmware", "tools.generation", "tools.quality",
-    "tools.device_detection", "tools.hil_app",
+    "tools.adapters", "tools.hil_app",
 ]
 
 [[modules]]
 path = "tools.__main__"
 depends_on = ["tools.cli"]
+
+[[modules]]
+path = "tools.sender_transfer"
+depends_on = ["tools.adapters", "tools.firmware"]
+
+[[modules]]
+path = "tools.sender"
+depends_on = [
+    "tools.adapters", "tools.contract", "tools.device_detection", "tools.firmware",
+    "tools.quality", "tools.sender_transfer",
+]

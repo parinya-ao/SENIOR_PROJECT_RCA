@@ -16,14 +16,14 @@ from tools.contract.schema import Contract
 from tools.core.errors import FirmwareError
 from tools.firmware.adapters.avr_elf import image_bytes
 from tools.firmware.adapters.intel_hex import parse_intel_hex
-from tools.firmware.linked import IMAGE_SECTION, Target, inspect_elf
-from tools.generation import application, image, service
+from tools.firmware.linked import Target, inspect_elf
+from tools.generation import application, service
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "config/config.toml"
 ARTIFACTS = Path(os.environ.get("FOTA_ARTIFACTS_DIR", ROOT / "artifacts/fota"))
 MIN_CAMPAIGN = 2
-MANIFEST_SCHEMA = 2
+MANIFEST_SCHEMA = 3
 GOLDEN_FILE = "golden.bin"
 
 
@@ -105,29 +105,11 @@ def _receiver(session: Session, version: int) -> tuple[dict[str, Any], bytes]:
     return row | {"version": version, "behavior": behavior, "led_interval_ms": interval}, binary
 
 
-def build_sender(session: Session, version: int, binary: bytes) -> dict[str, Any]:
-    """Link the Sender around ``binary`` and verify its embedded payload equals it."""
-    contract, folder = session.contract, session.folder
-    gateway = contract.gateway
-    source_window = gateway.image_source
-    if source_window is None:
-        msg = "contract has no Sender embedded-image window"
-        raise FirmwareError(msg)
-    image.check_fits(
-        len(binary),
-        contract.receiver.app_region.end - contract.receiver.app_region.start,
-        source_window.start,
-        source_window.end,
-    )
-    image.write(ROOT / "generated", binary, version)
-    source = _build("sender", session.work / f"sender-v{version}")
-    row, _ = _publish(session, Target.SENDER, f"sender-v{version}", source)
-    (load,) = (item for item in row["loads"] if item["name"] == IMAGE_SECTION)
-    elf = (folder / f"sender-v{version}.elf").read_bytes()
-    if load["start"] != source_window.start or elf[load["offset"] :][: load["size"]] != binary:
-        msg = "Sender linked payload differs from the approved Receiver BIN"
-        raise FirmwareError(msg)
-    return row | {"version": version}
+def build_sender(session: Session) -> dict[str, Any]:
+    """Build the transport-only Sender; it carries no Receiver image."""
+    source = _build("sender", session.work / "sender")
+    row, _ = _publish(session, Target.SENDER, "sender", source)
+    return row
 
 
 def _golden(folder: Path, row: dict[str, Any]) -> None:
@@ -167,9 +149,8 @@ def build_set(campaign: int) -> None:
         folder = Path(temporary)
         session = Session(folder, Path(work_name), objdump, contract)
         applications: dict[str, dict[str, Any]] = {}
-        binaries: dict[int, bytes] = {}
         for version in range(campaign + 1):
-            row, binaries[version] = _receiver(session, version)
+            row, _ = _receiver(session, version)
             applications[str(version)] = row
             if version == 0:
                 _golden(folder, row)
@@ -177,10 +158,7 @@ def build_set(campaign: int) -> None:
         if len(digests) != len(applications):
             msg = "every Receiver version must produce a distinct image"
             raise FirmwareError(msg)
-        senders = {
-            str(version): build_sender(session, version, binaries[version])
-            for version in range(MIN_CAMPAIGN, campaign + 1)
-        }
+        sender = build_sender(session)
         boot_row, _ = _publish(
             session,
             Target.RECEIVER_BOOT,
@@ -191,7 +169,7 @@ def build_set(campaign: int) -> None:
             "schema_version": MANIFEST_SCHEMA,
             "upstream_commit": contract.upstream_commit,
             "applications": applications,
-            "senders": senders,
+            "sender": sender,
             "boot": boot_row,
         }
         for artifact in folder.iterdir():
