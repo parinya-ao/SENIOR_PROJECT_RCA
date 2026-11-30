@@ -4,13 +4,10 @@ import argparse
 import fcntl
 import hashlib
 import json
-import os
-import stat
-import struct
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any
 
 from tools.adapters import avrdude, board_discovery, commands
 from tools.adapters.avrdude import (
@@ -31,6 +28,8 @@ from tools.firmware.artifacts import ARTIFACTS, CONFIG, MANIFEST_SCHEMA
 from tools.fota_media import (
     KEY_BYTES,
     SECTOR_BYTES,
+    Card,
+    Stream,
     golden_header_offset,
     golden_key,
     image_header,
@@ -41,8 +40,6 @@ from tools.fota_oracle import BootOracle, TransferOracle
 from tools.generation import protocol as fota_config
 from tools.quality import gate
 
-BLKGETSIZE64 = 0x80081272
-BLKSSZGET = 0x1268
 BOOT_TIMEOUT = 45.0
 PREPARE_PROVISION = "prepare-provision"
 SUCCEEDED = "PASS"
@@ -264,31 +261,7 @@ def flash_gateway(
     gateway_program(emit, row, folder)
 
 
-def _sd_open(path: Path, *, write: bool) -> tuple[BinaryIO, int]:
-    fd = os.open(path, (os.O_RDWR | os.O_EXCL) if write else os.O_RDONLY)
-    stream = cast("BinaryIO", os.fdopen(fd, "r+b" if write else "rb", buffering=0))
-    try:
-        if not stat.S_ISBLK(os.fstat(fd).st_mode):
-            msg = "SD provisioning requires the whole block device"
-            raise ValueError(msg)
-        device = os.fstat(fd).st_rdev
-        if (
-            Path("/sys/dev/block") / f"{os.major(device)}:{os.minor(device)}" / "partition"
-        ).exists():
-            msg = "SD provisioning requires the card device rather than an individual partition"
-            raise ValueError(msg)
-        sector = struct.unpack("<I", fcntl.ioctl(fd, BLKSSZGET, b"\0" * 4))[0]
-        capacity = struct.unpack("<Q", fcntl.ioctl(fd, BLKGETSIZE64, b"\0" * 8))[0]
-        if sector != SECTOR_BYTES or capacity % SECTOR_BYTES:
-            msg = "SD block device does not use 512-byte sectors"
-            raise ValueError(msg)
-        return stream, capacity // sector
-    except BaseException:
-        stream.close()
-        raise
-
-
-def _read_at(stream: BinaryIO, start: int, size: int) -> bytes:
+def _read_at(stream: Stream, start: int, size: int) -> bytes:
     stream.seek(start)
     data = stream.read(size)
     if len(data) != size:
@@ -355,65 +328,64 @@ def _receipt_rows(manifest: dict[str, Any], config: dict[str, Any], key: bytes) 
     return [golden + b"\xff" * (-len(golden) % SECTOR_BYTES), image_header(golden, recovery_key, 0)]
 
 
-def _provision_sd(path: Path, config: dict[str, Any], desired: list[bytes]) -> list[dict[str, Any]]:
-    stream, capacity = _sd_open(path, write=False)
-    with stream:
-        try:
-            base = inspect_sd(stream, capacity, config)
-        except ValueError as exc:
-            raise PermissionError(f"SD preflight blocked: {exc}") from exc
-        storage = config["fota"]["storage"]
-        rows = []
-        for offset, data in zip(
-            (base + storage["golden_base_offset"], golden_header_offset(stream, capacity, config)),
-            desired,
-            strict=True,
-        ):
-            before = _read_at(stream, offset, len(data))
-            rows.append(
-                {
-                    "start": offset,
-                    "end": offset + len(data),
-                    "sha256_before": sha(before),
-                    "sha256": sha(data),
-                }
-            )
+def provision_sd_plan(
+    card: Card, config: dict[str, Any], desired: list[bytes]
+) -> list[dict[str, Any]]:
+    """Name the Golden slot and GOLDEN.HDR ranges on the card and hash their current bytes."""
+    try:
+        base = inspect_sd(card, card.sectors, config)
+    except ValueError as exc:
+        raise PermissionError(f"SD preflight blocked: {exc}") from exc
+    storage = config["fota"]["storage"]
+    rows = []
+    for offset, data in zip(
+        (base + storage["golden_base_offset"], golden_header_offset(card, card.sectors, config)),
+        desired,
+        strict=True,
+    ):
+        before = _read_at(card, offset, len(data))
+        rows.append(
+            {
+                "start": offset,
+                "end": offset + len(data),
+                "sha256_before": sha(before),
+                "sha256": sha(data),
+            }
+        )
     return rows
 
 
-def _write_sd(
-    path: Path, config: dict[str, Any], rows: list[dict[str, Any]], desired: list[bytes]
+def provision_sd_apply(
+    card: Card, config: dict[str, Any], rows: list[dict[str, Any]], desired: list[bytes]
 ) -> None:
-    stream, capacity = _sd_open(path, write=True)
-    with stream:
-        base = inspect_sd(stream, capacity, config)
-        storage = config["fota"]["storage"]
-        offsets = (
-            base + storage["golden_base_offset"],
-            golden_header_offset(stream, capacity, config),
-        )
-        for row, offset, data in zip(rows, offsets, desired, strict=True):
-            if (
-                row["start"] != offset
-                or row["end"] - row["start"] != len(data)
-                or sha(_read_at(stream, row["start"], len(data))) != row["sha256_before"]
-            ):
-                msg = "SD layout or approved old bytes changed"
-                raise ValueError(msg)
-        for row, data in zip(rows, desired, strict=True):
-            if row["sha256_before"] != row["sha256"]:
-                stream.seek(row["start"])
-                if stream.write(data) != len(data):
-                    msg = "short SD provisioning write"
-                    raise OSError(msg)
-        stream.flush()
-        os.fsync(stream.fileno())
-        if any(
-            _read_at(stream, row["start"], len(data)) != data
-            for row, data in zip(rows, desired, strict=True)
+    """Write the approved ranges, only if the layout and old bytes still match, then read back."""
+    base = inspect_sd(card, card.sectors, config)
+    storage = config["fota"]["storage"]
+    offsets = (
+        base + storage["golden_base_offset"],
+        golden_header_offset(card, card.sectors, config),
+    )
+    for row, offset, data in zip(rows, offsets, desired, strict=True):
+        if (
+            row["start"] != offset
+            or row["end"] - row["start"] != len(data)
+            or sha(_read_at(card, row["start"], len(data))) != row["sha256_before"]
         ):
-            msg = "SD provisioning readback differs"
+            msg = "SD layout or approved old bytes changed"
             raise ValueError(msg)
+    for row, data in zip(rows, desired, strict=True):
+        if row["sha256_before"] != row["sha256"]:
+            card.seek(row["start"])
+            if card.write(data) != len(data):
+                msg = "short SD provisioning write"
+                raise OSError(msg)
+    card.sync()
+    if any(
+        _read_at(card, row["start"], len(data)) != data
+        for row, data in zip(rows, desired, strict=True)
+    ):
+        msg = "SD provisioning readback differs"
+        raise ValueError(msg)
 
 
 def authorize(approval: str | None, plan: dict[str, Any]) -> None:
@@ -448,8 +420,8 @@ def _provision(
     manifest: dict[str, Any],
     config: dict[str, Any],
 ) -> None:
-    if args.sd_device is None or args.key_file is None:
-        msg = "provisioning requires the SD block device and an owner-only key file"
+    if args.key_file is None:
+        msg = "provisioning requires an owner-only key file"
         raise ValueError(msg)
     key = _key_file(args.key_file)
     desired = _receipt_rows(manifest, config, key)
@@ -477,8 +449,8 @@ def _provision(
     changes = {
         str(index): value for index, value in enumerate(fuses) if before.fuses[index] != value
     }
-    sd_device = args.sd_device.resolve(strict=True)
-    rows = _provision_sd(sd_device, config, desired)
+    with open_card(board_discovery.port_for(DeviceRole.TRACKER)) as card:
+        rows = provision_sd_plan(card, config, desired)
     plan = {
         "manifest_sha256": digest(manifest),
         "tracker_serial": before.sernum.hex(),
@@ -487,7 +459,7 @@ def _provision(
         "appcode": list(app_span),
         "expected_fuses": fuses.hex(),
         "fuse_writes": changes,
-        "sd_device": str(sd_device),
+        "sd_card": "on-board",
         "sd_writes": rows,
         "eeprom_write": {"range": [0, len(journal)], "sha256": sha(journal)},
         "userrow_writes": {role: sha(key) for role in key_writes},
@@ -497,7 +469,8 @@ def _provision(
         emit("hil", "stdout", f"Approval digest {digest(plan)}")
         return
     authorize(args.approval, plan)
-    _write_sd(sd_device, config, rows, desired)
+    with open_card(board_discovery.port_for(DeviceRole.TRACKER)) as card:
+        provision_sd_apply(card, config, rows, desired)
     argv = programmer_args("receiver") + same_target_args(before)
     for path, data, (start, end) in (
         (boot_hex, boot_bytes, boot_span),
@@ -590,7 +563,6 @@ def main() -> int:
     )
     parser.add_argument("--bench-ready", action="store_true")
     parser.add_argument("--approval")
-    parser.add_argument("--sd-device", type=Path)
     parser.add_argument("--key-file", type=Path)
     args = parser.parse_args()
     try:

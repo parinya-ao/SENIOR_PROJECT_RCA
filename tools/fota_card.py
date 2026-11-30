@@ -11,11 +11,18 @@ import struct
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from tools.adapters.commands import ROOT
 from tools.fota_hil import authorize, digest, sha
-from tools.fota_media import HEADER_BYTES, SECTOR_BYTES, Stream, golden_header_offset, inspect_sd
+from tools.fota_media import (
+    HEADER_BYTES,
+    SECTOR_BYTES,
+    Card,
+    Stream,
+    golden_header_offset,
+    inspect_sd,
+)
 from tools.generation import protocol as fota_config
 from tools.firmware.artifacts import CONFIG
 
@@ -42,15 +49,6 @@ with DiskImage(path) as disk:
             handle.write(bytes({HEADER_BYTES}))
             handle.sync()
 """
-
-
-class Card(Stream, Protocol):
-    """A card that can also be written."""
-
-    sectors: int
-
-    def write(self, data: bytes) -> int:
-        """Write at the position."""
 
 
 def canonical_image(path: Path) -> None:
@@ -150,6 +148,7 @@ def apply(
                 raise OSError(msg)
             offset += len(data)
             emit(f"wrote {start + done + sectors}/{start + count}")
+    card.sync()
     config = fota_config.load(CONFIG)
     inspect_sd(card, card.sectors, config)
     golden_header_offset(card, card.sectors, config)

@@ -30,6 +30,18 @@ class Stream(Protocol):
         """Read up to ``size`` bytes."""
 
 
+class Card(Stream, Protocol):
+    """A card that can also be written and made durable."""
+
+    sectors: int
+
+    def write(self, data: bytes, /) -> int:
+        """Write at the position."""
+
+    def sync(self) -> None:
+        """Make every write durable."""
+
+
 def receiver_eeprom(active: bytes, golden: bytes, config: dict[str, Any]) -> bytes:
     """Encode the canonical initial Receiver v3 A/B journal image."""
     if len(active) != HEADER_BYTES or len(golden) != HEADER_BYTES:

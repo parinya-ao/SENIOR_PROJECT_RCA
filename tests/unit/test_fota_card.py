@@ -42,6 +42,9 @@ class FakeCard:
         self.position += len(data)
         return len(data)
 
+    def sync(self) -> None:
+        pass
+
 
 @pytest.fixture(scope="module")
 def media(tmp_path_factory: pytest.TempPathFactory) -> Path:

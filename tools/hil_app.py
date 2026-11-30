@@ -316,7 +316,6 @@ def monitor(
 
 @hil_app.command("provision")
 def provision(
-    sd_device: Annotated[Path | None, typer.Option("--sd-device")] = None,
     key_file: Annotated[Path | None, typer.Option("--key-file")] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Write after approval.")] = False,
     approval: Approval = None,
@@ -326,7 +325,6 @@ def provision(
         mode="provision" if apply else "prepare-provision",
         bench_ready=True,
         approval=approval,
-        sd_device=sd_device,
         key_file=key_file,
         led_capture=None,
     )
