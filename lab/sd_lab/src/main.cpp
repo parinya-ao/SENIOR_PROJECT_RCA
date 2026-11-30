@@ -2,6 +2,7 @@
 #include <SD.h>
 #include <SPI.h>
 #include <avr128da28_device.h>
+#include <avr128da28_rail.h>
 #include <byte_codec.h>
 #include <fatfs_file.h>
 #include <stdio.h>
@@ -15,7 +16,6 @@
 #include "sd_file_check.h"
 #include "sd_power.h"
 #include "shared/debug/debug.h"
-#include "shared/rail_ramp.h"
 
 namespace {
 
@@ -139,7 +139,7 @@ struct Pins {
   }
   void LoRa(bool on) {
     if (on) {
-      fota::RampRailOn(LORA_PORT_ENABLE, LORA_MASK_ENABLE);
+      iw::avr128da28::RampRailOn(LORA_PORT_ENABLE, LORA_MASK_ENABLE);
       return;
     }
     digitalWrite(LORA_PIN_ENABLE, HIGH);
@@ -147,7 +147,7 @@ struct Pins {
   }
   void Sd(bool on) {
     if (on) {
-      fota::RampRailOn(LORA_PORT_SD_ENABLE, LORA_MASK_SD_ENABLE);
+      iw::avr128da28::RampRailOn(LORA_PORT_SD_ENABLE, LORA_MASK_SD_ENABLE);
     } else {
       digitalWrite(LORA_PIN_SD_ENABLE, HIGH);
       pinMode(LORA_PIN_SD_ENABLE, OUTPUT);

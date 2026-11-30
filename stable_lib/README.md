@@ -5,7 +5,7 @@
 
 | Library | Responsibility |
 |---|---|
-| `avr128da28` | Device primitives: NVM page flow, EEPROM, GPIO and bus routing, provisioning |
+| `avr128da28` | Device primitives: NVM page flow, EEPROM, GPIO and bus routing, rail soft-start, provisioning |
 | `core` | Byte codecs and checked ranges |
 | `crc` | CRC-16 and CRC-32 |
 | `fatfs` | Vendored FatFs and its SD block adapter |

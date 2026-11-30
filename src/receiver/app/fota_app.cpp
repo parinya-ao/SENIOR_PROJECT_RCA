@@ -5,6 +5,7 @@
 
 #include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
+#include "avr128da28_rail.h"
 #include "board_config.h"
 #include "receiver/app/fota_led.h"
 #include "receiver/app/fota_runner.h"
@@ -15,7 +16,6 @@
 // clang-format off: needs the SD library headers avr_sdk.h pulls in.
 #include "receiver/app/sd_file_io.h"
 // clang-format on
-#include "shared/rail_ramp.h"
 #include "updi_uart.h"
 
 namespace {
@@ -185,8 +185,8 @@ class TrackerHw {
     static_assert(LORA_POWER_ACTIVE_LEVEL == 0 && LORA_PIN_ENABLE == PIN_PA7 &&
                       LORA_PIN_SD_ENABLE == PIN_PD6,
                   "rail enables are active-low PA7 and PD6");
-    fota::RampRailOn(PORTA, PIN7_bm);
-    fota::RampRailOn(PORTD, PIN6_bm);
+    iw::avr128da28::RampRailOn(PORTA, PIN7_bm);
+    iw::avr128da28::RampRailOn(PORTD, PIN6_bm);
     delay(50);
     pinModeFast(LORA_PIN_IRQ, INPUT);
     pinModeFast(LORA_PIN_DIO1, INPUT);

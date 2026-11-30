@@ -4,6 +4,7 @@
 
 #include "avr128da28_nvm.h"
 #include "avr128da28_provisioning.h"
+#include "avr128da28_rail.h"
 #include "board_config.h"
 #include "receiver/app/fota_storage.h"
 #include "receiver/bootloader/fota_boot_runner.h"
@@ -43,9 +44,9 @@ class BootHw {
     pinModeFast(LORA_PIN_CS, OUTPUT);
     digitalWriteFast(LORA_PIN_SD_CS, HIGH);
     pinModeFast(LORA_PIN_SD_CS, OUTPUT);
-    digitalWriteFast(LORA_PIN_SD_ENABLE, HIGH);
-    pinModeFast(LORA_PIN_SD_ENABLE, OUTPUT);
-    digitalWriteFast(LORA_PIN_SD_ENABLE, LOW);
+    static_assert(LORA_POWER_ACTIVE_LEVEL == 0 && LORA_PIN_SD_ENABLE == PIN_PD6,
+                  "the SD rail enable is active-low PD6");
+    iw::avr128da28::RampRailOn(PORTD, PIN6_bm);
     delay(50);
     storage_ready_ = SPI.swap(LORA_SPI_ROUTE) &&
                      card.init(SPI_HALF_SPEED, LORA_PIN_SD_CS) &&
