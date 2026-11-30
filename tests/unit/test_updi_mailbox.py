@@ -72,15 +72,47 @@ def _recording(serial: Any, calls: list[str]) -> None:
         setattr(serial, name, wrapper)
 
 
-def test_reset_restarts_a_cpu_stopped_by_ocd() -> None:
-    """OCD stop-on-reset halts the core; the port must let it run before probing again."""
-    serial = _serial_updi(Target())
-    port = attach(serial)
-    calls: list[str] = []
-    _recording(serial, calls)
-    serial.updi.reset = lambda: calls.append("updi-reset")
-    port.reset()
-    assert calls == ["reset", "updi-reset", "recv1"]
+def test_reset_and_resume_runs_the_halted_core_and_waits_for_the_mailbox() -> None:
+    """After a reset the core is halted; the canonical reset resumes it and proves the mailbox."""
+    target = Target()
+    port = _port(target)
+    recovery = port.reset()
+    assert recovery.halted is True
+    assert target.resets == 1
+    assert not target.halted
+    assert port.peek(block_link.OFF_MAGIC, 1) == bytes([block_link.MAGIC])
+    assert 0 <= recovery.resume_ms <= recovery.operational_ms
+
+
+def test_reset_gives_up_after_the_timeout_without_a_second_reset() -> None:
+    """Firmware that never boots is a failure, not something extra resets can hide."""
+    target = Target()
+    port = _port(target)
+    target.restart_ok = False
+    with pytest.raises(TransportFailure) as caught:
+        port.reset(timeout=0.2)
+    assert caught.value.kind == "recovery"
+    assert target.resets == 1
+
+
+def test_reset_reports_a_core_that_halts_again_after_resume() -> None:
+    """An unexpected second halt is an error, never silently resumed again."""
+    target = Target()
+    port = _port(target)
+    target.rehalt = True
+    with pytest.raises(TransportFailure) as caught:
+        port.reset()
+    assert caught.value.kind == "recovery"
+    assert "halted again" in str(caught.value)
+
+
+def test_ordinary_access_never_resumes_an_intentionally_halted_core() -> None:
+    """Only a session start and the canonical reset run the core; reads leave a debugger halt."""
+    target = Target()
+    port = _port(target)
+    target.halted = True
+    port.peek(block_link.OFF_MAGIC, 1)
+    assert target.halted
 
 
 def test_attach_restarts_a_cpu_left_stopped_by_an_earlier_reset() -> None:

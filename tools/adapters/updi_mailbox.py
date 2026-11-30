@@ -3,11 +3,14 @@
 import importlib
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 _DIR = Path(__file__).resolve().parents[2] / "third_party/upditerm"
 LEGACY_POLL_SECONDS = 0.005
+RESET_TIMEOUT_SECONDS = 2.0
+RESET_POLL_SECONDS = 0.001
 
 
 def _vendored(name: str) -> Any:
@@ -20,10 +23,19 @@ def _vendored(name: str) -> Any:
 class TransportFailure(RuntimeError):
     """The UPDI link or the mailbox protocol failed; ``kind`` says which."""
 
-    def __init__(self, kind: Literal["transport", "block"], message: str) -> None:
+    def __init__(self, kind: Literal["transport", "block", "recovery"], message: str) -> None:
         """Keep the failing layer next to the message."""
         super().__init__(message)
         self.kind = kind
+
+
+@dataclass(frozen=True)
+class Recovery:
+    """What one canonical reset-and-resume observed."""
+
+    halted: bool  # OCD stop-on-reset was seen (the expected state after every reset)
+    resume_ms: float  # reset request until the core was running again
+    operational_ms: float  # reset request until the mailbox answered
 
 
 class MailboxPort(Protocol):
@@ -41,8 +53,8 @@ class MailboxPort(Protocol):
     def poke(self, offset: int, value: int) -> None:
         """Write one mailbox byte at ``offset`` (fault injection)."""
 
-    def reset(self) -> None:
-        """Reset the target through UPDI."""
+    def reset(self, timeout: float = ...) -> Recovery:
+        """Reset the target, resume the OCD-halted core and prove the mailbox is back."""
 
     def reattach(self) -> None:
         """Probe the mailbox again and switch block mode on."""
@@ -98,10 +110,39 @@ class UpdiMailbox:
         """Write one mailbox byte."""
         self._guard(self._link.updi.sts8, self._link.base + offset, value)
 
-    def reset(self) -> None:
-        """Reset the target and let the core run (OCD stop-on-reset halts it)."""
+    def reset(self, timeout: float = RESET_TIMEOUT_SECONDS) -> Recovery:
+        """Reset once, resume the core halted by OCD stop-on-reset, wait for the mailbox.
+
+        The only reset path of the HIL. Bounded by ``timeout``; never resets twice, so a
+        firmware that does not come back is reported, not hidden.
+        """
+        updi = self._serial.updi
+        names = sys.modules[type(self._serial).__module__]
+        started = time.monotonic()
+        deadline = started + timeout
         self._guard(self._serial.reset)
-        self._guard(self._serial.recv1, False)
+        halted = False
+        while time.monotonic() < deadline and not halted:
+            status = self._guard(updi.ldcs, names.ASI_OCD_STATUS)
+            halted = bool(status & names.OCD_STOPPED)
+            time.sleep(RESET_POLL_SECONDS)
+        resumed = time.monotonic()
+        if halted:
+            self._guard(self._serial.recv1, False)  # recv1 runs a stopped core
+        while time.monotonic() < deadline:
+            try:
+                self.reattach()
+                break
+            except OSError, TransportFailure:
+                time.sleep(RESET_POLL_SECONDS)
+        else:
+            msg = f"mailbox not operational {timeout:.1f}s after reset (halted={halted})"
+            raise TransportFailure("recovery", msg)
+        if self._guard(updi.ldcs, names.ASI_OCD_STATUS) & names.OCD_STOPPED:
+            msg = "core halted again after resume"
+            raise TransportFailure("recovery", msg)
+        done = time.monotonic()
+        return Recovery(halted, (resumed - started) * 1000.0, (done - started) * 1000.0)
 
     def reattach(self) -> None:
         """Probe again (the base is re-read, never cached) and enable block mode."""

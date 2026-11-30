@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from tools.adapters.commands import ROOT
-from tools.adapters.updi_mailbox import MailboxPort, TransportFailure, UpdiMailbox
+from tools.adapters.updi_mailbox import MailboxPort, Recovery, TransportFailure, UpdiMailbox
 from tools.contract.loader import load_contract
 from tools.firmware.domain import FirmwareFormat, FirmwareMetadata
 from tools.firmware.service import contract_mcu, validate_receiver
@@ -39,6 +39,7 @@ BUSY_PROBE_SECONDS = 6.0
 SPACE = " "
 GET_FIELDS = 4
 BUSY_FIELDS = 3
+KIND_RECOVERY = "recovery"
 PHASE_A = "A"
 FAULT_CRC, FAULT_SEQ, FAULT_SILENT = "crc", "seq", "silent"
 OP_GET, OP_ERROR, STATE_BUSY = "GET", "ERROR", "BUSY"
@@ -323,23 +324,26 @@ def mbx08_rx_stall(bench: Bench) -> Outcome:
     return _out(bench, "MBX-08", refused and bench.serves(), f"put_refused={refused}")
 
 
+def _reset_cycle(bench: Bench) -> tuple[Recovery | None, bool, str]:
+    """One canonical reset, then a handshake; a recovery failure is data, any other error raises."""
+    try:
+        recovery = bench.port.reset()
+    except TransportFailure as failure:
+        if failure.kind != KIND_RECOVERY:
+            raise
+        return None, False, str(failure)
+    return recovery, bench.serves(), ""
+
+
 def mbx09_reset(bench: Bench) -> Outcome:
-    """After a target reset the mode flag drops; reattach restores service. Time it."""
-    started = time.monotonic()
-    bench.port.reset()
-    lost = bench.port.peek(OFF_MODE, 1) == CLEAR
-    served = False
-    deadline = started + 5.0 * max(bench.scale, 0.2)
-    while time.monotonic() < deadline and not served:
-        try:
-            bench.port.reattach()
-            served = bench.serves()
-        except OSError, TransportFailure:
-            bench.sleep(0.05)
-    recovery_ms = (time.monotonic() - started) * 1000.0
+    """A reset halts the core (OCD stop-on-reset); the canonical reset resumes it and times it."""
+    recovery, served, error = _reset_cycle(bench)
+    if recovery is None:
+        return _out(bench, "MBX-09", False, error)
+    detail = f"halted={recovery.halted} recovery_ms={recovery.operational_ms:.0f}"
     return _out(
-        bench, "MBX-09", served, f"mode_dropped={lost} recovery_ms={recovery_ms:.0f}",
-        recovery_ms=recovery_ms,
+        bench, "MBX-09", served, detail,
+        recovery_ms=recovery.operational_ms, resume_ms=recovery.resume_ms,
     )  # fmt: skip
 
 
@@ -574,19 +578,13 @@ def mbx33_reset_mid_run(bench: Bench) -> Outcome:
     if isinstance(image, Outcome):
         return image
     _staged(bench, image)
-    started = time.monotonic()
-    bench.port.reset()
-    state = "?"
-    deadline = started + 10.0 * max(bench.scale, 0.2)
-    while time.monotonic() < deadline and state not in READY_STATES:
-        try:
-            bench.port.reattach()
-            _, state = _ready(bench)
-        except OSError, TransportFailure:
-            bench.sleep(0.05)
-    recovery_ms = (time.monotonic() - started) * 1000.0
+    recovery, served, error = _reset_cycle(bench)
+    if recovery is None:
+        return _out(bench, "MBX-33", False, error)
+    _, state = _ready(bench)
     return _out(
-        bench, "MBX-33", state in READY_STATES, f"state={state}", recovery_ms=recovery_ms
+        bench, "MBX-33", served and state in READY_STATES, f"state={state}",
+        recovery_ms=recovery.operational_ms,
     )  # fmt: skip
 
 
@@ -646,23 +644,18 @@ def soak(bench: Bench, seconds: float = 600.0, period_s: float = 0.5) -> Outcome
     return _stats(bench, "STRESS-SOAK", ok, total, latencies, f"over {seconds:.0f}s")
 
 
-def stress_resets(bench: Bench, n: int = 50) -> Outcome:
-    """N reset/recover cycles: recovery time from reset to the first answered handshake."""
-    times, ok = [], 0
+def stress_resets(bench: Bench, n: int = 100) -> Outcome:
+    """N canonical reset cycles: latency percentiles, halts seen and unexpected failures."""
+    times, ok, halted_seen = [], 0, 0
     for _ in range(n):
-        started = time.monotonic()
-        bench.port.reset()
-        deadline = started + 5.0 * max(bench.scale, 0.2)
-        while time.monotonic() < deadline:
-            try:
-                bench.port.reattach()
-                if bench.serves():
-                    ok += 1
-                    times.append((time.monotonic() - started) * 1000.0)
-                    break
-            except OSError, TransportFailure:
-                bench.sleep(0.05)
+        recovery, served, _error = _reset_cycle(bench)
+        if recovery is not None and served:
+            ok += 1
+            halted_seen += recovery.halted
+            times.append(recovery.operational_ms)
     extra = {
+        "halted_seen": float(halted_seen),
+        "unexpected": float(n - ok),
         "recovery_mean_ms": statistics.fmean(times) if times else 0.0,
         "recovery_max_ms": max(times, default=0.0),
     }

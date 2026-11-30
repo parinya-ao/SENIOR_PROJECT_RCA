@@ -4,13 +4,15 @@ import importlib.util
 import sys
 from typing import Any
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 DIR = Path(__file__).resolve().parents[2] / "third_party/upditerm"
 BASE = 0x5000
 SYNCH, ACK = 0x55, 0x40
+ASI_OCD_CTRLA, ASI_OCD_STATUS, ASI_RESET_REQ = 0x4, 0x5, 0x8
+OCD_RUN, RESET_VALUE = 0x02, 0x59
 
 
 def _load(name: str) -> ModuleType:
@@ -47,6 +49,10 @@ class Target:
         self.out = bytearray()
         self.frames: list[bytes] = []
         self.received: list[bytes] = []
+        self.halted = False  # OCD stop-on-reset: the core waits for ASI_OCD_CTRLA RUN
+        self.resets = 0
+        self.restart_ok = True  # False models firmware that never boots again
+        self.rehalt = False  # True models a core that halts again after being resumed
 
     def feed(self, data: bytes) -> None:
         """Feed host bytes to the model."""
@@ -78,6 +84,10 @@ class Target:
                 return False
             if op & 0x0F == block_link.CTRLA_REG:
                 self.ctrla = s[2]
+            elif op & 0x0F == ASI_RESET_REQ and s[2] == RESET_VALUE:
+                self._reset()
+            elif op & 0x0F == ASI_OCD_CTRLA and s[2] == OCD_RUN:
+                self._resume()
             del s[:3]
         elif op == 0x69:  # ST ptr, 16-bit address
             if len(s) < 4:
@@ -105,8 +115,8 @@ class Target:
                 self.pointer += 1
             del s[:2]
             self.repeat = 0
-        elif op & 0xE0 == 0x80:  # LDCS: OCD status and message read as idle
-            self.out.append(0)
+        elif op & 0xE0 == 0x80:  # LDCS: only ASI_OCD_STATUS carries state (bit 0: stopped)
+            self.out.append(int(self.halted) if op & 0x0F == ASI_OCD_STATUS else 0)
             del s[:2]
             return True
         elif op == 0x04:  # LDS, 16-bit address
@@ -126,6 +136,20 @@ class Target:
             raise AssertionError(msg)
         self.firmware()
         return True
+
+    def _reset(self) -> None:
+        """A reset clears the mailbox and halts the core because OCD stop-on-reset is on."""
+        self.resets += 1
+        self.halted = True
+        self.mem[BASE : BASE + 400] = bytes(400)
+        self.mem[0x1C] = self.mem[0x1D] = 0
+
+    def _resume(self) -> None:
+        """OCD RUN lets the firmware boot and publish its mailbox again."""
+        self.halted = self.rehalt
+        if self.restart_ok:
+            self.mem[0x1C], self.mem[0x1D] = BASE & 0xFF, BASE >> 8
+            self.mem[BASE] = block_link.MAGIC
 
     def firmware(self) -> None:
         """What the Gateway does between host operations."""
@@ -151,6 +175,7 @@ class FakeSerial:
         """Attach the model."""
         self.target = target
         self.inbox = bytearray()
+        self.dev = SimpleNamespace(baudrate=115200)
 
     def send(self, data: bytes) -> None:
         """Echo and answer."""

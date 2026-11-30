@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tools import mailbox_hil as hil
-from tools.adapters.updi_mailbox import TransportFailure
+from tools.adapters.updi_mailbox import Recovery, TransportFailure
 
 SERIAL = "42032240221023150129012600000000"
 OFF_MODE, OFF_RX_FULL, OFF_TX_FULL, OFF_TX_LEN, OFF_RX_LEN, OFF_RX, OFF_TX = 1, 2, 3, 4, 5, 6, 261
@@ -29,6 +29,8 @@ class FakeGateway:
         self.calls = 0
         self.legacy: bytes = b""
         self.armed: str | None = None
+        self.resets = 0
+        self.dead = False
         self.pending: tuple[str, float] | None = None  # reply waiting for tx, with its deadline
 
     def _service(self) -> None:
@@ -123,10 +125,14 @@ class FakeGateway:
             self.mem[OFF_RX_FULL] = 0  # firmware releases an empty block
         self._service()
 
-    def reset(self) -> None:
-        """Target reset clears the mailbox mode."""
+    def reset(self, timeout: float = 2.0) -> Recovery:
+        """Canonical reset: the firmware restarts with block mode on, or never comes back."""
         self._tick()
-        self.mem[OFF_MODE] = 0
+        self.resets += 1
+        if self.dead:
+            raise TransportFailure("recovery", "mailbox not operational after reset")
+        self.mem[OFF_MODE] = 1
+        return Recovery(halted=True, resume_ms=3.0, operational_ms=9.0)
 
     def reattach(self) -> None:
         """Probe and enable."""
@@ -328,3 +334,30 @@ def test_soak_runs_for_its_period(bench: hil.Bench) -> None:
     outcome = hil.soak(bench, seconds=2.0, period_s=0.5)
     assert outcome.verdict is hil.Verdict.PASS
     assert outcome.metrics["n"] >= 3
+
+
+def test_reset_checks_use_the_canonical_reset_exactly_once_each(bench: hil.Bench) -> None:
+    """MBX-09 resets once and reports the halt it saw and the recovery time."""
+    outcome = hil.mbx09_reset(bench)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert bench.port.resets == 1  # type: ignore[attr-defined]
+    assert outcome.metrics["resume_ms"] == 3.0
+
+
+def test_firmware_that_never_returns_is_a_fail_not_blocked(bench: hil.Bench) -> None:
+    """A genuine recovery failure is a FAIL row; nothing retries or resets again."""
+    bench.port.dead = True  # type: ignore[attr-defined]
+    outcome = hil.mbx09_reset(bench)
+    assert outcome.verdict is hil.Verdict.FAIL
+    assert bench.port.resets == 1  # type: ignore[attr-defined]
+
+
+def test_stress_resets_count_every_failure_and_percentiles(bench: hil.Bench) -> None:
+    """100 cycles: success rate, latency percentiles and unexpected failures are reported."""
+    outcome = hil.stress_resets(bench, 100)
+    assert outcome.verdict is hil.Verdict.PASS
+    assert outcome.metrics["ok"] == 100
+    assert outcome.metrics["unexpected"] == 0
+    assert outcome.metrics["halted_seen"] == 100
+    assert outcome.metrics["p99"] == 9.0
+    assert bench.port.resets == 100  # type: ignore[attr-defined]
