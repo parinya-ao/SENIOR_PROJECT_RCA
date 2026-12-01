@@ -13,6 +13,24 @@ static_assert(MAPPED_EEPROM_SIZE == DeviceLayout::kEepromBytes,
               "AVR128DA28 EEPROM geometry must remain 512 bytes");
 #endif
 
+#if defined(__AVR__)
+namespace {
+
+// Interrupts are off only for the CCP-unlocked command write. The 11 ms
+// programming wait runs with them as the caller left them, so the millis() tick
+// is not lost (it was: one pending TCB flag stood for up to 11 missed ticks per
+// byte).
+template <uint8_t kCommand>
+inline void NvmCommand() noexcept {
+  const uint8_t sreg = SREG;
+  cli();
+  _PROTECTED_WRITE_SPM(NVMCTRL.CTRLA, kCommand);
+  SREG = sreg;
+}
+
+}  // namespace
+#endif
+
 PlatformResult ReadEeprom(uint16_t offset, uint8_t* destination,
                           uint16_t length) noexcept {
 #if defined(__AVR__)
@@ -43,9 +61,7 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
     return PlatformResult::kInvalidArgument;
   }
   for (uint16_t index = 0U; index < length; ++index) {
-    const uint8_t sreg = SREG;
-    cli();
-    _PROTECTED_WRITE_SPM(NVMCTRL.CTRLA, NVMCTRL_CMD_EEERWR_gc);
+    NvmCommand<NVMCTRL_CMD_EEERWR_gc>();
     // P10-AVR-001: write through the AVR memory-mapped EEPROM window.
     *reinterpret_cast<volatile uint8_t*>(MAPPED_EEPROM_START + offset +
                                          index) =  // P10-AVR-001
@@ -55,8 +71,7 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
          ++poll) {
       if ((NVMCTRL.STATUS & NVMCTRL_ERROR_gm) != 0U) {
         NVMCTRL.STATUS = NVMCTRL_ERROR_gm;
-        _PROTECTED_WRITE_SPM(NVMCTRL.CTRLA, NVMCTRL_CMD_NONE_gc);
-        SREG = sreg;
+        NvmCommand<NVMCTRL_CMD_NONE_gc>();
         return PlatformResult::kHardwareError;
       }
       if ((NVMCTRL.STATUS & NVMCTRL_EEBUSY_bm) == 0U) {
@@ -65,12 +80,10 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
       }
     }
     if (!ready) {
-      _PROTECTED_WRITE_SPM(NVMCTRL.CTRLA, NVMCTRL_CMD_NONE_gc);
-      SREG = sreg;
+      NvmCommand<NVMCTRL_CMD_NONE_gc>();
       return PlatformResult::kBusy;
     }
-    _PROTECTED_WRITE_SPM(NVMCTRL.CTRLA, NVMCTRL_CMD_NONE_gc);
-    SREG = sreg;
+    NvmCommand<NVMCTRL_CMD_NONE_gc>();
     // P10-AVR-001: verify through the same memory-mapped EEPROM window.
     if (*reinterpret_cast<volatile uint8_t*>(MAPPED_EEPROM_START + offset +
                                              index) !=

@@ -9,11 +9,13 @@ namespace fake_eeprom {
 uint8_t bytes[kSize];
 size_t write_budget = SIZE_MAX;
 size_t bytes_written = 0U;
+bool erase_on_cut = false;
 
 void Reset() {
   memset(bytes, 0xFF, sizeof bytes);
   write_budget = SIZE_MAX;
   bytes_written = 0U;
+  erase_on_cut = false;
 }
 
 }  // namespace fake_eeprom
@@ -38,6 +40,9 @@ PlatformResult WriteEepromVerified(uint16_t offset, const uint8_t* source,
   }
   for (uint16_t index = 0U; index < length; ++index) {
     if (fake_eeprom::write_budget == 0U) {
+      if (fake_eeprom::erase_on_cut) {
+        fake_eeprom::bytes[offset + index] = 0xFFU;
+      }
       return PlatformResult::kHardwareError;
     }
     --fake_eeprom::write_budget;

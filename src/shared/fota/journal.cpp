@@ -24,6 +24,25 @@ constexpr uint16_t kSlotOffsets[2] = {0U, kJournalSlotBytes};
 
 bool Done(PlatformResult result) { return result == PlatformResult::kOk; }
 
+// Program only bytes that differ. A matching byte is already what a verified
+// write would leave, and each programmed byte costs one erase-write (about 11
+// ms on the AVR128DA28). The caller's order (invalidate first, commit last) is
+// unchanged.
+bool WriteChanged(uint16_t offset, const uint8_t* data, uint16_t length) {
+  for (uint16_t index = 0U; index < length; ++index) {
+    const uint16_t at = static_cast<uint16_t>(offset + index);
+    uint8_t current = 0U;
+    if (!Done(ReadEeprom(at, &current, 1U))) {
+      return false;
+    }
+    if ((current != data[index]) &&
+        !Done(WriteEepromVerified(at, &data[index], 1U))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 FotaStatus Journal::Configure(uint16_t payload_size, uint8_t version) {
@@ -113,21 +132,18 @@ FotaStatus Journal::WriteRecord(uint16_t base, uint32_t generation,
   const uint16_t trailer =
       static_cast<uint16_t>(base + kJournalHeaderBytes + payload_size_);
   tail[2] = kJournalErased;
-  const bool invalidated = Done(
-      WriteEepromVerified(static_cast<uint16_t>(trailer + 2U), &tail[2], 1U));
+  const bool invalidated =
+      WriteChanged(static_cast<uint16_t>(trailer + 2U), &tail[2], 1U);
   const bool body =
-      invalidated &&
-      Done(WriteEepromVerified(base, head, kJournalHeaderBytes)) &&
-      Done(
-          WriteEepromVerified(static_cast<uint16_t>(base + kJournalHeaderBytes),
-                              payload, payload_size_)) &&
-      Done(WriteEepromVerified(trailer, tail, 2U));
+      invalidated && WriteChanged(base, head, kJournalHeaderBytes) &&
+      WriteChanged(static_cast<uint16_t>(base + kJournalHeaderBytes), payload,
+                   payload_size_) &&
+      WriteChanged(trailer, tail, 2U);
   if (!body) {
     return FotaStatus::kStorageFailure;
   }
   const uint8_t committed = kJournalCommitted;
-  return Done(WriteEepromVerified(static_cast<uint16_t>(trailer + 2U),
-                                  &committed, 1U))
+  return WriteChanged(static_cast<uint16_t>(trailer + 2U), &committed, 1U)
              ? FotaStatus::kOk
              : FotaStatus::kStorageFailure;
 }
