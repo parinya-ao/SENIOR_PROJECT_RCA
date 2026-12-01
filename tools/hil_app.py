@@ -44,6 +44,10 @@ ROLE_KEYS = {"sender": "gateway", "receiver": "receiver"}
 EXIT_INTERRUPTED = 130
 Approval = Annotated[str | None, typer.Option("--approval", help="Approved plan digest.")]
 BackupRoot = Annotated[Path, typer.Option("--backup-root", help="Verified backup directory.")]
+Provisioned = Annotated[
+    bool,
+    typer.Option("--provisioned", help="The Receiver already carries its provisioned BOOTSIZE."),
+]
 Suite = Annotated[str | None, typer.Option("--suite", help="smoke|e2e|rf|recovery|security|all")]
 Case = Annotated[str | None, typer.Option("--case", help="One named scenario case.")]
 Verbosity = Annotated[str, typer.Option("--verbosity", help="INFO, DEBUG or TRACE.")]
@@ -319,6 +323,13 @@ def provision(
     key_file: Annotated[Path | None, typer.Option("--key-file")] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Write after approval.")] = False,
     approval: Approval = None,
+    reprovision: Annotated[
+        bool,
+        typer.Option(
+            "--reprovision",
+            help="Factory-reset a provisioned Receiver; the digest covers its old journal.",
+        ),
+    ] = False,
 ) -> None:
     """Prepare (default) or apply the approved Receiver provisioning."""
     args = Namespace(
@@ -327,6 +338,7 @@ def provision(
         approval=approval,
         key_file=key_file,
         led_capture=None,
+        reprovision=reprovision,
     )
     status, reason = fota_hil.execute(commands.terminal_emit, args)
     typer.echo(f"{status} {reason}")
@@ -511,11 +523,15 @@ def flash_gateway(
 
 
 @hil_app.command("lab-flash")
-def lab_flash(approval: Approval = None, backup_root: BackupRoot = BACKUP_ROOT) -> None:
+def lab_flash(
+    approval: Approval = None,
+    backup_root: BackupRoot = BACKUP_ROOT,
+    provisioned: Provisioned = False,
+) -> None:
     """Write the lab SD probe image to the Receiver after approval."""
     out = _renderer("lab-flash")
     try:
-        plan = fota_lab.lab_plan(root=backup_root)
+        plan = fota_lab.lab_plan(root=backup_root, provisioned=provisioned)
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", f"cannot prepare original Receiver image or backup: {exc}")
         raise typer.Exit(EXIT_BLOCKED) from exc
@@ -524,7 +540,9 @@ def lab_flash(approval: Approval = None, backup_root: BackupRoot = BACKUP_ROOT) 
         out.status("INFO", "LAB", f"Approval digest {fota_hil.digest(dict(plan))}")
         raise typer.Exit(EXIT_BLOCKED)
     try:
-        fota_lab.flash_lab(commands.terminal_emit, approval, root=backup_root)
+        fota_lab.flash_lab(
+            commands.terminal_emit, approval, root=backup_root, provisioned=provisioned
+        )
     except PermissionError as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc
@@ -535,16 +553,19 @@ def lab_flash(approval: Approval = None, backup_root: BackupRoot = BACKUP_ROOT) 
 
 
 @hil_app.command("lab-backup")
-def lab_backup(backup_root: BackupRoot = BACKUP_ROOT) -> None:
+def lab_backup(backup_root: BackupRoot = BACKUP_ROOT, provisioned: Provisioned = False) -> None:
     """Verify the original Receiver and privately back up its memory without board writes."""
     out = _renderer("lab-backup")
     try:
-        target = fota_lab.original_receiver()
-        hashes = fota_lab.backup_original(commands.terminal_emit, target, backup_root)
+        target = fota_lab.original_receiver(provisioned=provisioned)
+        hashes = fota_lab.backup_original(
+            commands.terminal_emit, target, backup_root, provisioned=provisioned
+        )
     except (OSError, ValueError) as exc:
         out.status("BLOCK", "LAB", str(exc))
         raise typer.Exit(EXIT_BLOCKED) from exc
-    out.status("PASS", "LAB", f"{target.serial_number.hex()} BOOTSIZE=0x00")
+    boot = load_contract(ROOT).fuses.bootsize_offset
+    out.status("PASS", "LAB", f"{target.serial_number.hex()} BOOTSIZE={target.fuses[boot]:#04x}")
     for name, value in hashes.items():
         out.status("PASS", "BACKUP", f"{name} sha256 {value}")
 

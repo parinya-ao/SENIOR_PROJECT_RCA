@@ -123,6 +123,22 @@ def _target_fuses(legacy: bytes, config: dict[str, Any]) -> bytes:
     return bytes(fuses)
 
 
+def provisioned_fuses(enrolled: bytes) -> bytes:
+    """Return the fuses a provisioned Receiver carries: enrollment plus the contract's BOOTSIZE."""
+    return _target_fuses(enrolled, fota_config.load(CONFIG))
+
+
+def _starting_fuses(enrolled: bytes, config: dict[str, Any], *, reprovision: bool) -> bytes:
+    """Return the fuses the Receiver must carry before provisioning; never a fuse change."""
+    return _target_fuses(enrolled, config) if reprovision else enrolled
+
+
+def _require_journal(eeprom: bytes, *, reprovision: bool) -> None:
+    if not reprovision and eeprom != b"\xff" * len(eeprom):
+        msg = "initial V1 provisioning requires an erased Tracker journal; use --reprovision"
+        raise ValueError(msg)
+
+
 def exact_hex(
     row: dict[str, Any], limits: tuple[int, int], folder: Path = ARTIFACTS
 ) -> tuple[Path, bytes]:
@@ -425,8 +441,12 @@ def _provision(
         raise ValueError(msg)
     key = _key_file(args.key_file)
     desired = _receipt_rows(manifest, config, key)
+    reprovision = bool(getattr(args, "reprovision", False))
     before = read_snapshot(
-        emit, "receiver", expected_fuses=enrolled_fuses("receiver"), label="tracker-before"
+        emit,
+        "receiver",
+        expected_fuses=_starting_fuses(enrolled_fuses("receiver"), config, reprovision=reprovision),
+        label="tracker-before",
     )
     gateway = read_snapshot(
         emit, "gateway", expected_fuses=enrolled_fuses("gateway"), label="gateway-before"
@@ -434,9 +454,7 @@ def _provision(
     snapshots = {"receiver": before, "gateway": gateway}
     userrows = {role: _read_userrow(emit, role, snap) for role, snap in snapshots.items()}
     key_writes = userrow_actions(userrows, key)
-    if before.eeprom != b"\xff" * len(before.eeprom):
-        msg = "initial V1 provisioning requires an erased Tracker journal"
-        raise ValueError(msg)
+    _require_journal(before.eeprom, reprovision=reprovision)
     boot = manifest["boot"]
     app = manifest["applications"]["1"]
     boot_span = (0, int(config["fota"]["bootloader"]["app_start"]))
@@ -454,6 +472,7 @@ def _provision(
     plan = {
         "manifest_sha256": digest(manifest),
         "tracker_serial": before.sernum.hex(),
+        "reprovision": reprovision,
         "mcu_before_sha256": {name: sha(data) for name, data in asdict(before).items()},
         "boot": list(boot_span),
         "appcode": list(app_span),
