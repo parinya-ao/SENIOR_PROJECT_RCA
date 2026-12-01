@@ -44,3 +44,15 @@ The Receiver booted into Idle with a valid active v2 journal, matching session a
 Session `0x0000000F` accepted START at 215.184 s. The durable acknowledgements for zero-based pages 0 and 43 took 641 ms and 210 ms. The Gateway reached 149/154 at 670.793 s and 154/154 at 687.899 s, with all 78,790 bytes durable. INSTALL began at 687.948 s. The authenticated `VERIFIED` result arrived at 778.565 s and matched session `0x0000000F`, version 3, and CRC32 `015A1F0D`. Sender exited zero. Acknowledgement latencies were 199–712 ms with a 209 ms median. Four Gateway retries recovered. [Sender trace](20261201T065400Z-v3-nwr-nopoll-sender.log)
 
 The Receiver booted into Idle with a valid active v3 journal, matching session and CRC32, and a clear post-boot SD breadcrumb. LED edge intervals were 2,004.36 ms and 2,007.71 ms. The Receiver probe was closed before v4. This is the second verified physical installation. [Receiver handoff](20261201-v3-installed-receiver.json)
+
+### A v3 → B v4
+
+The approved digest was `78799d74ba2eb9190d36dee177eb2af415ad19735793ceed25d3aff684f00774` (dry run: [v4 dry run](20261201-v4-dry-run.log)). Session `0x00000010` accepted START at 214.979 s. The durable acknowledgements for zero-based pages 0 and 43 took 642 ms and 209 ms. The Gateway reached 149/154 at 662.918 s and 154/154 at 680.017 s, with all 78,790 bytes durable, and entered `wait-result` at 680.065 s. The authenticated `VERIFIED` result arrived at 770.605 s and matched session `0x00000010`, size 78,790 bytes, version 4, and CRC32 `39AE3BDB`. Sender exited zero. Acknowledgement latencies were 199–712 ms with a 209 ms median. The Gateway recorded one retry, on the 37th page acknowledgement, and the page was subsequently durable. [Sender trace](20261201T070740Z-v4-nwr-nopoll-sender.log)
+
+The Receiver, probed read-only over UPDI after RF was closed, was in state 0 with no failed state, reset cause `0x00`, an active journal of kind 3 at generation 478 with session `0x10`, version 4, and CRC32 `39AE3BDB`, and an SD failure count of 0. LED edge intervals were 193.51–204.21 ms over nine intervals. The Receiver probe was closed afterwards. This is the third verified physical installation. [Receiver handoff](20261201-v4-installed-receiver.json)
+
+### Campaign verdict
+
+All three ordered LoRa installations passed with 154/154 durable pages, matching authenticated results and the expected LED timing. The three successful exchanges ran without Receiver UPDI polling, manual resets, or UPDI flashing. [Provisioning readback and offline gate](20261201-nwr-provisioning-readback.txt)
+
+The Gateway reported six recovered retries across the three exchanges. Its trace does not identify the per-fragment NACK or timeout reason. The post-boot SD breadcrumbs were clear and all pages reached durable acknowledgement. The electrical SPI waveform was unobserved during RF.
