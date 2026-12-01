@@ -592,6 +592,40 @@ void BlackoutExhaustsRetriesWithoutInstall(uint32_t sender_packets_before) {
   assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
 }
 
+// A Sender that gave up mid-transfer leaves the Receiver waiting; a restarted
+// Sender with a newer session must be able to finish the update.
+void AbortedSessionIsSupersededByNewSend() {
+  SdCard sd;
+  Provision(sd);
+  World world;
+  world.fault.blackout_sender_after = 6U;
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 200000UL);
+  assert(sender.context().state == SenderState::kError);
+  assert(receiver.context().state == ReceiverState::kReceiving);
+  const uint32_t abandoned = receiver.context().session;
+
+  world.fault.blackout_sender_after = 0U;
+  SenderRunner<SenderHw> restarted(sender_hw);
+  e2e_eeprom::Select(kSenderBank);
+  assert(restarted.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(restarted.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, restarted, receiver, receiver_hw, 200000UL);
+  assert(receiver_hw.reset_requested);
+  assert(receiver.context().state == ReceiverState::kRebooting);
+  assert(receiver.context().session > abandoned);
+  InstallStaged(sd, false);
+  assert(AppliedUpdateMatches());
+}
+
 void TamperedStageHasSafeFallback(bool corrupt_active) {
   SdCard sd;
   Provision(sd);
@@ -854,6 +888,7 @@ int main(int argc, char** argv) {
   BlackoutExhaustsRetriesWithoutInstall(1U);
   BlackoutExhaustsRetriesWithoutInstall(2U);
   BlackoutExhaustsRetriesWithoutInstall(6U);
+  AbortedSessionIsSupersededByNewSend();
   TamperedStageHasSafeFallback(false);
   TamperedStageHasSafeFallback(true);
   PowerCutDuringSecondStagedPageResumesCheckpoint();

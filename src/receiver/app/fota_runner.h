@@ -210,7 +210,9 @@ class ReceiverRunner {
     event.size = header.firmware_size;
     event.fresh = Fresh(header, packet);
     memcpy(event.image.bytes, packet, config::kHeaderSize);
-    if (context_.state == ReceiverState::kIdle && event.fresh) {
+    if ((context_.state == ReceiverState::kIdle ||
+         StartSupersedes(context_, event)) &&
+        event.fresh) {
       candidate_.present = true;
       memcpy(candidate_.bytes, packet, config::kHeaderSize);
       candidate_header_ = header;
