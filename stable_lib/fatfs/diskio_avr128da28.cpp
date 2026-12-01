@@ -4,6 +4,8 @@
 // Bridges FatFs block operations to the AVR128DA28 SD transport.
 #include "diskio_avr128da28.h"
 
+volatile SdFailure sd_failure;
+
 namespace {
 
 constexpr uint8_t CMD0 = 0;           /* GO_IDLE_STATE */
@@ -62,6 +64,28 @@ void cs_deselect() {
   SPI.transfer(0xFF);
 }
 
+// Failure breadcrumb state. Normal operation stores one flag per command and
+// one byte per read; the rest runs on failure paths only.
+bool command_not_ready = false;
+uint8_t last_token = 0xFF;
+
+void note_failure(uint8_t command, SdStage stage, uint8_t value, LBA_t sector) {
+  if (sd_failure.streak == 0U) {
+    sd_failure.first_stage = static_cast<uint8_t>(stage);
+    sd_failure.first_value = value;
+    sd_failure.first_command = command;
+    sd_failure.first_sector = static_cast<uint32_t>(sector);
+  }
+  if (sd_failure.streak != 0xFFU) {
+    sd_failure.streak = static_cast<uint8_t>(sd_failure.streak + 1U);
+  }
+  sd_failure.stage = static_cast<uint8_t>(stage);
+  sd_failure.value = value;
+  sd_failure.command = command;
+  sd_failure.sector = static_cast<uint32_t>(sector);
+  sd_failure.count = static_cast<uint8_t>(sd_failure.count + 1U);
+}
+
 bool wait_ready() {
   const unsigned long start = millis();
   for (uint32_t poll = 0U; poll < max_polls(READY_WAIT_MS); ++poll) {
@@ -86,6 +110,7 @@ bool select_card() {
 }
 
 uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
+  command_not_ready = false;
   cs_deselect();
   // A card still in power-up state holds DO low until it receives CMD0 (seen on
   // the Receiver board), so CMD0 cannot wait for DO to read ready first.
@@ -93,6 +118,7 @@ uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
     cs_select();
     SPI.transfer(0xFF);
   } else if (!select_card()) {
+    command_not_ready = true;
 #ifdef FATFS_SD_LAB_TRACE
     sd_lab_command(cmd, 0xFF);
 #endif
@@ -115,7 +141,8 @@ uint8_t send_command_raw(uint8_t cmd, uint32_t arg) {
     res = SPI.transfer(0xFF);
     // While DO is released by a card that was holding it low, the first byte
     // can be a half-low fragment (0x3F on the Receiver board) ahead of the real
-    // R1. After CMD0 the only valid R1 is idle (0x01), so wait for exactly that.
+    // R1. After CMD0 the only valid R1 is idle (0x01), so wait for exactly
+    // that.
     if (cmd == CMD0 ? res == 0x01U : (res & 0x80U) == 0U) {
       break;
     }
@@ -152,6 +179,7 @@ bool read_data_block(BYTE* buff, UINT count) {
       break;
     }
   }
+  last_token = token;
   if (token != DATA_START_TOKEN) {
     return false;
   }
@@ -232,8 +260,10 @@ bool csd_sectors(const uint8_t* csd, bool block_addressed, uint32_t& sectors) {
     return false;
   }
   const uint32_t c_size = (static_cast<uint32_t>(csd[6] & 0x03U) << 10U) |
-                          (static_cast<uint32_t>(csd[7]) << 2U) | (csd[8] >> 6U);
-  const uint8_t c_size_mult = static_cast<uint8_t>(((csd[9] & 0x03U) << 1U) | (csd[10] >> 7U));
+                          (static_cast<uint32_t>(csd[7]) << 2U) |
+                          (csd[8] >> 6U);
+  const uint8_t c_size_mult =
+      static_cast<uint8_t>(((csd[9] & 0x03U) << 1U) | (csd[10] >> 7U));
   sectors = (c_size + 1U) << (c_size_mult + 2U + read_bl_len - 9U);
   return true;
 }
@@ -333,13 +363,24 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
   SPI.beginTransaction(kFullSpiSettings);
   DRESULT result = RES_OK;
   for (UINT remaining = count; remaining > 0U; --remaining) {
-    if (send_command(CMD17, command_argument(sector)) != 0U ||
-        !read_data_block(buff, 512)) {
+    const uint8_t r1 = send_command(CMD17, command_argument(sector));
+    if (r1 != 0U) {
+      note_failure(CMD17,
+                   command_not_ready ? kSdStageNotReady : kSdStageCommand, r1,
+                   sector);
+      result = RES_ERROR;
+      break;
+    }
+    if (!read_data_block(buff, 512)) {
+      note_failure(CMD17, kSdStageDataToken, last_token, sector);
       result = RES_ERROR;
       break;
     }
     buff += 512;
     sector++;
+  }
+  if (result == RES_OK) {
+    sd_failure.streak = 0U;
   }
   cs_deselect();
   SPI.endTransaction();
@@ -365,7 +406,11 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
   SPI.beginTransaction(kFullSpiSettings);
   DRESULT result = RES_OK;
   for (UINT remaining = count; remaining > 0U; --remaining) {
-    if (send_command(CMD24, command_argument(sector)) != 0U) {
+    const uint8_t r1 = send_command(CMD24, command_argument(sector));
+    if (r1 != 0U) {
+      note_failure(CMD24,
+                   command_not_ready ? kSdStageNotReady : kSdStageCommand, r1,
+                   sector);
       result = RES_ERROR;
       break;
     }
@@ -379,14 +424,17 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
 
     uint8_t resp = SPI.transfer(0xFF);
     if ((resp & DATA_RESP_MASK) != DATA_RESP_ACCEPTED) {
+      note_failure(CMD24, kSdStageDataResponse, resp, sector);
       result = RES_ERROR;
       break;
     }
 
     const unsigned long start = millis();
     bool ready = false;
+    uint8_t busy_byte = 0x00;
     for (uint32_t poll = 0U; poll < max_polls(WRITE_BUSY_TIMEOUT_MS); ++poll) {
-      if (SPI.transfer(0xFF) != 0x00) {
+      busy_byte = SPI.transfer(0xFF);
+      if (busy_byte != 0x00) {
         ready = true;
         break;
       }
@@ -395,6 +443,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
       }
     }
     if (!ready) {
+      note_failure(CMD24, kSdStageBusy, busy_byte, sector);
       result = RES_ERROR;
       break;
     }
@@ -404,6 +453,9 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
 
     buff += 512;
     sector++;
+  }
+  if (result == RES_OK) {
+    sd_failure.streak = 0U;
   }
   cs_deselect();
   SPI.endTransaction();

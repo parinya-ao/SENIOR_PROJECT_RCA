@@ -856,6 +856,106 @@ void MultiSector() {
   CHECK(!sd_model.cs_low);
 }
 
+void FailureDiagnostics() {
+  static BYTE data[512];
+  Fill(data, sizeof data, 5);
+  const auto stage = [] { return static_cast<unsigned>(sd_failure.stage); };
+
+  CASE("DIAG-01 Rejected write command records its R1");
+  Up();
+  const unsigned before = sd_failure.count;
+  sd_model.force_r1[24] = 0x04;
+  CHECK(disk_write(0, data, 9, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageCommand && sd_failure.value == 0x04U);
+  CHECK(sd_failure.command == 24U && sd_failure.sector == 9U);
+  CHECK(sd_failure.count == static_cast<uint8_t>(before + 1U));
+
+  CASE("DIAG-02 Rejected data block records the response token");
+  Up();
+  sd_model.write_resp = 0x0D;
+  CHECK(disk_write(0, data, 11, 1) == RES_ERROR);
+  // The token is recorded as the card sent it; only its low five bits are
+  // defined.
+  CHECK(stage() == kSdStageDataResponse && (sd_failure.value & 0x1FU) == 0x0DU);
+  CHECK(sd_failure.command == 24U && sd_failure.sector == 11U);
+
+  CASE("DIAG-03 Missing data response records 0xFF");
+  Up();
+  sd_model.no_write_resp = true;
+  CHECK(disk_write(0, data, 12, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageDataResponse && sd_failure.value == 0xFFU);
+
+  CASE("DIAG-04 Busy after the block, then not ready before the next command");
+  Up();
+  CHECK(disk_write(0, data, 5, 1) ==
+        RES_OK);  // a success ends any earlier streak
+  sd_model.write_busy = SdModel::kForever;
+  CHECK(disk_write(0, data, 13, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageBusy && sd_failure.value == 0x00U);
+  CHECK(sd_failure.sector == 13U);
+  CHECK(disk_write(0, data, 14, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageNotReady && sd_failure.value == 0xFFU);
+  CHECK(sd_failure.sector == 14U);
+  // The streak keeps the failure that started it, not only the last one.
+  CHECK(sd_failure.streak == 2U);
+  CHECK(sd_failure.first_stage == kSdStageBusy && sd_failure.first_value == 0U);
+  CHECK(sd_failure.first_command == 24U && sd_failure.first_sector == 13U);
+
+  CASE("DIAG-05 Failure of the second sector names that sector");
+  Up();
+  sd_model.fail_after = sd_model.block_cmds + 1U;
+  static BYTE pair[1024];
+  Fill(pair, sizeof pair, 6);
+  CHECK(disk_write(0, pair, 20, 2) == RES_ERROR);
+  CHECK(sd_failure.command == 24U && sd_failure.sector == 21U);
+
+  CASE("DIAG-06 Rejected read command records its R1");
+  Up();
+  sd_model.force_r1[17] = 0x04;
+  CHECK(disk_read(0, data, 7, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageCommand && sd_failure.value == 0x04U);
+  CHECK(sd_failure.command == 17U && sd_failure.sector == 7U);
+
+  CASE("DIAG-07 Missing read token records the byte seen");
+  Up();
+  sd_model.no_token = true;
+  CHECK(disk_read(0, data, 8, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageDataToken && sd_failure.value == 0xFFU);
+  Up();
+  sd_model.bad_token = 0x01;
+  CHECK(disk_read(0, data, 8, 1) == RES_ERROR);
+  CHECK(stage() == kSdStageDataToken && sd_failure.value == 0x01U);
+
+  CASE("DIAG-08 Successful calls leave the record alone");
+  Up();
+  const unsigned kept = sd_failure.count;
+  const unsigned kept_stage = stage();
+  CHECK(disk_write(0, data, 30, 1) == RES_OK);
+  CHECK(disk_read(0, data, 30, 1) == RES_OK);
+  CHECK(sd_failure.count == kept && stage() == kept_stage);
+  CHECK(sd_failure.streak == 0U);
+
+  CASE("DIAG-09 A new streak starts at its own first failure");
+  Up();
+  sd_model.force_r1[24] = 0x04;
+  CHECK(disk_write(0, data, 40, 1) == RES_ERROR);
+  CHECK(sd_failure.streak == 1U && sd_failure.first_stage == kSdStageCommand);
+  CHECK(sd_failure.first_value == 0x04U && sd_failure.first_sector == 40U);
+  sd_model.force_r1[24] = -1;
+  sd_model.write_resp = 0x0D;
+  CHECK(disk_write(0, data, 41, 1) == RES_ERROR);
+  CHECK(sd_failure.streak == 2U && stage() == kSdStageDataResponse);
+  CHECK(sd_failure.first_stage == kSdStageCommand &&
+        sd_failure.first_sector == 40U);
+  sd_model.write_resp = 0x05;
+  CHECK(disk_write(0, data, 42, 1) == RES_OK);
+  CHECK(sd_failure.streak == 0U);
+  sd_model.force_r1[17] = 0x04;
+  CHECK(disk_read(0, data, 43, 1) == RES_ERROR);
+  CHECK(sd_failure.streak == 1U && sd_failure.first_command == 17U);
+  CHECK(sd_failure.first_sector == 43U);
+}
+
 }  // namespace
 
 int main() {
@@ -869,5 +969,6 @@ int main() {
   Lifecycle();
   DiskContract();
   MultiSector();
+  FailureDiagnostics();
   return sd_check::Finish();
 }

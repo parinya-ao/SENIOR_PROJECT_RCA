@@ -33,6 +33,9 @@ class ReceiverRunner {
          FotaStatus::kOk)) {
       return FotaStatus::kInvalidState;
     }
+    // Once per cold journal, before any operation deadline exists: program the
+    // spare slot now so the first checkpoint does not program a whole record.
+    (void)slots_.PrepareSpare();
     context_ = MakeReceiverContext(DefaultReceiverLimits());
     return Restore();
   }

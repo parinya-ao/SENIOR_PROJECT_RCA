@@ -181,6 +181,36 @@ FotaStatus Journal::Save(const uint8_t* payload) {
   return FotaStatus::kOk;
 }
 
+FotaStatus Journal::PrepareSpare() {
+  if (!configured_) {
+    return FotaStatus::kInvalidArgument;
+  }
+  JournalEntry entries[2];
+  uint8_t count = 0U;
+  const FotaStatus read = Read(entries, count);
+  if ((read != FotaStatus::kOk) || (count != 1U)) {
+    return read;  // nothing to copy, or both slots already hold records
+  }
+  const uint16_t from = entries[0].offset;
+  const uint16_t to =
+      (from == kSlotOffsets[0]) ? kSlotOffsets[1] : kSlotOffsets[0];
+  // Head, payload and CRC16 only. The commit marker stays erased, so the spare
+  // reads as absent at every point and a power cut cannot make it live.
+  const uint16_t length =
+      static_cast<uint16_t>(kJournalHeaderBytes + payload_size_ + 2U);
+  uint8_t chunk[32];
+  for (uint16_t done = 0U; done < length; done += sizeof chunk) {
+    const uint16_t size = ((length - done) < sizeof chunk)
+                              ? static_cast<uint16_t>(length - done)
+                              : static_cast<uint16_t>(sizeof chunk);
+    if (!Done(ReadEeprom(static_cast<uint16_t>(from + done), chunk, size)) ||
+        !WriteChanged(static_cast<uint16_t>(to + done), chunk, size)) {
+      return FotaStatus::kStorageFailure;
+    }
+  }
+  return FotaStatus::kOk;
+}
+
 bool Journal::IsErased() const {
   uint8_t bytes[32];
   for (uint16_t offset = 0U; offset < kJournalEepromBytes;

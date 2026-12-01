@@ -63,6 +63,34 @@ void fatfs_sd_invalidate(bool removed);
 #ifdef __cplusplus
 }
 
+/// Where the last failed disk_read or disk_write stopped.
+enum SdStage : uint8_t {
+  kSdStageNone = 0,
+  kSdStageNotReady,      ///< DO still low (busy) before the command
+  kSdStageCommand,       ///< R1 was not 0x00 (0xFF: no response)
+  kSdStageDataResponse,  ///< write data response was not "accepted" (0xFF:
+                         ///< none)
+  kSdStageBusy,          ///< card stayed busy after the data block
+  kSdStageDataToken,     ///< read start token missing (value: byte seen)
+};
+
+/// Last failed disk_read or disk_write, for a read-only look over UPDI after an
+/// error. Failure paths store a few bytes; a successful call only clears
+/// `streak`.
+struct SdFailure {
+  uint8_t count;    ///< failed calls since boot, wrapping
+  uint8_t stage;    ///< SdStage
+  uint8_t value;    ///< R1, data response, token or last byte seen
+  uint8_t command;  ///< 24 for a write, 17 for a read
+  uint32_t sector;  ///< first sector of the failing block
+  uint8_t streak;   ///< consecutive failed calls ending now (0 after a success)
+  uint8_t first_stage;  ///< where the current streak began
+  uint8_t first_value;
+  uint8_t first_command;
+  uint32_t first_sector;
+};
+extern volatile SdFailure sd_failure;
+
 #ifdef FATFS_SD_LAB_TRACE
 void sd_lab_command(uint8_t command, uint8_t response);
 bool sd_lab_can_write(LBA_t start, UINT count);

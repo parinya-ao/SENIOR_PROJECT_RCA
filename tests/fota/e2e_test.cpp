@@ -493,6 +493,30 @@ void InstallStaged(SdCard& sd, bool interrupt_install) {
   assert(AppliedUpdateMatches() != interrupt_install);
 }
 
+// Hardware provisioning writes one journal record. Starting the Receiver must
+// pre-program the spare slot, so the first checkpoint does not have to program
+// a whole never-written record inside its deadline.
+void BeginPreparesTheSpareJournalSlot() {
+  SdCard sd;
+  Provision(sd);
+  uint8_t* bank = e2e_eeprom::banks[kReceiverBank];
+  memset(bank + kJournalSlotBytes, 0xFF, kJournalSlotBytes);  // cold spare
+  World world;
+  ReceiverHw receiver_hw(world);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  SlotStore view;
+  Slot before{}, after{};
+  bool present = false;
+  assert(view.Open(1U, 1U) == FotaStatus::kOk);
+  assert(view.Load(before, present) == FotaStatus::kOk && present);
+  assert(bank[kJournalSlotBytes] == 0xFFU);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(view.Load(after, present) == FotaStatus::kOk && present);
+  assert(after.kind == before.kind && after.pages_done == before.pages_done);
+  assert(memcmp(bank, bank + kJournalSlotBytes, kJournalHeaderBytes) == 0);
+}
+
 void FullUpdateCycle(const Fault& fault, bool interrupt_install = false) {
   SdCard sd;
   Provision(sd);
@@ -933,6 +957,7 @@ int main(int argc, char** argv) {
     SimulateUart(argv[2], argv[3], argv[4]);
     return 0;
   }
+  BeginPreparesTheSpareJournalSlot();
   FullUpdateCycle({});
   FullUpdateCycle(Only(&Fault::drop_receiver, 5U));
   FullUpdateCycle(Only(&Fault::drop_sender, 4U));
