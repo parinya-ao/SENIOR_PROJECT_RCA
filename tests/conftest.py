@@ -16,5 +16,7 @@ def _no_live_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         board_discovery,
         "discover",
-        lambda *_a, **_k: BoardAssignment({DeviceRole.TRACKER: FAKE_PORTS[DeviceRole.TRACKER]}, (), ()),
+        lambda *_a, **_k: BoardAssignment(
+            {DeviceRole.TRACKER: FAKE_PORTS[DeviceRole.TRACKER]}, (), ()
+        ),
     )

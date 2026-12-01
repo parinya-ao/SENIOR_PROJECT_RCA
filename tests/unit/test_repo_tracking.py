@@ -11,7 +11,7 @@ SCRATCH_PARTS = {"__pycache__", ".automation", ".pio"}
 def _ignored_sources() -> list[str]:
     listing = subprocess.run(
         [
-            "git",
+            "/usr/bin/git",
             "ls-files",
             "--others",
             "--ignored",
@@ -36,4 +36,5 @@ def _ignored_sources() -> list[str]:
 
 
 def test_build_and_test_sources_are_not_git_ignored() -> None:
+    """Fail when a source file used by the build or tests is hidden by .gitignore."""
     assert _ignored_sources() == []
