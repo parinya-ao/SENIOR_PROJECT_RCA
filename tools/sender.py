@@ -85,12 +85,13 @@ def _physical(
     gateway: EnrolledDevice,
     firmware: ValidatedFirmware | None,
     chunk: int,
+    emit: Callable[[str], None],
     *,
     recover: bool = False,
 ) -> bool:
     with GatewayUart(_gateway_port()) as uart:
         readiness = uart.handshake(gateway.serial_number)
-        print(f"Gateway UART identity and adapter verified readiness={readiness}", flush=True)
+        emit(f"Gateway UART identity and adapter verified readiness={readiness}")
         if readiness == "BUSY":  # noqa: PLR2004 -- UART readiness label
             msg = "Gateway is busy. Use doctor to check when the active exchange has finished."
             raise ValueError(msg)
@@ -102,7 +103,7 @@ def _physical(
         if readiness == PENDING and not recover:
             msg = "Gateway has a pending install. Use recover with its exact firmware and version."
             raise ValueError(msg)
-        return transfer(uart, firmware, chunk, print, recover=recover)
+        return transfer(uart, firmware, chunk, emit, recover=recover)
 
 
 def _simulate(
@@ -135,7 +136,7 @@ def _run(args: argparse.Namespace, emit: Callable[[str], None]) -> bool:
     gateway = registry[DeviceRole.GATEWAY]
     chunk = integer(section(contract.raw_config, "config", "protocol"), "protocol", "chunk_size")
     if args.operation == DOCTOR:
-        return _physical(gateway, None, chunk)
+        return _physical(gateway, None, chunk, emit)
     metadata = FirmwareMetadata(args.version, FirmwareFormat.HEX, contract_mcu(contract) or "")
     firmware = validate_receiver(args.firmware, metadata, contract)
     digest = _approval(firmware, args.operation, contract, registry)
@@ -150,7 +151,7 @@ def _run(args: argparse.Namespace, emit: Callable[[str], None]) -> bool:
     if args.approve is None:
         emit(f"DRY RUN approval={digest}")
         return True
-    return _physical(gateway, firmware, chunk, recover=args.operation == RECOVER)
+    return _physical(gateway, firmware, chunk, emit, recover=args.operation == RECOVER)
 
 
 def main() -> int:

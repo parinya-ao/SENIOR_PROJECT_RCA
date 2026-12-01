@@ -69,6 +69,8 @@ void BoundsAndWriteProtection() {
   assert(!storage.write(0x19FFFU, data, 2U));
   assert(!storage.write(0x1A000U, data, 1U));
   assert(!storage.write(0x34000U, data, 1U));
+  assert(!storage.write(UINT64_MAX, data, 1U));
+  assert(!storage.write(0x19FFFU, data, UINT16_MAX));
   assert(card.writes == 2U);
   assert(storage.read(0x1A000U, data, 1U) &&
          card.last_offset == kRawBase + 0x1A000U);

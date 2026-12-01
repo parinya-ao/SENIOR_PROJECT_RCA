@@ -74,6 +74,9 @@ CCP_WRITE = (
     r"[^\n]*sts\s+0x0110, \2\b"
 )
 IVSEL_BOOT = 0x40
+# RSTCTRL.SWRR store; shortcut: matches only a direct STS in the startup slice, so a reset hidden
+# behind a non-inlined call is missed -- upgrade if init_reset_flags() is ever moved out of line.
+SOFTWARE_RESET = r"sts\s+0x0041,"
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,10 @@ def interrupt_contract(disassembly: str, reset: int, app_start: int, *, boot: bo
         CCP_WRITE.format(value=IVSEL_BOOT if boot else 0), startup[1]
     ):
         msg = "missing protected IVSEL write in reset startup"
+        raise FirmwareError(msg)
+    if not boot and re.search(SOFTWARE_RESET, startup[1]):
+        # The bootloader already cleared RSTFR, so a reset on empty flags loops back into it.
+        msg = "application startup requests a software reset when RSTFR is clear"
         raise FirmwareError(msg)
     if boot:
         handoff = (

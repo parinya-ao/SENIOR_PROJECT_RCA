@@ -10,6 +10,9 @@ inline constexpr size_t kSize = 512U;
 extern uint8_t bytes[kSize];
 extern size_t write_budget;
 extern size_t bytes_written;
+// An interrupted byte program leaves the cell erased (0xFF), the state between
+// erase and write.
+extern bool erase_on_cut;
 
 void Reset();
 

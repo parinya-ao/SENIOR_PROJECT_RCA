@@ -31,6 +31,11 @@ class Journal {
   [[nodiscard]] FotaStatus Configure(uint16_t payload_size, uint8_t version);
   [[nodiscard]] FotaStatus Read(JournalEntry* entries, uint8_t& count) const;
   [[nodiscard]] FotaStatus Save(const uint8_t* payload);
+  /// Pre-program the unused slot with the active record, leaving its commit
+  /// marker erased, so the next Save differs by a few bytes instead of the
+  /// whole record. Never changes what Read reports. Run it outside any
+  /// operation deadline.
+  [[nodiscard]] FotaStatus PrepareSpare();
   /// Distinguish a factory journal from an interrupted first write.
   [[nodiscard]] bool IsErased() const;
 

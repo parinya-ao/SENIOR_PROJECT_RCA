@@ -22,6 +22,7 @@ from tools.device_detection.firmware_events import StreamKind
 from tools.firmware.adapters.intel_hex import parse_intel_hex
 from tools.fota_backup import BACKUP_ROOT, baseline, take
 from tools.fota_hil import (
+    provisioned_fuses,
     BASELINE,
     OUTSIDE,
     LabTarget,
@@ -53,15 +54,18 @@ _OUTPUT = re.compile(r"\[RECEIVER\] SD_OUT (\d+) ([0-9a-fA-F]+)")
 _OFF = "[RECEIVER] SD_OFF disk=01"
 
 
-def original_receiver() -> LabTarget:
+def original_receiver(*, provisioned: bool = False) -> LabTarget:
     """Resolve the enrolled Receiver by its AVR serial; the lab image is written only to it."""
     receiver = load_hardware_registry()[DeviceRole.TRACKER]
     found = board_discovery.discover({DeviceRole.TRACKER: receiver})
-    return LabTarget(receiver.serial_number, receiver.fuses, require(found, DeviceRole.TRACKER))
+    fuses = provisioned_fuses(receiver.fuses) if provisioned else receiver.fuses
+    return LabTarget(receiver.serial_number, fuses, require(found, DeviceRole.TRACKER))
 
 
-def identify_original(emit: Emit, target: LabTarget) -> avrdude.Identity:
-    """Verify identity, lock state and the standalone BOOTSIZE prerequisite."""
+def identify_original(
+    emit: Emit, target: LabTarget, *, provisioned: bool = False
+) -> avrdude.Identity:
+    """Verify identity, lock state and the BOOTSIZE prerequisite (0x00, or the provisioned one)."""
     if (
         not Path(target.port_path).exists()
         or commands.run_command(
@@ -77,7 +81,7 @@ def identify_original(emit: Emit, target: LabTarget) -> avrdude.Identity:
         found.signature != avrdude.SIGNATURE
         or found.sernum != target.serial_number
         or found.fuses != target.fuses
-        or found.fuses[boot_offset] != 0
+        or (found.fuses[boot_offset] != 0 and not provisioned)
         or found.lock != avrdude.UNLOCKED
     ):
         msg = "original Receiver identity, BOOTSIZE=0x00, reviewed fuses or lock check failed"
@@ -85,9 +89,11 @@ def identify_original(emit: Emit, target: LabTarget) -> avrdude.Identity:
     return found
 
 
-def backup_original(emit: Emit, target: LabTarget, root: Path = BACKUP_ROOT) -> dict[str, str]:
+def backup_original(
+    emit: Emit, target: LabTarget, root: Path = BACKUP_ROOT, *, provisioned: bool = False
+) -> dict[str, str]:
     """Capture two matching snapshots without overwriting an existing backup."""
-    identify_original(emit, target)
+    identify_original(emit, target, provisioned=provisioned)
     return take(
         emit, ROLE, target, root=root, reader=partial(avrdude.read_memories, port=target.port_path)
     )
@@ -114,12 +120,15 @@ def lab_row(
     }
 
 
-def lab_plan(path: Path = LAB_HEX, root: Path = BACKUP_ROOT) -> Mapping[str, Any]:
+def lab_plan(
+    path: Path = LAB_HEX, root: Path = BACKUP_ROOT, *, provisioned: bool = False
+) -> Mapping[str, Any]:
     """Return every fact an approval of the lab write covers, bound to the backed-up board state."""
     contract = load_contract(ROOT)
-    target = original_receiver()
+    target = original_receiver(provisioned=provisioned)
     serial = target.serial_number.hex()
-    if target.fuses[contract.fuses.bootsize_offset] != 0:
+    boot = target.fuses[contract.fuses.bootsize_offset]
+    if boot != 0 and not provisioned:
         msg = "standalone lab image requires reviewed BOOTSIZE=0x00"
         raise ValueError(msg)
     row = lab_row(
@@ -131,7 +140,8 @@ def lab_plan(path: Path = LAB_HEX, root: Path = BACKUP_ROOT) -> Mapping[str, Any
     return {
         "role": ROLE,
         "serial": serial,
-        "bootsize": "0x00",
+        "bootsize": f"{boot:#04x}",
+        "provisioned": provisioned,
         "port": target.port_path,
         "write": row["write_range"],
         "erase": {
@@ -150,13 +160,18 @@ def lab_plan(path: Path = LAB_HEX, root: Path = BACKUP_ROOT) -> Mapping[str, Any
 
 
 def flash_lab(
-    emit: Emit, approval: str | None, path: Path = LAB_HEX, root: Path = BACKUP_ROOT
+    emit: Emit,
+    approval: str | None,
+    path: Path = LAB_HEX,
+    root: Path = BACKUP_ROOT,
+    *,
+    provisioned: bool = False,
 ) -> str:
     """Write the lab image after the exact plan is approved and return the plan digest."""
-    plan = lab_plan(path, root)
+    plan = lab_plan(path, root, provisioned=provisioned)
     authorize(approval, dict(plan))
-    target = original_receiver()
-    identify_original(emit, target)
+    target = original_receiver(provisioned=provisioned)
+    identify_original(emit, target, provisioned=provisioned)
     contract = load_contract(ROOT)
     with TemporaryDirectory(prefix="rca-sd-lab-") as folder:
         staged = Path(folder) / path.name

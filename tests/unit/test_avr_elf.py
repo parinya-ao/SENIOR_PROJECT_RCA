@@ -94,3 +94,60 @@ def test_overlapping_load_sections_are_rejected() -> None:
     loads = [avr_elf.LoadRange(".text", 0x6000, 4, 0), avr_elf.LoadRange(".data", 0x6003, 2, 4)]
     with pytest.raises(FirmwareError, match="overlap"):
         avr_elf.validate_loads(loads, b"abcdef", 0x6000, 0x20000, 512)
+
+
+APP_START = 0x6000
+RESET_TARGET = 0x61BE
+# DxCore's default init_reset_flags(): read RSTFR, clear it, and write RSTCTRL.SWRR when it was 0.
+SOFTWARE_RESET_WHEN_EMPTY = """\
+    61d2:\t81 11       \tcpse\tr24, r1
+    61d4:\t05 c0       \trjmp\t.+10     \t; 0x61e0
+    61d6:\t98 ed       \tldi\tr25, 0xD8\t; 216
+    61d8:\t21 e0       \tldi\tr18, 0x01\t; 1
+    61da:\t94 bf       \tout\t0x34, r25\t; 52
+    61dc:\t20 93 41 00 \tsts\t0x0041, r18\t; 0x800041
+"""
+
+
+def _startup(ivsel: int, init3_extra: str = "") -> str:
+    """Disassembly of a reset path: save RSTFR, optional extra code, then the IVSEL write."""
+    return (
+        f"{RESET_TARGET:08x} <__ctors_end>:\n"
+        "    61be:\t11 24       \teor\tr1, r1\n"
+        "000061ca <_Z15_initThreeStuffv>:\n"
+        "    61ca:\t80 91 40 00 \tlds\tr24, 0x0040\n"
+        "    61ce:\t80 93 40 00 \tsts\t0x0040, r24\n"
+        f"{init3_extra}"
+        "    61e0:\t8c bb       \tout\t0x1c, r24\t; 28\n"
+        "    61e2:\t88 ed       \tldi\tr24, 0xD8\t; 216\n"
+        f"    61e4:\t90 e0       \tldi\tr25, 0x{ivsel:02X}\t; {ivsel}\n"
+        "    61e6:\t84 bf       \tout\t0x34, r24\t; 52\n"
+        "    61e8:\t90 93 10 01 \tsts\t0x0110, r25\t; 0x800110\n"
+        "000061ec <__do_clear_bss>:\n"
+    )
+
+
+def test_receiver_startup_keeps_the_reset_cause_without_resetting() -> None:
+    """The app's reset path may save RSTFR, but never reset when the bootloader cleared it."""
+    avr_elf.interrupt_contract(_startup(0), RESET_TARGET, APP_START, boot=False)
+
+
+def test_receiver_startup_that_resets_on_empty_flags_is_rejected() -> None:
+    """A jump from the bootloader leaves RSTFR clear, so a reset on empty flags loops forever."""
+    disassembly = _startup(0, SOFTWARE_RESET_WHEN_EMPTY)
+    with pytest.raises(FirmwareError, match="software reset"):
+        avr_elf.interrupt_contract(disassembly, RESET_TARGET, APP_START, boot=False)
+
+
+def test_bootloader_startup_keeps_the_default_reset_check() -> None:
+    """Only the application changes: a bootloader is entered by a real reset and may keep it."""
+    handoff = (
+        "    4000:\tf8 94       \tcli\n"
+        "    4002:\t88 ed       \tldi\tr24, 0xD8\t; 216\n"
+        "    4004:\t90 e0       \tldi\tr25, 0x00\t; 0\n"
+        "    4006:\t84 bf       \tout\t0x34, r24\t; 52\n"
+        "    4008:\t90 93 10 01 \tsts\t0x0110, r25\t; 0x800110\n"
+        "    400c:\t0c 94 00 30 \tjmp\t0x6000\t; 0x6000 <__vectors>\n"
+    )
+    disassembly = _startup(0x40, SOFTWARE_RESET_WHEN_EMPTY) + handoff
+    avr_elf.interrupt_contract(disassembly, RESET_TARGET, APP_START, boot=True)

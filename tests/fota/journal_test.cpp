@@ -158,11 +158,123 @@ void RejectsBadMarkerAndVersion() {
 }
 }  // namespace
 
+// A checkpoint rewrites the slot that holds the record from two saves back, so
+// most bytes already match. Only the differing bytes and the two markers are
+// programmed.
+void OnlyChangedBytesAreProgrammed() {
+  fake_eeprom::Reset();
+  Journal journal = Make();
+  uint8_t a[kPayload], b[kPayload], c[kPayload], got[kPayload];
+  Fill(a, 1U);
+  Fill(b, 50U);
+  memcpy(c, a, kPayload);
+  c[3] = 0xEEU;
+  c[7] = 0x11U;
+  assert(journal.Save(a) == FotaStatus::kOk);
+  assert(journal.Save(b) == FotaStatus::kOk);
+  fake_eeprom::bytes_written = 0U;
+  assert(journal.Save(c) == FotaStatus::kOk);
+  // 2 payload bytes, 1 generation byte (3 vs 1), up to 2 CRC bytes, invalidate,
+  // commit.
+  assert(fake_eeprom::bytes_written <= 2U + 1U + 2U + 2U);
+  assert(Latest(journal, got) == 2U && memcmp(got, c, kPayload) == 0);
+}
+
+void PowerLossWithSkippedBytesKeepsPriorSnapshot() {
+  for (uint8_t erased = 0U; erased < 2U; ++erased) {
+    for (size_t cut = 0U; cut <= kRecord + 1U; ++cut) {
+      fake_eeprom::Reset();
+      Journal journal = Make();
+      uint8_t a[kPayload], b[kPayload], c[kPayload], got[kPayload];
+      Fill(a, 1U);
+      Fill(b, 50U);
+      memcpy(c, a, kPayload);
+      c[3] = 0xEEU;
+      assert(journal.Save(a) == FotaStatus::kOk);
+      assert(journal.Save(b) == FotaStatus::kOk);
+      fake_eeprom::write_budget = cut;
+      fake_eeprom::erase_on_cut = (erased != 0U);
+      const FotaStatus status = journal.Save(c);
+      fake_eeprom::write_budget = SIZE_MAX;
+      fake_eeprom::erase_on_cut = false;
+      const uint8_t count = Latest(journal, got);
+      assert(count >= 1U);
+      assert(memcmp(got, status == FotaStatus::kOk ? c : b, kPayload) == 0);
+      assert(journal.Save(c) == FotaStatus::kOk);
+      assert(Latest(journal, got) == 2U && memcmp(got, c, kPayload) == 0);
+    }
+  }
+}
+
+// A first save into a never-programmed slot would program the whole record
+// (about 11 ms per byte). PrepareSpare does that work ahead of time, without
+// the commit marker, so the first save only differs by a few bytes.
+void PreparedSpareMakesTheFirstSaveCheap() {
+  fake_eeprom::Reset();
+  Journal journal = Make();
+  uint8_t a[kPayload], b[kPayload], got[kPayload];
+  Fill(a, 1U);
+  memcpy(b, a, kPayload);
+  b[3] = 0xEEU;
+  assert(journal.Save(a) == FotaStatus::kOk);
+  assert(journal.PrepareSpare() == FotaStatus::kOk);
+  assert(Latest(journal, got) == 1U && memcmp(got, a, kPayload) == 0);
+  assert(fake_eeprom::bytes[256U + kRecord - 1U] == 0xFFU);
+  fake_eeprom::bytes_written = 0U;
+  assert(journal.Save(b) == FotaStatus::kOk);
+  // generation, 1 payload byte, up to 2 CRC bytes, commit marker.
+  assert(fake_eeprom::bytes_written <= 1U + 1U + 2U + 1U);
+  assert(Latest(journal, got) == 2U && memcmp(got, b, kPayload) == 0);
+}
+
+void PreparingTheSpareKeepsThePriorSnapshotAtEveryCut() {
+  for (uint8_t erased = 0U; erased < 2U; ++erased) {
+    for (size_t cut = 0U; cut <= kRecord + 1U; ++cut) {
+      fake_eeprom::Reset();
+      Journal journal = Make();
+      uint8_t a[kPayload], b[kPayload], got[kPayload];
+      Fill(a, 1U);
+      Fill(b, 50U);
+      assert(journal.Save(a) == FotaStatus::kOk);
+      fake_eeprom::write_budget = cut;
+      fake_eeprom::erase_on_cut = (erased != 0U);
+      (void)journal.PrepareSpare();
+      fake_eeprom::write_budget = SIZE_MAX;
+      fake_eeprom::erase_on_cut = false;
+      assert(Latest(journal, got) == 1U && memcmp(got, a, kPayload) == 0);
+      assert(journal.Save(b) == FotaStatus::kOk);
+      assert(Latest(journal, got) == 2U && memcmp(got, b, kPayload) == 0);
+    }
+  }
+}
+
+void PreparingTheSpareLeavesEmptyAndFullJournalsAlone() {
+  fake_eeprom::Reset();
+  Journal journal = Make();
+  uint8_t a[kPayload], b[kPayload];
+  Fill(a, 1U);
+  Fill(b, 50U);
+  assert(journal.PrepareSpare() == FotaStatus::kOk);
+  assert(fake_eeprom::bytes_written == 0U);
+  assert(journal.Save(a) == FotaStatus::kOk);
+  assert(journal.Save(b) == FotaStatus::kOk);
+  fake_eeprom::bytes_written = 0U;
+  assert(journal.PrepareSpare() == FotaStatus::kOk);
+  assert(fake_eeprom::bytes_written == 0U);
+  Journal unconfigured;
+  assert(unconfigured.PrepareSpare() == FotaStatus::kInvalidArgument);
+}
+
 int main() {
   ConfigureRejectsOversizedRecords();
   EmptyMediumReadsNothing();
   SavesAlternateSlotsAndKeepGenerationOrder();
   PowerLossAtEveryByteKeepsPriorSnapshot();
+  OnlyChangedBytesAreProgrammed();
+  PowerLossWithSkippedBytesKeepsPriorSnapshot();
+  PreparedSpareMakesTheFirstSaveCheap();
+  PreparingTheSpareKeepsThePriorSnapshotAtEveryCut();
+  PreparingTheSpareLeavesEmptyAndFullJournalsAlone();
   RejectsCorruptCommittedRecords();
   RejectsConflictingGenerationsAndExhaustion();
   RejectsBadMarkerAndVersion();

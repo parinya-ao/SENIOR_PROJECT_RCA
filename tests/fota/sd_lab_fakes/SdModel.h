@@ -31,6 +31,9 @@ struct SdModel {
   bool no_token = false;
   uint8_t bad_token = 0;
   uint8_t write_resp = 0x05;
+  // NWR: bytes the host must clock between the R1 of a write and its start
+  // token. A token that comes sooner is missed and the block gets no response.
+  uint8_t write_gap_min = 0;
   uint32_t write_busy = 3;
   bool no_write_resp = false;
   uint32_t fail_after = kForever;
@@ -68,6 +71,10 @@ struct SdModel {
     if (kind == kAbsent || !cs_low) return 0xFF;
     const uint8_t out = Next();
     Feed(in);
+    if (r1_pending_) {
+      r1_pending_ = false;
+      r1_seen_ = true;
+    }
     return out;
   }
 
@@ -116,6 +123,9 @@ struct SdModel {
   uint8_t buf_[514]{};
   unsigned buf_len_ = 0;
   uint32_t write_lba_ = 0;
+  bool nwr_armed_ = false, r1_pending_ = false, r1_seen_ = false;
+  uint8_t nwr_gap_ = 0;
+  uint32_t r1_index_ = 0;
 
   void Push(uint8_t value) {
     if (tail_ < kQueue) queue_[tail_++] = value;
@@ -125,6 +135,7 @@ struct SdModel {
   uint8_t Next() {
     if (head_ < tail_) {
       const uint8_t value = queue_[head_++];
+      if (nwr_armed_ && popped_ == r1_index_) r1_pending_ = true;
       if (popped_++ == block_end_) ++blocks_completed;
       return value;
     }
@@ -161,8 +172,15 @@ struct SdModel {
   void Feed(uint8_t in) {
     if (state_ == kWaitToken) {
       if (in == 0xFE) {
-        state_ = kData;
-        buf_len_ = 0;
+        if (r1_seen_ && nwr_gap_ < write_gap_min) {
+          state_ = kIdle;  // the card was not listening yet: the block is lost
+        } else {
+          state_ = kData;
+          buf_len_ = 0;
+        }
+        nwr_armed_ = r1_seen_ = false;
+      } else if (r1_seen_) {
+        ++nwr_gap_;
       }
       return;
     }
@@ -254,6 +272,10 @@ struct SdModel {
         if (R1(24, injected ? 0x04 : bad ? 0x40 : 0x00) && LastR1() == 0U) {
           write_lba_ = lba;
           state_ = kWaitToken;
+          nwr_armed_ = true;
+          r1_pending_ = r1_seen_ = false;
+          nwr_gap_ = 0;
+          r1_index_ = pushed_ - 1U;
         }
         break;
       }

@@ -636,19 +636,8 @@ artifacts/**
 !docs/testing/LORA_ACK_NACK.md
 !tools/production_bench.py
 !src/
-src/*
-!src/README.md
-!src/receiver/
-src/receiver/*
-!src/receiver/README.md
-!src/receiver/bootloader/
-src/receiver/bootloader/*
-!src/receiver/bootloader/README.md
-!src/sender/
-src/sender/*
-!src/sender/README.md
-!src/shared/
-!src/shared/**
+!src/**
+src/**/.automation/
 !stable_lib/storage/library.json
 !stable_lib/fatfs/library.json
 !third_party/libraries/*/library.json
@@ -664,6 +653,8 @@ src/sender/*
 tools/lora_chat/__pycache__/
 !tests/
 tests/*
+!tests/conftest.py
+!tests/test_generation.py
 !tests/low_level_test.cpp
 !tests/fatfs_disk_test.cpp
 !tests/fatfs_stub/
@@ -690,11 +681,6 @@ generated/fota_layout/*
 !tests/test_fota_*.py
 
 # FOTA sources, tests and tooling (new, tracked).
-!src/receiver/fota_*
-!src/receiver/staging.h
-!src/receiver/bootloader/fota_boot*
-!src/sender/fota_*
-!src/sender/sender_store.*
 !tests/fota/
 !tests/fota/**
 !scripts/

@@ -74,6 +74,9 @@ class SlotStore {
                                         uint32_t pages_done,
                                         uint32_t staged_crc,
                                         const HeaderImage* factory);
+  /// Pre-program the spare journal slot (see Journal::PrepareSpare). The result
+  /// only matters for speed, so callers may ignore it.
+  [[nodiscard]] FotaStatus PrepareSpare() { return journal_.PrepareSpare(); }
   [[nodiscard]] FotaStatus Inspect(BootChoice& choice) const;
   [[nodiscard]] FotaStatus Claim();
   [[nodiscard]] FotaStatus Finalize(const HeaderImage& active, bool golden,

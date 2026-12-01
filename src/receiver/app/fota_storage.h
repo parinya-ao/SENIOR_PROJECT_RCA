@@ -10,6 +10,16 @@ namespace fota {
 using core::LoadLittleEndian16;
 using core::LoadLittleEndian32;
 
+// Offsets below are partition-relative bytes. Staging is the first half of the
+// raw partition and Golden the second; both are whole sectors, so a staging
+// write can never reach the MBR, the FAT32 volume or the Golden image.
+static_assert(config::kStorageStageBaseOffset == 0U);
+static_assert(config::kStorageGoldenBaseOffset == config::kStorageSlotBytes);
+static_assert(config::kStorageExtent == 2U * config::kStorageSlotBytes);
+static_assert(config::kStorageSlotBytes % config::kStorageSectorBytes == 0U);
+static_assert(config::kPageSizeBytes % config::kStorageSectorBytes == 0U);
+static_assert(config::kStorageMaxFirmwareBytes <= config::kStorageSlotBytes);
+
 /// Bounded byte access to a validated FOTA partition on a shared SD card.
 template <typename Raw>
 class FotaStorage {

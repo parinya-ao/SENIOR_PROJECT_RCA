@@ -3,12 +3,14 @@
 import re
 from pathlib import Path
 from sys import executable
+from types import SimpleNamespace
 from textwrap import dedent
 
 import pytest
 
 from tests.fixtures import hexbuilder
-from tools import fota_backup, fota_lab
+from tools import fota_backup, fota_hil, fota_lab
+from tools.adapters import avrdude, commands
 from tools.adapters.capture import Capture
 from tools.fota_hil import digest
 
@@ -213,3 +215,51 @@ def test_check_reports_the_first_corrupt_byte_and_stops() -> None:
             fota_lab.check_files(capture)
     finally:
         capture.close("receiver")
+
+
+def test_provisioned_plan_expects_the_fused_receiver_and_is_its_own_approval(
+    tmp_path: Path,
+) -> None:
+    """Re-provisioning needs the SD probe on a Receiver that already carries BOOTSIZE=0x30."""
+    image = _hex(tmp_path, IMAGE)
+    standalone = fota_lab.lab_plan(image, _root(tmp_path / "a"))
+    provisioned = fota_lab.lab_plan(image, _root(tmp_path / "b"), provisioned=True)
+    assert (standalone["bootsize"], provisioned["bootsize"]) == ("0x00", "0x30")
+    assert digest(dict(standalone)) != digest(dict(provisioned))
+
+
+def _identity(fuses: bytes) -> avrdude.Identity:
+    return avrdude.Identity(
+        avrdude.SIGNATURE, bytes.fromhex(ORIGINAL_SERIAL), fuses, avrdude.UNLOCKED
+    )
+
+
+def _unowned(monkeypatch: pytest.MonkeyPatch, fuses: bytes) -> None:
+    done = SimpleNamespace(code=commands.FUSER_UNUSED)
+    monkeypatch.setattr(commands, "run_command", lambda *_: done)
+    monkeypatch.setattr(avrdude, "read_identity", lambda *_a, **_k: _identity(fuses))
+
+
+def test_the_standalone_probe_is_refused_on_a_fused_receiver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without --provisioned a BOOTSIZE=0x30 board is not the reviewed original."""
+    fused = fota_hil.provisioned_fuses(fota_lab.original_receiver().fuses)
+    _unowned(monkeypatch, fused)
+    target = fota_hil.LabTarget(bytes.fromhex(ORIGINAL_SERIAL), fused, str(tmp_path))
+    with pytest.raises(ValueError, match="BOOTSIZE=0x00"):
+        fota_lab.identify_original(lambda *_: None, target)
+    fota_lab.identify_original(lambda *_: None, target, provisioned=True)
+
+
+def test_a_provisioned_probe_is_refused_on_an_unfused_receiver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--provisioned never accepts a board whose fuses are not the provisioned ones."""
+    original = fota_lab.original_receiver().fuses
+    _unowned(monkeypatch, original)
+    target = fota_hil.LabTarget(
+        bytes.fromhex(ORIGINAL_SERIAL), fota_hil.provisioned_fuses(original), str(tmp_path)
+    )
+    with pytest.raises(ValueError, match="fuses"):
+        fota_lab.identify_original(lambda *_: None, target, provisioned=True)

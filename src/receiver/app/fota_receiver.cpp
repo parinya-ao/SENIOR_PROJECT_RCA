@@ -496,6 +496,13 @@ void RepeatStart(ReceiverContext& c, const ReceiverEvent& e,
 void Start(ReceiverContext& c, const ReceiverEvent& e, ActionList& actions) {
   if (c.state == ReceiverState::kIdle) {
     StartIdle(c, e, actions);
+  } else if (StartSupersedes(c, e)) {
+    ReceiverContext abandoned = MakeReceiverContext(c.limits);
+    abandoned.ticket = c.ticket;
+    abandoned.round_id = c.round_id;
+    abandoned.radio_ticket = c.radio_ticket;
+    c = abandoned;
+    StartIdle(c, e, actions);
   } else {
     RepeatStart(c, e, actions);
   }
@@ -758,6 +765,15 @@ ReceiverContext MakeReceiverContext(const ReceiverLimits& limits) {
   ReceiverContext c{};
   c.limits = limits;
   return c;
+}
+
+bool StartSupersedes(const ReceiverContext& c, const ReceiverEvent& e) {
+  return (c.state == ReceiverState::kReceiving) &&
+         (c.phase == ReceiverPhase::kWaitRound) &&
+         (c.operation == ActionKind::kWaitPage) && !c.has_round &&
+         !c.restoring && !c.has_radio_return && c.has_session && e.ok &&
+         e.has_session && (e.session > c.session) && Transferable(e.size) &&
+         e.fresh;
 }
 
 FotaStatus StepReceiver(ReceiverContext& context, const ReceiverEvent& event,

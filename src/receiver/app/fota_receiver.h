@@ -152,6 +152,10 @@ struct ReceiverContext {
 
 [[nodiscard]] ReceiverLimits DefaultReceiverLimits();
 [[nodiscard]] ReceiverContext MakeReceiverContext(const ReceiverLimits& limits);
+// Reference R61: whether a START abandons the idle RECEIVING session instead of
+// being treated as a repeat of it.
+[[nodiscard]] bool StartSupersedes(const ReceiverContext& context,
+                                   const ReceiverEvent& event);
 [[nodiscard]] FotaStatus StepReceiver(ReceiverContext& context,
                                       const ReceiverEvent& event,
                                       ActionList& actions);
