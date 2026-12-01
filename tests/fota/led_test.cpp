@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "shared/fota/periodic_led.h"
+#include "shared/fota/transmit_led.h"
 
 int main() {
   fota::PeriodicLed slow(2000U);
@@ -22,4 +23,18 @@ int main() {
   fota::PeriodicLed disabled(0U);
   disabled.Begin(0U);
   assert(!disabled.Poll(UINT32_MAX) && !disabled.on());
+
+  fota::TransmitLed tx;
+  assert(!tx.on());  // idle: off
+
+  tx.Done();  // a completion without a start never lights the LED
+  assert(!tx.on());
+
+  tx.Started();
+  assert(tx.on());
+  tx.Started();  // a second start while sending stays on
+  assert(tx.on());
+
+  tx.Done();
+  assert(!tx.on());
 }

@@ -64,6 +64,9 @@ def test_board_pins_and_policy_reach_the_generated_headers() -> None:
     gateway = board.split("#elif defined(LORA_ROLE_RECEIVER)")[0]
     assert "#define LORA_PIN_LED1 PIN_PA5" in gateway
     assert "#define LORA_PIN_LED2 PIN_PA4" in gateway
+    receiver = board.split("#elif defined(LORA_ROLE_RECEIVER)")[1]
+    assert "#define LORA_PIN_LED1 PIN_PA6" in receiver
+    assert "#define LORA_PIN_LED2 PIN_PA5" in receiver
     constants = (ROOT / "generated/protocol_constants.h").read_text()
     assert "kPolicyAntiRollback = true" in constants
     assert "kRadioCurrentLimitMa = 200U" in constants

@@ -14,6 +14,7 @@
 #include "shared/debug/debug.h"
 #include "shared/fota/avr_sdk.h"
 #include "shared/fota/periodic_led.h"
+#include "shared/fota/transmit_led.h"
 #include "shared/fota/zone.h"
 // clang-format off: needs the SD library headers avr_sdk.h pulls in.
 #include "receiver/app/sd_file_io.h"
@@ -119,7 +120,12 @@ class TrackerHw {
   uint32_t NowMs() const { return millis(); }
 
   bool RadioSend(const uint8_t* packet, uint8_t length) {
-    return lora_.send(LORA_SENDER_ADDRESS, packet, length) >= 0;
+    const bool sent = lora_.send(LORA_SENDER_ADDRESS, packet, length) >= 0;
+    if (sent) {
+      transmit_led_.Started();
+      WriteTransmitLed();
+    }
+    return sent;
   }
 
   bool RadioSendDone() {
@@ -128,6 +134,8 @@ class TrackerHw {
     (void)lora_.send_done(&done, &rearm);
     if (done) {
       rearm_ok_ = rearm == 0;
+      transmit_led_.Done();
+      WriteTransmitLed();
     }
     return done;
   }
@@ -203,8 +211,13 @@ class TrackerHw {
   }
 
  private:
+  void WriteTransmitLed() {
+    digitalWriteFast(LORA_PIN_LED2, transmit_led_.on() ? LOW : HIGH);
+  }
+
   LoRa lora_{LORA_PIN_CS, LORA_PIN_IRQ, LORA_PIN_RST, LORA_PIN_DIO1};
   bool rearm_ok_ = true;
+  fota::TransmitLed transmit_led_;
   uint32_t log_max_us_ = 0U;
   uint32_t poll_max_us_ = 0U;
   uint32_t last_timing_ms_ = 0U;
@@ -223,6 +236,8 @@ namespace fota_app {
 void Initialize() {
   digitalWriteFast(LORA_PIN_LED1, HIGH);
   pinModeFast(LORA_PIN_LED1, OUTPUT);
+  digitalWriteFast(LORA_PIN_LED2, HIGH);  // active low: off
+  pinModeFast(LORA_PIN_LED2, OUTPUT);
   led.Begin(millis());
   debug::Log("APPCODE",
              fota::ZoneEntered(fota::ZoneOfCodeWord(
