@@ -415,10 +415,10 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, LBA_t sector, UINT count) {
       break;
     }
 
-    // SD spec: at least one byte (Nwr) between the R1 of a write and its start
-    // token. Without it the card can miss the block and never answer it.
-    SPI.transfer(0xFF);
-    SPI.transfer(DATA_START_TOKEN);
+    // SD Physical Layer §7.5.4 requires eight clocks after CMD24's R1
+    // before the start token so the card is ready for the data block.
+    SPI.transfer(0xFF);              // N_WR: one idle byte
+    SPI.transfer(DATA_START_TOKEN);  // 0xFE
     for (UINT i = 0U; i < 512U; ++i) {
       SPI.transfer(buff[i]);
     }
