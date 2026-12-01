@@ -1,6 +1,7 @@
 """Serve the immutable image and report evidence from one Gateway UART run."""
 
 import binascii
+import contextlib
 import re
 import time
 from collections.abc import Callable
@@ -30,14 +31,67 @@ def _hex_fields(fields: list[str]) -> tuple[int, ...]:
     return tuple(int(field, 16) for field in fields)
 
 
-def _serve(
-    uart: GatewayUart, image: FirmwareImage, chunk_size: int, p: _Progress, fields: list[str]
-) -> None:
+NOTE = (
+    "Gateway reports START, PAGE (durable bytes, cumulative retries, ack_ms), STAGE and the "
+    "final result; per-fragment LoRa ACK, NACK and timeout are not reported. GET is the "
+    "Gateway's UART read of one chunk, not proof that the chunk was transmitted."
+)
+
+
+@dataclass
+class _Trace:
+    """One flushed line per frame the host exchanges with the Gateway; observed values only."""
+
+    emit: Callable[[str], None]
+    started: float
+    image: FirmwareImage
+    chunk: int
+    retries: int = 0
+
+    def line(self, direction: str, kind: str, session: str, detail: str = "") -> None:
+        elapsed = time.monotonic() - self.started
+        self.emit(f"t={elapsed:.3f} {direction} {kind} session={session or '-'} {detail}".rstrip())
+
+    def frame(self, frame: list[str], p: _Progress) -> None:
+        """Trace a Gateway frame before it is acted on, so a rejected frame is still visible."""
+        kind, *fields = frame
+        detail, session = " ".join(fields), p.session
+        with contextlib.suppress(ValueError):  # the handler rejects a malformed frame
+            match kind:
+                case "GET":
+                    detail = self._get(fields, p)
+                case "PAGE":
+                    detail = self._page(fields)
+                case "START" if fields:
+                    session = fields[0]
+        self.line("RX", kind, session, detail)
+
+    def _get(self, fields: list[str], p: _Progress) -> str:
+        _, offset, length = _hex_fields(fields)
+        chunks = -(-self.image.size // self.chunk)
+        return (
+            f"stage={p.stage} seq={fields[0]} chunk={offset // self.chunk + 1}/{chunks} "
+            f"page={offset // self.image.geometry.page_bytes + 1}/{self.image.page_count} "
+            f"offset={offset} len={length}"
+        )
+
+    def _page(self, fields: list[str]) -> str:
+        durable, retries, latency = _hex_fields(fields)
+        delta, self.retries = retries - self.retries, retries
+        pages = -(-durable // self.image.geometry.page_bytes)
+        return (
+            f"page={pages}/{self.image.page_count} durable={durable} retries={retries} "
+            f"retry_delta={delta} ack_ms={latency}"
+        )
+
+
+def _serve(uart: GatewayUart, trace: _Trace, p: _Progress, fields: list[str]) -> None:
     seq, offset, length = _hex_fields(fields)
     request = (seq, offset, length)
+    image = trace.image
     if (
         (request != p.request and seq != p.request[0] + 1)
-        or not 0 < length <= chunk_size
+        or not 0 < length <= trace.chunk
         or offset + length > image.size
     ):
         msg = "Gateway requested an invalid sequence or image range"
@@ -47,6 +101,7 @@ def _serve(
     p.request = request
     data = image.payload[offset : offset + length]
     uart.write("D", f"{seq:08X}", f"{binascii.crc32(data):08X}", data.hex().upper())
+    trace.line("TX", "D", p.session, f"seq={seq:08X} len={length}")
 
 
 def _page(
@@ -139,13 +194,23 @@ def transfer(
     expected = (f"{image.size:08X}", f"{firmware.metadata.version:08X}", f"{image.crc32:08X}")
     p = _Progress()
     started = time.monotonic()
+    trace = _Trace(emit, started, image, chunk_size)
+    command = "R" if recover else "S"
+    emit(f"note: {NOTE}")
     try:
-        uart.write("R" if recover else "S", *expected)
+        uart.write(command, *expected)
+        trace.line(
+            "TX",
+            command,
+            p.session,
+            f"size={image.size} version={firmware.metadata.version} crc32={image.crc32:08X}",
+        )
         while time.monotonic() - started < RUN_SECONDS:
             frame = uart.read()
+            trace.frame(frame, p)
             match frame:
                 case ["GET", *fields]:
-                    _serve(uart, image, chunk_size, p, fields)
+                    _serve(uart, trace, p, fields)
                 case ["ERROR" | "REMOTE", *_]:
                     _failed(frame, p, emit)
                     return False

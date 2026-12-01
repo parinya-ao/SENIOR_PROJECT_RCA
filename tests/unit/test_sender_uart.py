@@ -89,8 +89,9 @@ def test_bad_exchange_stops(tmp_path: Path, response: str, reason: str) -> None:
     ) as uart:
         uart.handshake(bytes.fromhex(SERIAL))
         assert not transfer(uart, firmware, 128, output.append)
-    assert reason in output[0]
-    assert "last_confirmed=gateway-ready" in output[0]
+    failure = next(line for line in output if line.startswith("Gateway exchange failed"))
+    assert reason in failure
+    assert "last_confirmed=gateway-ready" in failure
 
 
 def test_handshake_rejects_wrong_adapter_identity(tmp_path: Path) -> None:
