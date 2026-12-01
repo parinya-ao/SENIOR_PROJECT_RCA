@@ -8,6 +8,7 @@ from pathlib import Path
 from tools.adapters.capture import BAUD
 from tools.adapters.commands import (
     FUSER_UNUSED,
+    TIMEOUT_CODE,
     Command,
     Emit,
     port_unowned,
@@ -30,26 +31,61 @@ def parse_serial(text: str) -> bytes | None:
     return bytes.fromhex(line) if _SERIAL.fullmatch(line) else None
 
 
-def _probe_serial(port: str) -> bytes | None:
+NO_ECHO = "no UPDI echo: adapter TX does not reach RX (check the UPDI wire/resistor, re-seat it)"
+SILENT = "target silent: adapter echoes but the MCU does not answer (unpowered, UPDI pin open)"
+CANNOT_OPEN = "cannot open port"
+TIMED_OUT = f"probe timed out after {PROBE_SECONDS:.0f}s"
+# A wiring or permission fault does not heal between attempts; retrying only delays the report.
+DETERMINISTIC = (NO_ECHO, CANNOT_OPEN)
+HELD = "held by another process: not opened for identity"
+
+
+# upditerm's own messages (third_party/upditerm/upditerm.py); zero bytes back means silence.
+_CAUSES = (
+    (("Cannot open serial port",), CANNOT_OPEN),
+    (("echo mismatch", "actual_len=0"), NO_ECHO),
+    (("response mismatch", "actual_len=0"), SILENT),
+)
+
+
+def classify_probe(code: int, text: str) -> bytes | str:
+    """Return the serial from a clean probe, otherwise the reason it could not be read."""
+    if code == TIMEOUT_CODE:
+        return TIMED_OUT
+    if code == 0 and (serial := parse_serial(text)) is not None:
+        return serial
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    last = lines[-1].strip() if lines else "no output"
+    for markers, reason in _CAUSES:
+        if all(marker in text for marker in markers):
+            return f"{reason}: {last}" if reason == CANNOT_OPEN else reason
+    return f"unreadable: {last}"
+
+
+def _probe_serial(port: str) -> bytes | str:
     """Read SIGROW.SERNUM through UPDI without a reset or a programming session."""
     argv = ["uv", "run", "--no-project", "python", "-u", "third_party/upditerm/upditerm.py"]
     result = run_command(
         Command("serial", [*argv, "-s", port, BAUD], PROBE_SECONDS), lambda *_: None
     )
-    return parse_serial(result.stdout.decode(errors="replace")) if result.code == 0 else None
+    return classify_probe(result.code, (result.stdout + result.stderr).decode(errors="replace"))
 
 
-def retrying(
-    probe: Callable[[str], bytes | None], *, attempts: int = PROBE_ATTEMPTS
-) -> Callable[[str], bytes | None]:
-    """Retry an unreadable port: the UPDI link may need a re-sync after an earlier session."""
+Probe = Callable[[str], bytes | str | None]
 
-    def attempt(port: str) -> bytes | None:
+
+def retrying(probe: Probe, *, attempts: int = PROBE_ATTEMPTS) -> Probe:
+    """Retry a transient failure: the UPDI link may need a re-sync after an earlier session."""
+
+    def attempt(port: str) -> bytes | str | None:
+        result: bytes | str | None = None
         for _ in range(attempts):
-            serial = probe(port)
-            if serial is not None:
-                return serial
-        return None
+            result = probe(port)
+            if isinstance(result, bytes) or (
+                isinstance(result, str) and result.startswith(DETERMINISTIC)
+            ):
+                break
+        return result
 
     return attempt
 
@@ -65,12 +101,12 @@ def discover(
     registry: Mapping[DeviceRole, EnrolledDevice],
     *,
     by_path: Path = BY_PATH,
-    probe: Callable[[str], bytes | None] | None = None,
+    probe: Probe | None = None,
     owned: Callable[[str], bool] = lambda port: not port_unowned(port),
 ) -> BoardAssignment:
     """Probe every unowned adapter once and assign roles by enrolled serial."""
     read = probe if probe is not None else retrying(_probe_serial)
-    observed = {port: None if owned(port) else read(port) for port in _ttys(by_path)}
+    observed = {port: HELD if owned(port) else read(port) for port in _ttys(by_path)}
     return assign_roles(observed, {role: item.serial_number for role, item in registry.items()})
 
 
@@ -103,6 +139,7 @@ def check_port_owners(emit: Emit) -> list[str]:
 
 __all__ = [
     "check_port_owners",
+    "classify_probe",
     "discover",
     "enrolled_ports",
     "live",

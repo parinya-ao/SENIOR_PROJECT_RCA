@@ -150,6 +150,17 @@ def test_passive_blocks_a_board_that_was_not_found_by_serial() -> None:
     assert [check.status for check in checks] == ["BLOCKED", "PASS"]
 
 
+def test_missing_board_detail_names_its_serial_and_each_unusable_port() -> None:
+    """The BLOCKED line says which board is missing and why each adapter could not answer."""
+    only_receiver = {DeviceRole.TRACKER: PORTS[DeviceRole.TRACKER]}
+    why = {"/dev/ttyUSB0": "no UPDI echo: re-seat the wire"}
+    checks = fota_doctor.adapter_checks(
+        registry(), only_receiver, lambda _path: True, lambda _path: True, why
+    )
+    assert SERIALS[DeviceRole.GATEWAY].hex() in checks[0].detail
+    assert "/dev/ttyUSB0: no UPDI echo: re-seat the wire" in checks[0].detail
+
+
 def test_passive_passes_with_accessible_distinct_adapters() -> None:
     """Accessible locators pass."""
     checks = fota_doctor.adapter_checks(registry(), PORTS, lambda _path: True, lambda _path: True)

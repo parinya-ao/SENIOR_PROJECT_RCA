@@ -111,12 +111,16 @@ def adapter_checks(
     ports: Mapping[DeviceRole, str],
     accessible: Callable[[str], bool],
     unowned: Callable[[str], bool],
+    unusable: Mapping[str, str] | None = None,
 ) -> list[Check]:
     """Block when an enrolled board is not attached on a readable, writable and free adapter."""
+    causes = "".join(f"; {port}: {why}" for port, why in sorted((unusable or {}).items()))
     checks = []
     for role in registry:
         if role not in ports:
-            checks.append(Check("BLOCKED", LABEL[role], "enrolled board not found by AVR serial"))
+            detail = f"enrolled board {registry[role].serial_number.hex()} not found by AVR serial"
+            detail += causes or "; no adapter attached"
+            checks.append(Check("BLOCKED", LABEL[role], detail))
         elif not accessible(ports[role]):
             checks.append(Check("BLOCKED", LABEL[role], "adapter not readable/writable"))
         elif not unowned(ports[role]):

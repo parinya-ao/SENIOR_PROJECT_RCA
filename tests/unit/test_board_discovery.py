@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from tools.adapters.board_discovery import discover, parse_serial, retrying
+from tools.adapters.board_discovery import (
+    NO_ECHO as NO_ECHO_REASON,
+)
+from tools.adapters.board_discovery import classify_probe, discover, parse_serial, retrying
 from tools.device_detection.evidence import DeviceRole
 from tools.device_detection.hardware_registry import EnrolledDevice
 
@@ -108,3 +111,71 @@ def test_retries_are_bounded() -> None:
 
     assert retrying(never, attempts=3)("/dev/ttyUSB0") is None
     assert len(calls) == 3
+
+
+NO_ECHO = (
+    "UPDI echo mismatch: expected b'\\x00', received b''; "
+    "expected_len=1, actual_len=0, read_timeout=1.0"
+)
+SILENT = (
+    "UPDI response mismatch: expected None, received b''; requested_len=1, actual_len=0, "
+    "read_timeout=1.0, read_duration_ns=1; last_tx=55 80"
+)
+
+
+@pytest.mark.parametrize(
+    ("code", "text", "reason"),
+    [
+        (1, NO_ECHO, "no UPDI echo"),
+        (1, SILENT, "target silent"),
+        (1, "Cannot open serial port: [Errno 13] Permission denied", "cannot open port"),
+        (124, "", "timed out"),
+        (1, "garbage line", "unreadable: garbage line"),
+    ],
+)
+def test_failed_probe_is_classified_by_its_cause(code: int, text: str, reason: str) -> None:
+    """The user must learn why a port could not be identified, not only that it could not."""
+    result = classify_probe(code, text)
+    assert isinstance(result, str)
+    assert reason in result
+
+
+def test_successful_probe_yields_the_serial() -> None:
+    """A clean exit with one hex line is the serial."""
+    assert classify_probe(0, GATEWAY.hex() + "\n") == GATEWAY
+
+
+def test_wiring_fault_is_reported_after_one_attempt() -> None:
+    """A port with no UPDI echo cannot heal by retrying; report it at once."""
+    calls: list[str] = []
+
+    def dead(port: str) -> str:
+        calls.append(port)
+        return NO_ECHO_REASON
+
+    assert retrying(dead, attempts=3)("/dev/ttyUSB0") == NO_ECHO_REASON
+    assert len(calls) == 1
+
+
+def test_transient_failure_keeps_its_last_reason() -> None:
+    """After the last attempt the caller still learns why the read failed."""
+    answers = iter(["target silent: a", "target silent: b", "target silent: c"])
+    assert retrying(lambda _port: next(answers), attempts=3)("/dev/ttyUSB0") == "target silent: c"
+
+
+def test_each_unusable_port_carries_its_reason(tmp_path: Path) -> None:
+    """Held, unreadable and unenrolled ports each say what is wrong with them."""
+    links = _adapters(tmp_path, "pci-a-port0@a", "pci-b-port0@b", "pci-c-port0@c")
+    tty = {name: str((tmp_path / f"tty-{name}").resolve()) for name in "abc"}
+    observed: dict[str, bytes | str] = {tty["b"]: NO_ECHO_REASON, tty["c"]: bytes(16)}
+    found = discover(
+        REGISTRY,
+        by_path=links,
+        probe=lambda port: observed[port],
+        owned=lambda port: port == tty["a"],
+    )
+    assert "held by another process" in found.reasons[tty["a"]]
+    assert found.reasons[tty["b"]] == NO_ECHO_REASON
+    assert bytes(16).hex() in found.reasons[tty["c"]]
+    assert found.unverified == (tty["a"], tty["b"])
+    assert found.unknown == (tty["c"],)

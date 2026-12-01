@@ -73,7 +73,8 @@ def _accessible(path: str) -> bool:
 
 def _capabilities() -> frozenset[Capability]:
     registry = load_hardware_registry()
-    ports = board_discovery.live().ports
+    found = board_discovery.live()
+    ports = found.ports
     return default_capabilities(
         uart_access=all(role in ports and _accessible(ports[role]) for role in registry)
     )
@@ -103,11 +104,12 @@ def _static_checks() -> list[fota_doctor.Check]:
         )
     )
     held = board_discovery.check_port_owners(commands.terminal_emit)
-    ports = board_discovery.live().ports
+    found = board_discovery.live()
+    ports = found.ports
     by_path = {port: fota_doctor.PROGRAMMER_ROLE[role] for role, port in ports.items()}
     checks.extend(
         fota_doctor.adapter_checks(
-            registry, ports, _accessible, lambda path: by_path[path] not in held
+            registry, ports, _accessible, lambda path: by_path[path] not in held, found.reasons
         )
     )
     return checks

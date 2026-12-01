@@ -52,3 +52,14 @@ def test_missing_role_names_unverified_ports() -> None:
     assert found.unverified == ("/dev/ttyUSB2",)
     with pytest.raises(OSError, match=r"/dev/ttyUSB2"):
         require(found, DeviceRole.GATEWAY)
+
+
+def test_missing_role_error_explains_every_unusable_port() -> None:
+    """The OSError names each port with its cause so the next physical action is clear."""
+    observed: dict[str, bytes | str | None] = {
+        "/dev/ttyUSB0": "no UPDI echo: re-seat",
+        "/dev/ttyUSB1": bytes(16),
+    }
+    found = assign_roles(observed, ENROLLED)
+    with pytest.raises(OSError, match=r"/dev/ttyUSB0.*no UPDI echo.*\n?.*/dev/ttyUSB1"):
+        require(found, DeviceRole.GATEWAY)
