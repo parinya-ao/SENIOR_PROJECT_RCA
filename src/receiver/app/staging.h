@@ -76,6 +76,27 @@ class Staging {
     return FotaStatus::kOk;
   }
 
+  // `crc` is the finalized CRC-32 of pages [0, page); returns that of
+  // [0, page] after reading only `page`. Finalizing twice undoes the output
+  // XOR, so `crc32_finalize(crc)` is the running register again.
+  [[nodiscard]] FotaStatus ExtendCrc32(uint32_t crc, uint32_t page,
+                                       uint32_t& crc_out) {
+    if (page >= kMaxStagedPages) {
+      return FotaStatus::kInvalidArgument;
+    }
+    uint8_t chunk[config::kChunkSizeBytes];
+    uint32_t running = crc32_finalize(crc);
+    for (uint32_t index = 0U; index < config::kFragmentsPerPage; ++index) {
+      if (!storage_.read(PageOffset(page) + (index * config::kChunkSizeBytes),
+                         chunk, config::kChunkSizeBytes)) {
+        return FotaStatus::kStorageFailure;
+      }
+      running = crc32_update(chunk, config::kChunkSizeBytes, running);
+    }
+    crc_out = crc32_finalize(running);
+    return FotaStatus::kOk;
+  }
+
   [[nodiscard]] FotaStatus Authenticate(const HeaderPacket& header,
                                         const uint8_t* key,
                                         uint32_t& staged_crc_out) {

@@ -278,21 +278,44 @@ class ReceiverRunner {
     event.length = data.payload_len;
     event.has_round = true;
     event.round = BuildRound(page, fragment, now);
-    event.checkpoint_valid = (context_.pages_done != 0U) &&
-                             (page == (context_.pages_done - 1U)) &&
-                             !context_.has_round && CheckpointValid(page + 1U);
+    event.checkpoint_valid =
+        (context_.pages_done != 0U) && (page == (context_.pages_done - 1U)) &&
+        !context_.has_round && CheckpointConfirmed(page + 1U);
     memcpy(fragment_, data.payload, config::kChunkSizeBytes);
     Enqueue(event);
   }
 
+  // Re-reads the whole staged prefix; used when resuming and as the fallback
+  // of CheckpointConfirmed.
   bool CheckpointValid(uint32_t pages) {
     Slot slot{};
     bool present = false;
     uint32_t crc = 0U;
-    return (slots_.Load(slot, present) == FotaStatus::kOk) && present &&
-           (slot.pages_done == pages) &&
-           (staging_.StagedCrc32(pages, crc) == FotaStatus::kOk) &&
-           (crc == slot.staged_crc);
+    const bool valid = (slots_.Load(slot, present) == FotaStatus::kOk) &&
+                       present && (slot.pages_done == pages) &&
+                       (staging_.StagedCrc32(pages, crc) == FotaStatus::kOk) &&
+                       (crc == slot.staged_crc);
+    if (valid) {
+      journal_pages_ = pages;
+      journal_crc_ = crc;
+    }
+    return valid;
+  }
+
+  // The journal reads back the pages and CRC this run last saved or validated:
+  // no SD read. Anything else is checked against the staged prefix.
+  bool CheckpointConfirmed(uint32_t pages) {
+    Slot slot{};
+    bool present = false;
+    if ((slots_.Load(slot, present) != FotaStatus::kOk) || !present ||
+        (slot.pages_done != pages)) {
+      return false;
+    }
+    if ((journal_pages_ == pages) && (slot.staged_crc == journal_crc_) &&
+        SameBytes(slot.candidate, candidate_)) {
+      return true;
+    }
+    return CheckpointValid(pages);
   }
 
   void OnInstall(const uint8_t* packet, uint8_t length, uint32_t now) {
@@ -460,7 +483,7 @@ class ReceiverRunner {
       Complete(action.ticket,
                SaveCheckpoint(SlotKind::kCheckpoint, action.arg0), 0);
     } else if (kind == ActionKind::kCheckpointReadback) {
-      Complete(action.ticket, CheckpointValid(action.arg0), 0);
+      Complete(action.ticket, CheckpointConfirmed(action.arg0), 0);
     }
   }
 
@@ -475,6 +498,10 @@ class ReceiverRunner {
           (staging_.Authenticate(candidate_header_, device_key_, crc) ==
            FotaStatus::kOk) &&
           (crc == slot.staged_crc);
+      if (ok) {
+        journal_pages_ = PageCount(candidate_header_.firmware_size);
+        journal_crc_ = crc;
+      }
       Complete(action.ticket, ok, 0);
     } else if (kind == ActionKind::kVerifiedWrite) {
       Complete(action.ticket,
@@ -503,6 +530,8 @@ class ReceiverRunner {
   }
 
   int32_t Precheck() {
+    journal_pages_ = 0U;
+    journal_crc_ = 0U;
     if (!candidate_.present || !Transferable(candidate_header_.firmware_size) ||
         !Fresh(candidate_header_, candidate_.bytes)) {
       return -1;
@@ -521,13 +550,28 @@ class ReceiverRunner {
     return 0;
   }
 
+  // A checkpoint extends the journal CRC by its own page. VERIFIED and INSTALL
+  // reuse the CRC that VerifyStaged just proved over the whole image. Anything
+  // else (no journal baseline) re-reads the staged pages.
   bool SaveCheckpoint(SlotKind kind, uint32_t pages) {
     uint32_t crc = 0U;
-    if (staging_.StagedCrc32(pages, crc) != FotaStatus::kOk) {
+    if ((kind == SlotKind::kCheckpoint) && (pages == (journal_pages_ + 1U))) {
+      if (staging_.ExtendCrc32(journal_crc_, journal_pages_, crc) !=
+          FotaStatus::kOk) {
+        return false;
+      }
+    } else if (pages == journal_pages_) {
+      crc = journal_crc_;
+    } else if (staging_.StagedCrc32(pages, crc) != FotaStatus::kOk) {
       return false;
     }
-    return slots_.SaveProgress(kind, candidate_, pages, crc, nullptr) ==
-           FotaStatus::kOk;
+    if (slots_.SaveProgress(kind, candidate_, pages, crc, nullptr) !=
+        FotaStatus::kOk) {
+      return false;
+    }
+    journal_pages_ = pages;
+    journal_crc_ = crc;
+    return true;
   }
 
   Hw& hw_;
@@ -546,6 +590,8 @@ class ReceiverRunner {
   bool tx_is_start_reply_ = false;
   uint32_t tx_ticket_ = 0U;
   uint32_t installed_session_ = 0U;
+  uint32_t journal_pages_ = 0U;  // pages whose CRC journal_crc_ covers
+  uint32_t journal_crc_ = 0U;    // finalized CRC-32 of those staged pages
   bool reply_pending_ = false;
   uint32_t reply_ticket_ = 0U;
   ReceiverEvent queue_[kReceiverQueueDepth] = {};

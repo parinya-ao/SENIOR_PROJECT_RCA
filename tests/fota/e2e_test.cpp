@@ -43,6 +43,7 @@ struct Fault {
   uint32_t delay_receiver = 0U;
   uint32_t delay_sender = 0U;
   bool drop_page_ack = false;
+  uint32_t drop_ack_window = kWindowsPerPage - 1U;  // window whose ACK is lost
   bool hide_install_result = false;
   bool inject_stale_result = false;
   uint32_t blackout_sender_after = 0U;  // drop every Sender packet past N
@@ -109,9 +110,13 @@ uint8_t gSd[256U * 1024U];
 class SdCard {
  public:
   bool fail_stage_write = false;
+  uint32_t stage_reads = 0U;  // chunk reads of the staging area
   bool read(uint64_t offset, uint8_t* data, uint16_t length) {
     if (offset + length > sizeof gSd) {
       return false;
+    }
+    if (offset < kGoldenBase) {
+      ++stage_reads;
     }
     memcpy(data, &gSd[offset], length);
     return true;
@@ -327,7 +332,7 @@ class ReceiverHw {
         world_.fault.drop_page_ack && kind == PacketKind::kFeedback &&
         DecodeFeedback(packet, length, feedback) == FotaStatus::kOk &&
         feedback.missing_bitmap == 0U &&
-        feedback.window_index == kWindowsPerPage - 1U;
+        feedback.window_index == world_.fault.drop_ack_window;
     if (drop) world_.fault.drop_page_ack = false;
     return drop;
   }
@@ -590,6 +595,54 @@ void BlackoutExhaustsRetriesWithoutInstall(uint32_t sender_packets_before) {
   assert(!sender.confirmed());
   assert(sender.context().state == SenderState::kError);
   assert(memcmp(&gFlash[config::kAppStart], gFactoryBin, 600U) == 0);
+}
+
+// Staging-area reads of one clean `pages`-page update, up to the install
+// request. `lost_ack_page` loses that page's final ACK once (kNoPage: none).
+constexpr uint32_t kNoPage = 0xFFFFFFFFU;
+
+uint32_t StageReads(uint32_t pages, uint32_t lost_ack_page = kNoPage) {
+  const uint32_t saved_bytes = gImageBytes;
+  gImageBytes = pages * config::kPageSizeBytes;
+  SdCard sd;
+  Provision(sd);
+  sd.stage_reads = 0U;
+  World world;
+  if (lost_ack_page != kNoPage) {
+    world.fault.drop_page_ack = true;
+    world.fault.drop_ack_window =
+        (lost_ack_page * kWindowsPerPage) + (kWindowsPerPage - 1U);
+  }
+  SenderHw sender_hw(world);
+  ReceiverHw receiver_hw(world);
+  SenderRunner<SenderHw> sender(sender_hw);
+  ReceiverRunner<ReceiverHw, SdCard> receiver(receiver_hw, sd, kStageBase);
+  e2e_eeprom::Select(kReceiverBank);
+  assert(receiver.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  e2e_eeprom::Select(kSenderBank);
+  assert(sender.Begin(fota_test::kDeviceKey) == FotaStatus::kOk);
+  assert(sender.StartUpdate() == FotaStatus::kOk);
+  RunTransfer(world, sender, receiver, receiver_hw, 400000UL);
+  assert(receiver_hw.reset_requested);
+  const uint32_t reads = sd.stage_reads;
+  InstallStaged(sd, false);
+  assert(AppliedUpdateMatches());
+  gImageBytes = saved_bytes;
+  return reads;
+}
+
+// A checkpoint must not re-read the staged prefix: cost per page is constant.
+void CheckpointReadsGrowLinearly() {
+  const uint32_t eight = StageReads(8U);
+  const uint32_t sixteen = StageReads(16U);
+  assert(sixteen <= (2U * eight) + 16U);
+}
+
+// A resent last page is re-ACKed from the journal, not by re-reading the SD.
+void LostPageAckIsReAckedFromJournal() {
+  const uint32_t clean = StageReads(16U);
+  const uint32_t lost = StageReads(16U, 14U);
+  assert(lost <= clean + (4U * config::kFragmentsPerPage));
 }
 
 // A Sender that gave up mid-transfer leaves the Receiver waiting; a restarted
@@ -889,6 +942,8 @@ int main(int argc, char** argv) {
   BlackoutExhaustsRetriesWithoutInstall(2U);
   BlackoutExhaustsRetriesWithoutInstall(6U);
   AbortedSessionIsSupersededByNewSend();
+  CheckpointReadsGrowLinearly();
+  LostPageAckIsReAckedFromJournal();
   TamperedStageHasSafeFallback(false);
   TamperedStageHasSafeFallback(true);
   PowerCutDuringSecondStagedPageResumesCheckpoint();
