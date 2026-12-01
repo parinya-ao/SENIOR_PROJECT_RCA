@@ -935,6 +935,12 @@ void FailureDiagnostics() {
   CHECK(sd_failure.count == kept && stage() == kept_stage);
   CHECK(sd_failure.streak == 0U);
 
+  CASE("DIAG-10 The block follows the R1 after at least one idle byte (NWR)");
+  Up();
+  sd_model.write_gap_min = 1;
+  CHECK(disk_write(0, data, 50, 1) == RES_OK);
+  CHECK(memcmp(sd_model.last_block, data, sizeof data) == 0);
+
   CASE("DIAG-09 A new streak starts at its own first failure");
   Up();
   sd_model.force_r1[24] = 0x04;
