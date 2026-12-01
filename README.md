@@ -20,6 +20,7 @@ Everything runs through `mise`; versions are pinned in `mise.toml`.
 | `mise run lint` | Ruff, ruff format, mypy --strict, clang-format, tach and static analysis |
 | `mise run test` | Host C++ tests (ASan/UBSan) and pytest |
 | `mise run check` | Whole offline gate, writes `artifacts/quality/report.json` |
+| `mise run upload [--image NAME] [--debug]` | Pick a manifest image, confirm once, run FOTA; log in `logs/fota/` |
 | `mise run debug sender\|receiver` | Read-only UPDI serial monitor |
 
 ## Stream a Receiver update

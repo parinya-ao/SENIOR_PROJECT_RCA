@@ -12,6 +12,7 @@ from tools.firmware.domain import FirmwareImage, ValidatedFirmware
 
 RUN_SECONDS = 4 * 60 * 60
 GATEWAY_READY = "gateway-ready"
+ERROR_KIND = "ERROR"
 WAIT_RESULT = "wait-result"
 _HEX_WORD = re.compile(r"[0-9A-F]{8}")
 
@@ -34,8 +35,11 @@ def _hex_fields(fields: list[str]) -> tuple[int, ...]:
 NOTE = (
     "Gateway reports START, PAGE (durable bytes, cumulative retries, ack_ms), STAGE and the "
     "final result; per-fragment LoRa ACK, NACK and timeout are not reported. GET is the "
-    "Gateway's UART read of one chunk, not proof that the chunk was transmitted."
+    "Gateway's UART read of one chunk, not proof that the chunk was transmitted. Receiver and "
+    "Bootloader FSM state are not reported; the INSTALL transmission instant is not reported "
+    "(STAGE wait-result means it was sent); retry reason is not reported, only cumulative retries."
 )
+UART_KINDS = frozenset({"S", "R", "D", "GET", "HEARTBEAT"})
 
 
 @dataclass
@@ -50,7 +54,9 @@ class _Trace:
 
     def line(self, direction: str, kind: str, session: str, detail: str = "") -> None:
         elapsed = time.monotonic() - self.started
-        self.emit(f"t={elapsed:.3f} {direction} {kind} session={session or '-'} {detail}".rstrip())
+        link = "uart" if kind in UART_KINDS else "gateway" if kind == ERROR_KIND else "lora"
+        body = f"t={elapsed:.3f} {direction} {kind} session={session or '-'} {detail}".rstrip()
+        self.emit(f"{body} link={link}")
 
     def frame(self, frame: list[str], p: _Progress) -> None:
         """Trace a Gateway frame before it is acted on, so a rejected frame is still visible."""
@@ -72,7 +78,9 @@ class _Trace:
         return (
             f"stage={p.stage} seq={fields[0]} chunk={offset // self.chunk + 1}/{chunks} "
             f"page={offset // self.image.geometry.page_bytes + 1}/{self.image.page_count} "
-            f"offset={offset} len={length}"
+            f"offset={offset} len={length} "
+            f"fragment={offset % self.image.geometry.page_bytes // self.chunk + 1}/"
+            f"{self.image.geometry.page_bytes // self.chunk}"
         )
 
     def _page(self, fields: list[str]) -> str:
@@ -105,8 +113,13 @@ def _serve(uart: GatewayUart, trace: _Trace, p: _Progress, fields: list[str]) ->
 
 
 def _page(
-    fields: list[str], p: _Progress, emit: Callable[[str], None], started: float, size: int
+    fields: list[str],
+    p: _Progress,
+    emit: Callable[[str], None],
+    started: float,
+    image: FirmwareImage,
 ) -> None:
+    size = image.size
     durable, retries, latency = _hex_fields(fields)
     if not p.session or not 0 < durable <= size or durable < p.durable:
         msg = "invalid durable progress from Gateway"
@@ -115,8 +128,11 @@ def _page(
         p.durable = durable
         p.stage = "page-acknowledged"
         rate = durable / max(time.monotonic() - started, 0.001)
+        pages = -(-durable // image.geometry.page_bytes)
         emit(
-            f"durable_bytes={durable} retries={retries} ack_ms={latency} throughput_Bps={rate:.1f}"
+            f"durable_bytes={durable} retries={retries} ack_ms={latency} throughput_Bps={rate:.1f} "
+            f"pages={pages}/{image.page_count} percent={durable * 100 / size:.1f} "
+            f"eta_s={(size - durable) / rate:.0f}"
         )
 
 
@@ -223,7 +239,7 @@ def transfer(
                     emit(f"historical verified result session={session}")
                     return True
                 case ["PAGE", *fields]:
-                    _page(fields, p, emit, started, image.size)
+                    _page(fields, p, emit, started, image)
                 case _:
                     _stage(frame, p, emit)
         msg = "Gateway run deadline expired"

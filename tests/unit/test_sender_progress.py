@@ -15,7 +15,7 @@ from tools.firmware.domain import (
     FirmwareMetadata,
     ValidatedFirmware,
 )
-from tools.sender_transfer import transfer
+from tools.sender_transfer import NOTE, transfer
 
 CHUNK = 128
 SESSION = "00000003"
@@ -138,3 +138,36 @@ def test_physical_transfer_reports_through_the_callers_flushing_emit(
     assert any("durable_bytes=512 retries=1" in line for line in lines)
     assert any("Gateway UART identity and adapter verified" in line for line in lines)
     assert capsys.readouterr().out == ""
+
+
+def test_get_trace_reports_fragment_and_uart_link() -> None:
+    """A chunk request names its fragment inside the page and the UART link it used."""
+    gets = [line for line in _lines(GOOD_RUN) if " RX GET " in line]
+    assert "offset=512 len=128 fragment=1/4 link=uart" in gets[1]
+
+
+def test_page_reports_percent_pages_and_eta() -> None:
+    """Progress numbers derive from the durable bytes the Gateway reported."""
+    reports = [line for line in _lines(GOOD_RUN) if line.startswith("durable_bytes=")]
+    assert "durable_bytes=512 retries=1 ack_ms=60" in reports[0]
+    assert "pages=1/2 percent=73.1" in reports[0]
+    assert re.search(r"eta_s=\d+$", reports[0])
+
+
+def test_links_are_tagged_by_what_was_observed() -> None:
+    """UART frames, Gateway-reported LoRa outcomes and Gateway errors are never mixed."""
+    lines = _lines([*GOOD_RUN[:4], ["ERROR", "page", "retries-exhausted", "00000039"]])
+    by_kind = {line.split()[2]: line for line in lines if re.match(r"t=\d", line)}
+    assert by_kind["S"].endswith("link=uart")
+    assert by_kind["GET"].endswith("link=uart")
+    assert by_kind["START"].endswith("link=lora")
+    assert by_kind["STAGE"].endswith("link=lora")
+    assert by_kind["ERROR"].endswith("link=gateway")
+    assert any(" TX D " in line and line.endswith("link=uart") for line in lines)
+
+
+def test_note_names_observability_gaps() -> None:
+    """The one NOTE says what telemetry does not exist."""
+    assert "Receiver and Bootloader FSM state are not reported" in NOTE
+    assert "INSTALL transmission instant" in NOTE
+    assert "retry reason" in NOTE

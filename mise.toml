@@ -38,3 +38,7 @@ run = "uv run --locked --no-sync python -m tools debug"
 [tasks.hil]
 description = "Hardware-in-the-loop bench: doctor, plan, monitor, list, provision"
 run = "uv run --locked --no-sync python -m tools hil"
+
+[tasks.upload]
+description = "Select a Receiver image, confirm once, and run FOTA (--image NAME, --debug)"
+run = "uv run --locked --no-sync python -u -m tools.sender"
